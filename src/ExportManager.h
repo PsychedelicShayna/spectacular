@@ -128,9 +128,9 @@ public:
     void exportVideo(ExportManager::Actions actions, const QUrl &inputUrl, QUrl outputUrl = {});
 
     /**
-     * Scan the current image for a QR code.
+     * Scan the given image (or current if null) a QR code.
      */
-    void scanQRCode();
+    void scanQRCode(const QImage &image = QImage());
 
     /**
      * Print the current image with the given printer.

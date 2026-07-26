@@ -991,6 +991,9 @@ void SpectacleCore::activate(const QStringList &arguments, const QString &workin
             m_returnToViewer = true;
             showViewerIfGuiMode();
             SpectacleWindow::setTitleForAll(SpectacleWindow::Saved, m_editExistingUrl.fileName());
+            if (!existingImage.isNull()) {
+                ExportManager::instance()->scanQRCode(existingImage);
+            }
             return;
         } else {
             m_cliOptions[Option::EditExisting] = false;

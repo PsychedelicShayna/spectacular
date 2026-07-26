@@ -783,10 +783,12 @@ void ExportManager::exportImage(ExportManager::Actions actions, QUrl url)
     }
 }
 
-void ExportManager::scanQRCode()
+void ExportManager::scanQRCode(const QImage &image)
 {
-    auto scan = [this] {
-        const auto result = Prison::ImageScanner::scan(ExportManager::instance()->image());
+    const QImage imageToBeScanned = !image.isNull() ? image : ExportManager::instance()->image();
+
+    auto scan = [this, imageToBeScanned] {
+        const auto result = Prison::ImageScanner::scan(imageToBeScanned);
 
         if (result.hasText()) {
             Q_EMIT qrCodeScanned(result.text());
