@@ -158,7 +158,6 @@ qt_target_qml_sources(spectacular
     Gui/DashedOutline.qml
     Gui/DelaySpinBox.qml
     Gui/DialogPage.qml
-    Gui/EditAction.qml
     Gui/EmptyPage.qml
     Gui/ExportMenuButton.qml
     Gui/FloatingBackground.qml

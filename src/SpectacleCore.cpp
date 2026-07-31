@@ -179,10 +179,10 @@ SpectacleCore::SpectacleCore(QObject *parent)
                     exportActions.setFlag(ExportManager::Action::CopyImage, false);
                     m_ocrExportInProgress = false;
                 }
-                const bool willQuit = exportActions.testAnyFlags(ExportManager::AnyAction) //
-                    && exportActions.testFlag(ExportManager::UserAction) //
-                    && Settings::quitAfterSaveCopyExport();
-                m_returnToViewer &= !willQuit;
+                const bool userAction = exportActions.testFlag(ExportManager::UserAction);
+                const bool terminalCopy = userAction && exportActions.testFlag(ExportManager::CopyImage) && !exportActions.testAnyFlags(ExportManager::AnySave);
+                const bool willQuit = exportActions.testAnyFlags(ExportManager::AnyAction) && userAction && Settings::quitAfterSaveCopyExport();
+                m_returnToViewer &= !terminalCopy && !willQuit;
                 showViewerIfGuiMode();
                 SpectacleWindow::setTitleForAll(SpectacleWindow::Unsaved);
                 ExportManager::instance()->scanQRCode();
@@ -1257,9 +1257,6 @@ void SpectacleCore::showViewerIfGuiMode(bool minimized)
         return;
     }
     initViewerWindow(ViewerWindow::Viewer);
-    if (!m_videoMode && m_cliOptions[CommandLineOptions::EditExisting]) {
-        ViewerWindow::instance()->setAnnotating(true);
-    }
     if (minimized) {
         ViewerWindow::instance()->showMinimized();
     } else {

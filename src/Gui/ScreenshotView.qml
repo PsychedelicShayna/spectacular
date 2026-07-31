@@ -73,9 +73,8 @@ EmptyPage {
     contentItem: Flickable {
         id: flickable
 
-        clip: contextWindow.annotating
-        interactive: contextWindow.annotating
-            && SpectacleCore.annotationDocument.tool.type === AnnotationTool.NoTool
+        clip: true
+        interactive: SpectacleCore.annotationDocument.tool.type === AnnotationTool.NoTool
         boundsBehavior: Flickable.StopAtBounds
         rebound: Transition {} // Instant transition. Null doesn't do this.
         contentWidth: Math.max(width, SpectacleCore.annotationDocument.canvasRect.width * annotationEditor.scale)
@@ -83,14 +82,9 @@ EmptyPage {
 
         Kirigami.WheelHandler {
             property point angleDelta: Qt.point(0,0)
-            Binding on angleDelta { // reset when annotation tools are hidden
-                value: Qt.point(0,0)
-                when: !contextWindow.annotating
-                restoreMode: Binding.RestoreNone
-            }
             target: flickable
             keyNavigationEnabled: true
-            scrollFlickableTarget: contextWindow.annotating
+            scrollFlickableTarget: true
             horizontalStepSize: dprRound(Application.styleHints.wheelScrollLines * 20)
             verticalStepSize: dprRound(Application.styleHints.wheelScrollLines * 20)
             onWheel: wheel => {
@@ -148,16 +142,12 @@ EmptyPage {
             anchors.fill: annotationEditor
             transformOrigin: annotationEditor.transformOrigin
             scale: annotationEditor.scale
-            enabled: !contextWindow.annotating
-                || (flickable.interactive
-                    && (flickable.contentItem.width > flickable.width
-                        || flickable.contentItem.height > flickable.height))
-            cursorShape: enabled ?
-                (containsPress || flickable.dragging ? Qt.ClosedHandCursor : Qt.OpenHandCursor)
+            enabled: flickable.interactive
+                && (flickable.contentItem.width > flickable.width
+                    || flickable.contentItem.height > flickable.height)
+            cursorShape: enabled
+                ? (containsPress || flickable.dragging ? Qt.ClosedHandCursor : Qt.OpenHandCursor)
                 : undefined
-            onPositionChanged: if (!contextWindow.annotating) {
-                contextWindow.startDrag()
-            }
         }
 
         AnnotationEditor {
@@ -169,7 +159,7 @@ EmptyPage {
             transformOrigin: Item.TopLeft
             scale: root.fitZoom
             visible: true
-            enabled: contextWindow.annotating
+            enabled: true
             document: SpectacleCore.annotationDocument
             Keys.forwardTo: cropTool
             Keys.priority: Keys.AfterItem
@@ -181,8 +171,7 @@ EmptyPage {
             transformOrigin: annotationEditor.transformOrigin
             scale: annotationEditor.scale
             viewport: annotationEditor
-            active: contextWindow.annotating
-                && SpectacleCore.annotationDocument.tool.type === AnnotationTool.CropTool
+            active: SpectacleCore.annotationDocument.tool.type === AnnotationTool.CropTool
         }
 
         AnimatedLoader {
@@ -209,32 +198,4 @@ EmptyPage {
         }
     }
 
-    state: "normal"
-    states: [
-        State {
-            name: "annotating"
-            when: contextWindow.annotating
-            PropertyChanges {
-                target: annotationEditor
-                scale: 1
-            }
-        },
-        State {
-            name: "normal"
-            when: !contextWindow.annotating
-            PropertyChanges {
-                target: annotationEditor
-                scale: root.fitZoom
-            }
-        }
-    ]
-    transitions: [
-        Transition {
-            NumberAnimation {
-                property: "scale"
-                duration: Kirigami.Units.longDuration
-                easing.type: Easing.InOutSine
-            }
-        }
-    ]
 }

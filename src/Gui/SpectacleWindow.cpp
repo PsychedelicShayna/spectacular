@@ -9,12 +9,12 @@
 #include "SpectacleWindow.h"
 
 #include "ExportManager.h"
-#include "SpectacleCore.h"
 #include "Geometry.h"
 #include "Gui/ExportMenu.h"
 #include "Gui/HelpMenu.h"
 #include "Gui/OptionsMenu.h"
 #include "Gui/WidgetWindowUtils.h"
+#include "SpectacleCore.h"
 
 #include <QApplication>
 #include <QColorDialog>
@@ -29,8 +29,6 @@ bool SpectacleWindow::s_synchronizingVisibility = false;
 bool SpectacleWindow::s_synchronizingTitle = false;
 SpectacleWindow::TitlePreset SpectacleWindow::s_lastTitlePreset = Default;
 QString SpectacleWindow::s_previousTitle = QGuiApplication::applicationDisplayName();
-bool SpectacleWindow::s_synchronizingAnnotating = false;
-bool SpectacleWindow::s_isAnnotating = false;
 
 SpectacleWindow::SpectacleWindow(QQmlEngine *engine, QWindow *parent)
     : QQuickView(engine, parent)
@@ -39,7 +37,7 @@ SpectacleWindow::SpectacleWindow(QQmlEngine *engine, QWindow *parent)
     s_spectacleWindowInstances.append(this);
 
     connect(engine, &QQmlEngine::quit, QCoreApplication::instance(), &QCoreApplication::quit, Qt::QueuedConnection);
-    connect(this, &QQuickView::statusChanged, this, [](QQuickView::Status status){
+    connect(this, &QQuickView::statusChanged, this, [](QQuickView::Status status) {
         if (status == QQuickView::Error) {
             QCoreApplication::quit();
         }
@@ -67,24 +65,6 @@ qreal SpectacleWindow::logicalX() const
 qreal SpectacleWindow::logicalY() const
 {
     return G::mapFromPlatformValue(y(), devicePixelRatio());
-}
-
-bool SpectacleWindow::isAnnotating() const
-{
-    return s_isAnnotating;
-}
-
-void SpectacleWindow::setAnnotating(bool annotating)
-{
-    if (s_synchronizingAnnotating || s_isAnnotating == annotating) {
-        return;
-    }
-    s_synchronizingAnnotating = true;
-    s_isAnnotating = annotating;
-    for (auto window : std::as_const(s_spectacleWindowInstances)) {
-        Q_EMIT window->annotatingChanged();
-    }
-    s_synchronizingAnnotating = false;
 }
 
 void SpectacleWindow::unminimize()
@@ -169,8 +149,7 @@ QString SpectacleWindow::baseFileName(const QUrl &url) const
 QString SpectacleWindow::titlePresetString(TitlePreset preset, const QString &fileName)
 {
     if (preset == TitlePreset::Timer) {
-        return i18ncp("@title:window", "%1 second", "%1 seconds",
-                      qCeil(SpectacleCore::instance()->captureTimeRemaining() / 1000.0));
+        return i18ncp("@title:window", "%1 second", "%1 seconds", qCeil(SpectacleCore::instance()->captureTimeRemaining() / 1000.0));
     } else if (preset == TitlePreset::Unsaved) {
         return i18nc("@title:window Unsaved Screenshot", "Unsaved") + u"*"_s;
     } else if (preset == TitlePreset::Saved && !fileName.isEmpty()) {
@@ -202,14 +181,12 @@ void SpectacleWindow::setSource(const QUrl &source, const QVariantMap &initialPr
     QObject *object = nullptr;
 
     if (component->isLoading()) {
-        connect(component, &QQmlComponent::statusChanged,
-                this, [this, component, &source, &initialProperties]() {
+        connect(component, &QQmlComponent::statusChanged, this, [this, component, &source, &initialProperties]() {
             disconnect(component, &QQmlComponent::statusChanged, this, nullptr);
             QObject *object = nullptr;
             if (component->isReady()) {
                 if (!initialProperties.isEmpty()) {
-                    object = component->createWithInitialProperties(initialProperties,
-                                                                    m_context.get());
+                    object = component->createWithInitialProperties(initialProperties, m_context.get());
                 } else {
                     object = component->create(m_context.get());
                 }
@@ -230,15 +207,13 @@ void SpectacleWindow::setSource(const QUrl &source, const QVariantMap &initialPr
 void SpectacleWindow::save()
 {
     SpectacleCore::instance()->syncExportImage();
-    ExportManager::instance()->exportImage(ExportManager::Save | ExportManager::UserAction,
-                                           SpectacleCore::instance()->outputUrl());
+    ExportManager::instance()->exportImage(ExportManager::Save | ExportManager::UserAction, SpectacleCore::instance()->outputUrl());
 }
 
 void SpectacleWindow::saveAs()
 {
     if (SpectacleCore::instance()->videoMode()) {
-        ExportManager::instance()->exportVideo(ExportManager::SaveAs | ExportManager::UserAction,
-                                               SpectacleCore::instance()->currentVideo());
+        ExportManager::instance()->exportVideo(ExportManager::SaveAs | ExportManager::UserAction, SpectacleCore::instance()->currentVideo());
         return;
     }
     SpectacleCore::instance()->syncExportImage();
@@ -254,8 +229,7 @@ void SpectacleWindow::copyImage()
 void SpectacleWindow::copyLocation()
 {
     if (SpectacleCore::instance()->videoMode()) {
-        ExportManager::instance()->exportVideo(ExportManager::CopyPath | ExportManager::UserAction,
-                                               SpectacleCore::instance()->currentVideo());
+        ExportManager::instance()->exportVideo(ExportManager::CopyPath | ExportManager::UserAction, SpectacleCore::instance()->currentVideo());
         return;
     }
     SpectacleCore::instance()->syncExportImage();
@@ -278,10 +252,7 @@ void SpectacleWindow::showFontDialog()
     auto tool = SpectacleCore::instance()->annotationDocument()->tool();
     auto wrapper = SpectacleCore::instance()->annotationDocument()->selectedItemWrapper();
     QFont font;
-    if (tool->type() == AnnotationTool::SelectTool
-        || (tool->type() == AnnotationTool::TextTool
-            && wrapper->options().testFlag(AnnotationTool::TextOption))
-    ) {
+    if (tool->type() == AnnotationTool::SelectTool || (tool->type() == AnnotationTool::TextTool && wrapper->options().testFlag(AnnotationTool::TextOption))) {
         font = wrapper->font();
     } else {
         font = tool->font();
@@ -302,9 +273,7 @@ void SpectacleWindow::showFontDialog()
         // https://bugreports.qt.io/browse/QTBUG-63792
         // https://bugs.kde.org/show_bug.cgi?id=378523
         if (newFont.weight() == QFont::Normal
-            && (newFont.styleName() == "Regular"_L1
-                || newFont.styleName() == "Normal"_L1
-                || newFont.styleName() == "Book"_L1
+            && (newFont.styleName() == "Regular"_L1 || newFont.styleName() == "Normal"_L1 || newFont.styleName() == "Book"_L1
                 || newFont.styleName() == "Roman"_L1)) {
             newFont.setStyleName(QString());
         }
@@ -313,9 +282,7 @@ void SpectacleWindow::showFontDialog()
         if (tool->type() == AnnotationTool::SelectTool) {
             wrapper->setFont(newFont);
             wrapper->commitChanges();
-        } else if (tool->type() == AnnotationTool::TextTool
-            && wrapper->options().testFlag(AnnotationTool::TextOption)
-        ) {
+        } else if (tool->type() == AnnotationTool::TextTool && wrapper->options().testFlag(AnnotationTool::TextOption)) {
             tool->setFont(newFont);
             wrapper->setFont(newFont);
             wrapper->commitChanges();
@@ -363,10 +330,7 @@ void SpectacleWindow::showColorDialog(int option)
     }
 
     QColor color;
-    if (tool->type() == AnnotationTool::SelectTool
-        || (tool->type() == AnnotationTool::TextTool
-            && wrapper->options().testFlag(AnnotationTool::TextOption))
-    ) {
+    if (tool->type() == AnnotationTool::SelectTool || (tool->type() == AnnotationTool::TextTool && wrapper->options().testFlag(AnnotationTool::TextOption))) {
         color = wrapperGetter();
     } else {
         color = toolGetter();
@@ -382,15 +346,13 @@ void SpectacleWindow::showColorDialog(int option)
         dialog->setWindowFlag(Qt::WindowStaysOnTopHint);
     }
 
-    connect(dialog, &QColorDialog::colorSelected, this, [toolSetter, wrapperSetter](const QColor &color){
+    connect(dialog, &QColorDialog::colorSelected, this, [toolSetter, wrapperSetter](const QColor &color) {
         auto tool = SpectacleCore::instance()->annotationDocument()->tool();
         auto wrapper = SpectacleCore::instance()->annotationDocument()->selectedItemWrapper();
         if (tool->type() == AnnotationTool::SelectTool) {
             wrapperSetter(color);
             wrapper->commitChanges();
-        } else if (tool->type() == AnnotationTool::TextTool
-            && wrapper->options().testFlag(AnnotationTool::TextOption)
-        ) {
+        } else if (tool->type() == AnnotationTool::TextTool && wrapper->options().testFlag(AnnotationTool::TextOption)) {
             toolSetter(color);
             wrapperSetter(color);
             wrapper->commitChanges();
@@ -439,13 +401,10 @@ void SpectacleWindow::keyReleaseEvent(QKeyEvent *event)
     }
     // Cancel defaults to Escape in QPlatformTheme.
     // Handling this here fixes https://bugs.kde.org/show_bug.cgi?id=428478
-    if ((event->matches(QKeySequence::Quit)
-        || event->matches(QKeySequence::Close)
-        || event->matches(QKeySequence::Cancel))
+    if ((event->matches(QKeySequence::Quit) || event->matches(QKeySequence::Close) || event->matches(QKeySequence::Cancel))
         // We need to check if these were pressed previously or else pressing escape
         // in a dialog will quit spectacle when you release the escape key.
-        && m_pressedKeys == (event->key() | event->modifiers())
-    ) {
+        && m_pressedKeys == (event->key() | event->modifiers())) {
         event->accept();
         auto spectacleCore = SpectacleCore::instance();
         spectacleCore->cancelScreenshot();

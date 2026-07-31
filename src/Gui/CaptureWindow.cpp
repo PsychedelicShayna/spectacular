@@ -28,7 +28,6 @@ CaptureWindow::CaptureWindow(Mode mode, QScreen *screen, QQmlEngine *engine, QWi
     , m_screenToFollow(screen)
 {
     s_captureWindowInstances.append(this);
-    s_isAnnotating = true;
 
     // Set up shortcuts. We won't need to access these again and the memory will be managed by Qt.
     new QShortcut(QKeySequence::Save, this, this, &CaptureWindow::save);
