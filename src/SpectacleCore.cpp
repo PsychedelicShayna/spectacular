@@ -1116,6 +1116,7 @@ bool SpectacleCore::createBlankCanvas(int width, int height, const QColor &backg
 
     auto document = std::make_unique<AnnotationDocument>();
     document->setBaseImage(image);
+    document->setCanvasBackground(background);
     Settings::setBlankCanvasWidth(width);
     Settings::setBlankCanvasHeight(height);
     Settings::setBlankCanvasColor(background);
