@@ -6,6 +6,8 @@
 
 #pragma once
 
+#include "Gui/CaptureScope.h"
+
 #include <QFlags>
 #include <QImage>
 #include <QObject>
@@ -24,19 +26,22 @@ class ImagePlatform : public QObject
 
 public:
     enum GrabMode {
-        NoGrabModes =           0b0000000,
-        AllScreens =            0b0000001,
-        CurrentScreen =         0b0000010,
-        ActiveWindow =          0b0000100,
-        WindowUnderCursor =     0b0001000,
-        TransientWithParent =   0b0010000,
-        AllScreensScaled =      0b0100000,
-        PerScreenImageNative =  0b1000000,
+        NoGrabModes = 0b0000000,
+        AllScreens = 0b0000001,
+        CurrentScreen = 0b0000010,
+        ActiveWindow = 0b0000100,
+        WindowUnderCursor = 0b0001000,
+        TransientWithParent = 0b0010000,
+        AllScreensScaled = 0b0100000,
+        PerScreenImageNative = 0b1000000,
     };
     Q_DECLARE_FLAGS(GrabModes, GrabMode)
     Q_FLAG(GrabModes)
 
-    enum ShutterMode { Immediate = 0x01, OnClick = 0x02 };
+    enum ShutterMode {
+        Immediate = 0x01,
+        OnClick = 0x02
+    };
     Q_DECLARE_FLAGS(ShutterModes, ShutterMode)
     Q_FLAG(ShutterModes)
 
@@ -45,6 +50,7 @@ public:
 
     virtual GrabModes supportedGrabModes() const = 0;
     virtual ShutterModes supportedShutterModes() const = 0;
+    virtual FrozenCaptureState frozenCaptureState() const;
 
 public Q_SLOTS:
     virtual void

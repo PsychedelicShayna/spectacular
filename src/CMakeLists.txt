@@ -28,6 +28,8 @@ target_sources(spectacular PRIVATE
     ExportManager.cpp
     Geometry.cpp
     OcrManager.cpp
+    Gui/CaptureScope.cpp
+    Gui/CaptureScope.h
     Gui/CaptureWindow.cpp
     Gui/ExportMenu.cpp
     Gui/HelpMenu.cpp

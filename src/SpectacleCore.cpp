@@ -216,6 +216,7 @@ SpectacleCore::SpectacleCore(QObject *parent)
         setVideoMode(false);
     });
     connect(imagePlatform, &ImagePlatform::newCroppableScreenshotTaken, this, [this](const QImage &image) {
+        SelectionEditor::instance()->setFrozenCaptureState(m_imagePlatform->frozenCaptureState());
         InlineMessageModel::instance()->clear();
         setVideoMode(false);
         m_pendingDocument = std::make_unique<AnnotationDocument>();

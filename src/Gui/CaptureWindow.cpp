@@ -84,6 +84,7 @@ CaptureWindow::CaptureWindow(Mode mode, QScreen *screen, QQmlEngine *engine, QWi
 
     // set up QML
     setMode(mode); // sets source and other stuff based on mode.
+    installEventFilter(selectionEditor);
     if (auto rootItem = rootObject()) {
         rootItem->installEventFilter(selectionEditor);
     }
@@ -92,6 +93,7 @@ CaptureWindow::CaptureWindow(Mode mode, QScreen *screen, QQmlEngine *engine, QWi
 CaptureWindow::~CaptureWindow()
 {
     s_captureWindowInstances.removeOne(this);
+    removeEventFilter(SelectionEditor::instance());
     if (auto rootItem = rootObject()) {
         rootItem->removeEventFilter(SelectionEditor::instance());
     }

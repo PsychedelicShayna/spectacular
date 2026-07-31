@@ -23,6 +23,7 @@ public:
 
     GrabModes supportedGrabModes() const override final;
     ShutterModes supportedShutterModes() const override final;
+    FrozenCaptureState frozenCaptureState() const override;
 
 public Q_SLOTS:
     void doGrab(ImagePlatform::ShutterMode shutterMode,
@@ -41,6 +42,7 @@ private:
     QRect getDrawableGeometry(xcb_drawable_t drawable);
     xcb_window_t getWindowUnderCursor();
     xcb_window_t getTransientWindowParent(xcb_window_t childWindow, QRect &windowRectOut, bool includeDecorations);
+    FrozenCaptureState snapshotCaptureState(bool includeDecorations);
 
     /* ----------------------- Image Processing Utilities ----------------------- */
 
@@ -59,7 +61,7 @@ private:
     QImage getToplevelImage(QRect rect, bool blendPointer);
     QImage getWindowImage(xcb_window_t window, bool blendPointer);
 
-    void grabAllScreens(bool includePointer, bool crop = false);
+    void grabAllScreens(bool includePointer, bool crop = false, bool includeDecorations = true);
     void grabCurrentScreen(bool includePointer);
     void grabApplicationWindow(xcb_window_t window, bool includePointer, bool includeDecorations);
     void grabActiveWindow(bool includePointer, bool includeDecorations, bool includeShadow);
@@ -71,4 +73,5 @@ private:
     std::unique_ptr<OnClickEventFilter> m_nativeEventFilter;
 
     GrabModes m_grabModes;
+    FrozenCaptureState m_frozenCaptureState;
 };

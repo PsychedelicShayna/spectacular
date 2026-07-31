@@ -10,4 +10,9 @@ ImagePlatform::ImagePlatform(QObject *parent)
 {
 }
 
+FrozenCaptureState ImagePlatform::frozenCaptureState() const
+{
+    return {};
+}
+
 #include "moc_ImagePlatform.cpp"

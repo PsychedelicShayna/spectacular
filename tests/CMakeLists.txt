@@ -31,3 +31,10 @@ ecm_add_test(
     TEST_NAME "document_session_test"
     LINK_LIBRARIES Qt::Test Kollage
 )
+
+ecm_add_test(
+    CaptureScopeTest.cpp
+    ../src/Gui/CaptureScope.cpp
+    TEST_NAME "capture_scope_test"
+    LINK_LIBRARIES Qt::Test
+)

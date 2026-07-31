@@ -27,8 +27,12 @@ MouseArea {
     id: root
     readonly property rect viewportRect: Geometry.mapFromPlatformRect(screenToFollow.geometry, screenToFollow.devicePixelRatio)
     readonly property AnnotationDocument document: annotationsLoader.item?.document ?? null
+    readonly property bool wholeCanvasScope: SelectionEditor.scope === SelectionEditor.AllScreens
+    readonly property bool emptyRegion: SelectionEditor.scope === SelectionEditor.Region
+        && SelectionEditor.selection.empty
+    readonly property bool layoutUsesCanvas: root.wholeCanvasScope || root.emptyRegion
     readonly property size rawSelectionSize: {
-        const logicalSize = SelectionEditor.selection.empty
+        const logicalSize = root.layoutUsesCanvas
             ? Qt.size(SelectionEditor.screensRect.width, SelectionEditor.screensRect.height)
             : SelectionEditor.selection.size
         const scale = () => {
@@ -57,6 +61,7 @@ MouseArea {
     LayoutMirroring.enabled: Qt.application.layoutDirection === Qt.RightToLeft
     LayoutMirroring.childrenInherit: true
     anchors.fill: parent
+
     enabled: !SpectacleCore.videoPlatform.isRecording
 
     AnimatedLoader {
@@ -85,11 +90,11 @@ MouseArea {
         color: Settings.useLightMaskColor ? "white" : "black"
         opacity: if (SpectacleCore.videoPlatform.isRecording
             || (annotationsLoader.visible
-                && SelectionEditor.selection.empty
+                && root.layoutUsesCanvas
                 && root.document && (!root.document.tool.isNoTool
                                      || root.document.undoStackDepth > 0))) {
             return 0
-        } else if (SelectionEditor.selection.empty) {
+        } else if (root.layoutUsesCanvas) {
             return 0.25
         } else {
             return 0.5
@@ -243,10 +248,24 @@ MouseArea {
         }
     }
 
+        QQC.Label {
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.top: parent.top
+            anchors.topMargin: Kirigami.Units.largeSpacing
+            z: 3
+            text: i18nc("@info capture scope", "Scope: %1", SelectionEditor.scopeLabel)
+            leftPadding: Kirigami.Units.mediumSpacing
+            rightPadding: leftPadding
+            topPadding: Kirigami.Units.smallSpacing
+            bottomPadding: topPadding
+            background: FloatingBackground {
+                color: Qt.alpha(palette.window, 0.9)
+            }
+        }
     Item { // separate item because it needs to be above the stuff defined above
         id: screensRectItem
         readonly property bool allowToolbars: {
-            let emptyHovered = (root.containsMouse || annotationsLoader.item?.hovered) && SelectionEditor.selection.empty
+            let emptyHovered = (root.containsMouse || annotationsLoader.item?.hovered) && root.layoutUsesCanvas
             let menuVisible = ExportMenu.visible
             menuVisible |= OptionsMenu.visible
             menuVisible |= HelpMenu.visible
@@ -254,19 +273,20 @@ MouseArea {
             menuVisible |= RecordingModeMenu.visible
             let pressed = SelectionEditor.dragLocation || annotationsLoader.item?.anyPressed
             return !SpectacleCore.videoPlatform.isRecording && !pressed
-                && (emptyHovered || !SelectionEditor.selection.empty || menuVisible)
+                && (emptyHovered || !root.layoutUsesCanvas || menuVisible)
         }
         width: SelectionEditor.screensRect.width
         height: SelectionEditor.screensRect.height
         x: -root.viewportRect.x
         y: -root.viewportRect.y
 
+
         function getScreenForEdge(unusedYEdge) {
             return getDominantScreenRect()
         }
 
         function getDominantScreenRect() {
-            const target = SelectionEditor.selection.empty
+            const target = root.layoutUsesCanvas
                 ? SelectionEditor.mousePosition
                 : Qt.point(SelectionEditor.selection.horizontalCenter,
                            SelectionEditor.selection.verticalCenter)
@@ -462,7 +482,7 @@ MouseArea {
             visible: opacity > 0 && !SpectacleCore.videoPlatform.isRecording
             opacity: screensRectItem.allowToolbars
                 && (mainToolBar.rememberPosition
-                    || SelectionEditor.selection.empty
+                    || root.layoutUsesCanvas
                     || (!Geometry.rectIntersects(mainToolBar.rect, ftbLoader.rect)
                         && !Geometry.rectIntersects(mainToolBar.rect, SelectionEditor.handlesRect)))
             Behavior on opacity {
@@ -477,7 +497,7 @@ MouseArea {
                 spacing: parent.spacing
                 Loader {
                     id: mtbImageVideoContentLoader
-                    visible: SelectionEditor.selection.empty
+                    visible: root.layoutUsesCanvas
                     active: visible
                     sourceComponent: SpectacleCore.videoMode ? videoToolBarComponent : imageMainToolBarComponent
                 }
@@ -629,7 +649,7 @@ MouseArea {
                 id: annotationsToolBar
                 property bool rememberPosition: false
 
-                readonly property rect bounds: SelectionEditor.selection.empty 
+                readonly property rect bounds: root.layoutUsesCanvas
                     ? screensRectItem.getDominantScreenRect()
                     : screensRectItem.getScreenForEdge(SelectionEditor.selection.top)
 
@@ -637,7 +657,7 @@ MouseArea {
                     const spaceAbove = SelectionEditor.handlesRect.top - bounds.top
                     const neededSpace = height + annotationsToolBar.bottomPadding
 
-                    if (spaceAbove >= neededSpace || SelectionEditor.selection.empty) {
+                    if (spaceAbove >= neededSpace || root.layoutUsesCanvas) {
                         return Qt.AlignTop
                     } else {
                         return Qt.AlignBottom

@@ -28,8 +28,8 @@
 #include <QSet>
 #include <QStack>
 #include <QTimer>
-#include <private/qtx11extras_p.h>
 #include <QtMath>
+#include <private/qtx11extras_p.h>
 
 #include <KWindowInfo>
 #include <KWindowSystem>
@@ -149,11 +149,11 @@ ImagePlatform::GrabModes ImagePlatformXcb::supportedGrabModes() const
 
 void ImagePlatformXcb::updateSupportedGrabModes()
 {
-    ImagePlatform::GrabModes grabModes = {
-        GrabMode::AllScreens, GrabMode::ActiveWindow,
-        GrabMode::WindowUnderCursor, GrabMode::TransientWithParent,
-        GrabMode::PerScreenImageNative
-    };
+    ImagePlatform::GrabModes grabModes = {GrabMode::AllScreens,
+                                          GrabMode::ActiveWindow,
+                                          GrabMode::WindowUnderCursor,
+                                          GrabMode::TransientWithParent,
+                                          GrabMode::PerScreenImageNative};
 
     if (QApplication::screens().count() > 1) {
         grabModes |= ImagePlatform::GrabMode::CurrentScreen;
@@ -285,6 +285,51 @@ QList<QRect> ImagePlatformXcb::getScreenRects()
         xcb_randr_monitor_info_next(&it);
     }
     return screenRects;
+}
+
+FrozenCaptureState ImagePlatformXcb::frozenCaptureState() const
+{
+    return m_frozenCaptureState;
+}
+
+FrozenCaptureState ImagePlatformXcb::snapshotCaptureState(bool includeDecorations)
+{
+    FrozenCaptureState state;
+    const auto dpr = qGuiApp->devicePixelRatio();
+    const auto fromNativeRect = [dpr](const QRect &rect) {
+        return QRectF(QPointF(rect.topLeft()) / dpr, QSizeF(rect.size()) / dpr);
+    };
+    for (const auto &monitor : getScreenRects()) {
+        state.monitors.append(fromNativeRect(monitor));
+    }
+
+    const auto root = QX11Info::appRootWindow();
+    const auto stackingOrder = KX11Extras::stackingOrder();
+    state.windows.reserve(stackingOrder.size());
+    for (auto it = stackingOrder.crbegin(); it != stackingOrder.crend(); ++it) {
+        const auto windowId = static_cast<xcb_window_t>(*it);
+        if (windowId == XCB_WINDOW_NONE || windowId == root) {
+            continue;
+        }
+        KWindowInfo windowInfo(windowId, NET::WMState);
+        if (!windowInfo.valid() || windowInfo.state().testFlag(NET::Hidden)) {
+            continue;
+        }
+        QRect frameRect;
+        const auto transientFor = getTransientWindowParent(windowId, frameRect, includeDecorations);
+        QRect clientRect;
+        getTransientWindowParent(windowId, clientRect, false);
+        FrozenWindow window;
+        window.id = windowId;
+        window.transientFor = transientFor;
+        window.frameRect = fromNativeRect(frameRect);
+        window.clientRect = fromNativeRect(clientRect);
+        window.available = !window.frameRect.isEmpty() || !window.clientRect.isEmpty();
+        if (window.available) {
+            state.windows.append(window);
+        }
+    }
+    return state;
 }
 
 /* -- Image Processing Utilities --------------------------------------------------------------- */
@@ -440,7 +485,7 @@ QImage ImagePlatformXcb::getToplevelImage(QRect rect, bool blendPointer)
     } else {
         QRegion screenRegion;
         const auto screenRects = getScreenRects();
-        for (auto &screenRect :screenRects) {
+        for (auto &screenRect : screenRects) {
             screenRegion += screenRect;
         }
         rect = (screenRegion & rect).boundingRect();
@@ -489,8 +534,13 @@ QImage ImagePlatformXcb::getWindowImage(xcb_window_t window, bool blendPointer)
 
 /* -- Grabber Methods -------------------------------------------------------------------------- */
 
-void ImagePlatformXcb::grabAllScreens(bool includePointer, bool crop)
+void ImagePlatformXcb::grabAllScreens(bool includePointer, bool crop, bool includeDecorations)
 {
+    if (crop) {
+        m_frozenCaptureState = snapshotCaptureState(includeDecorations);
+    } else {
+        m_frozenCaptureState = {};
+    }
     auto image = getToplevelImage(QRect(), includePointer);
     image.setDevicePixelRatio(qGuiApp->devicePixelRatio());
     if (crop) {
@@ -646,7 +696,7 @@ void ImagePlatformXcb::doGrabNow(GrabMode grabMode, bool includePointer, bool in
         grabAllScreens(includePointer);
         break;
     case GrabMode::PerScreenImageNative: {
-        grabAllScreens(includePointer, true);
+        grabAllScreens(includePointer, true, includeDecorations);
         break;
     }
     case GrabMode::CurrentScreen:
