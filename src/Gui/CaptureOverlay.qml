@@ -10,7 +10,7 @@ import QtQuick.Shapes
 import QtQuick.Controls as QQC
 import org.kde.kirigami as Kirigami
 import org.kde.spectacle.private
-import org.kde.kquickimageeditor
+import org.kollage
 
 /**
  * This page is shown when using the rectangular region capture mode.

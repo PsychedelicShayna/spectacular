@@ -92,12 +92,12 @@ set_package_properties(KPipeWire PROPERTIES DESCRIPTION
     TYPE REQUIRED
 )
 
-ecm_find_qmlmodule(org.kde.kquickimageeditor)
-find_package(KQuickImageEditor COMPONENTS)
-set_package_properties(KQuickImageEditor PROPERTIES
+ecm_find_qmlmodule(org.kollage)
+find_package(Kollage COMPONENTS)
+set_package_properties(Kollage PROPERTIES
     TYPE REQUIRED
     DESCRIPTION "Simple image editor for QtQuick applications"
-    URL "https://invent.kde.org/libraries/kquickimageeditor/"
+    URL "https://github.com/PsychedelicShayna/kollage"
     PURPOSE "Add image editing capability to the screenshots"
 )
 

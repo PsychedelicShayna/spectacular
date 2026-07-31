@@ -125,7 +125,7 @@ target_link_libraries(spectacle PRIVATE
     K::KPipeWireRecord
     Wayland::Client
     LayerShellQt::Interface
-    KQuickImageEditor
+    Kollage
     PkgConfig::TESSERACT
 )
 

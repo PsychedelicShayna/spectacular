@@ -6,7 +6,7 @@ import QtQuick
 import QtQuick.Templates as T
 import QtQuick.Controls as QQC
 import org.kde.spectacle.private
-import org.kde.kquickimageeditor
+import org.kollage
 
 ButtonGrid {
     id: root

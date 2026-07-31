@@ -22,7 +22,7 @@
 #include "VideoFormatModel.h"
 #include "settings.h"
 
-#include <KQuickImageEditor/AnnotationDocument>
+#include <Kollage/AnnotationDocument>
 
 #include <array>
 #include <memory>
