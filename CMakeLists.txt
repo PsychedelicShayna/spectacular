@@ -132,6 +132,7 @@ add_subdirectory(tests)
 
 if (KF6DocTools_FOUND)
     add_subdirectory(doc)
+    kdoctools_install(po)
 endif()
 ki18n_install(po)
 
