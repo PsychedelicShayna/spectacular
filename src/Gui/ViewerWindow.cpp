@@ -172,7 +172,7 @@ void ViewerWindow::startDrag()
     const bool video = core->videoMode();
     const auto target = video ? ExportManager::ExportTarget{} : core->exportTarget();
     const auto &image = target.image;
-    const QUrl tempFile = video ? core->currentVideo() : exportManager->tempSave(target);
+    const QUrl tempFile = video ? core->currentVideo() : core->historyVisible() && !target.saveUrl.isEmpty() ? target.saveUrl : exportManager->tempSave(target);
     if (!tempFile.isValid()) {
         return;
     }

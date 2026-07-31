@@ -24,7 +24,7 @@ class DocumentSession : public QObject
     Q_PROPERTY(AnnotationDocument *document READ document CONSTANT FINAL)
     Q_PROPERTY(QUrl sourceUrl READ sourceUrl CONSTANT FINAL)
     Q_PROPERTY(QUrl saveUrl READ saveUrl NOTIFY saveUrlChanged FINAL)
-    Q_PROPERTY(QString historyId READ historyId CONSTANT FINAL)
+    Q_PROPERTY(QString historyId READ historyId NOTIFY historyIdChanged FINAL)
     Q_PROPERTY(QString title READ title NOTIFY titleChanged FINAL)
     Q_PROPERTY(QDateTime timestamp READ timestamp CONSTANT FINAL)
     Q_PROPERTY(quint64 revision READ revision NOTIFY revisionChanged FINAL)
@@ -63,6 +63,7 @@ public:
     QPointF viewportPosition() const;
 
     void setSaveUrl(const QUrl &url);
+    void setHistoryId(const QString &id);
     void setTitle(const QString &title);
     void setZoom(qreal zoom);
     void setViewportPosition(const QPointF &position);
@@ -70,6 +71,7 @@ public:
 
 Q_SIGNALS:
     void saveUrlChanged();
+    void historyIdChanged();
     void titleChanged();
     void revisionChanged();
     void dirtyChanged();

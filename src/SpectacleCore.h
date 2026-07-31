@@ -19,6 +19,7 @@
 #include "ExportManager.h"
 #include "Gui/CaptureWindow.h"
 #include "Gui/ViewerWindow.h"
+#include "HistoryStore.h"
 #include "OcrManager.h"
 #include "Platforms/PlatformLoader.h"
 #include "RecordingModeModel.h"
@@ -48,6 +49,8 @@ class SpectacleCore : public QObject
     Q_PROPERTY(DocumentSession *currentSession READ currentSession NOTIFY currentSessionChanged FINAL)
     Q_PROPERTY(int currentSessionIndex READ currentSessionIndex WRITE setCurrentSessionIndex NOTIFY currentSessionChanged FINAL)
     Q_PROPERTY(AnnotationDocument *annotationDocument READ annotationDocument NOTIFY currentSessionChanged FINAL)
+    Q_PROPERTY(HistoryModel *history READ history CONSTANT FINAL)
+    Q_PROPERTY(bool historyVisible READ historyVisible WRITE setHistoryVisible NOTIFY historyVisibleChanged FINAL)
     Q_PROPERTY(bool ocrAvailable READ ocrAvailable NOTIFY ocrStatusChanged FINAL)
     Q_PROPERTY(OcrManager::OcrStatus ocrStatus READ ocrStatus NOTIFY ocrStatusChanged FINAL)
 
@@ -70,6 +73,9 @@ public:
     DocumentSession *currentSession() const;
     int currentSessionIndex() const;
     void setCurrentSessionIndex(int index);
+    HistoryModel *history() const;
+    bool historyVisible() const;
+    void setHistoryVisible(bool visible);
     ExportManager::ExportTarget exportTarget();
 
     QUrl screenCaptureUrl() const;
@@ -99,6 +105,7 @@ public:
     Q_INVOKABLE bool pasteImage(const QPointF &center, const QSizeF &visibleViewport);
     Q_INVOKABLE bool insertImage(const QUrl &url, const QPointF &center, const QSizeF &visibleViewport);
     Q_INVOKABLE bool closeSession(int index, bool discard = false);
+    Q_INVOKABLE bool openSelectedHistory();
 
     void initGuiNoScreenshot();
 
@@ -141,6 +148,7 @@ public Q_SLOTS:
 
 Q_SIGNALS:
     void currentSessionChanged();
+    void historyVisibleChanged();
     void screenCaptureUrlChanged();
     void captureTimeRemainingChanged();
     void captureProgressChanged();
@@ -171,8 +179,12 @@ private:
                                    std::unique_ptr<AnnotationDocument> document,
                                    const QUrl &sourceUrl = {},
                                    const QUrl &saveUrl = {},
-                                   const QString &title = {});
+                                   const QString &historyId = {},
+                                   const QString &title = {},
+                                   const QDateTime &timestamp = QDateTime::currentDateTime());
     void setCurrentSession(DocumentSession *session);
+    QString addCaptureToHistory(const QImage &image, const QString &title, const QDateTime &timestamp);
+    void updateSessionHistoryAfterSave(DocumentSession *session, const QUrl &url);
     void setExportImage(const QImage &image);
     void showViewerIfGuiMode(bool minimized = false);
     void doNotify(ScreenCapture type, const ExportManager::Actions &actions, const QUrl &saveUrl);
@@ -191,11 +203,13 @@ private:
     static SpectacleCore *s_self;
     QPointer<DocumentSession> m_pendingCloseSession;
     std::unique_ptr<DocumentSessionModel> m_documents;
+    std::unique_ptr<HistoryStore> m_historyStore;
     QPointer<DocumentSession> m_currentSession;
     std::unique_ptr<AnnotationDocument> m_pendingDocument;
     StartMode m_startMode = StartMode::Gui;
     bool m_returnToViewer = false;
     bool m_ocrExportInProgress = false;
+    bool m_historyVisible = false;
     bool m_quitAfterOcr = false;
     QUrl m_screenCaptureUrl;
     std::unique_ptr<ImagePlatform> m_imagePlatform;

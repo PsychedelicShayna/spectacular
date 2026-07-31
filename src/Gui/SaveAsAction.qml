@@ -3,8 +3,10 @@
  */
 
 import QtQuick.Templates as T
+import io.github.psychedelicshayna.spectacular
 
 T.Action {
+    enabled: !SpectacleCore.historyVisible || SpectacleCore.history.currentAvailable
     icon.name: "document-save-as"
     text: i18nc("@action", "Save As…")
     onTriggered: contextWindow.saveAs()

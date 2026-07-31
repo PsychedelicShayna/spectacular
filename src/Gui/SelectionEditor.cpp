@@ -7,10 +7,10 @@
 #include "SelectionEditor.h"
 
 #include "CaptureWindow.h"
-#include "Selection.h"
-#include "Geometry.h"
-#include "settings.h"
 #include "DebugUtils.h"
+#include "Geometry.h"
+#include "Selection.h"
+#include "settings.h"
 
 #include <KLocalizedString>
 #include <KWindowSystem>
@@ -65,6 +65,8 @@ public:
     SelectionEditor *const q;
 
     void updateHandlePositions();
+    void setScope(SelectionEditor::Scope scope, const QRectF &rect);
+    void cycleScope();
 
     qreal dprRound(qreal value) const;
 
@@ -144,12 +146,54 @@ public:
     // Radius of handles is either handleRadiusMouse or handleRadiusTouch
     qreal handleRadius = s_handleRadiusMouse;
     bool forceReleaseCapture = false;
+    SelectionEditor::Scope scope = SelectionEditor::Region;
+    QRectF lastRegionRect;
+    FrozenCaptureState frozenCaptureState;
 };
 
 SelectionEditorPrivate::SelectionEditorPrivate(SelectionEditor *q)
     : q(q)
     , selection(new Selection(q))
 {
+}
+
+void SelectionEditorPrivate::setScope(SelectionEditor::Scope newScope, const QRectF &rect)
+{
+    const bool scopeChanged = scope != newScope;
+    scope = newScope;
+    if (scope == SelectionEditor::Region && !rect.isEmpty()) {
+        lastRegionRect = rect.normalized();
+    }
+    selection->setRect(rect);
+    if (scopeChanged) {
+        Q_EMIT q->scopeChanged();
+    }
+}
+
+void SelectionEditorPrivate::cycleScope()
+{
+    if (scope == SelectionEditor::AllScreens) {
+        setScope(SelectionEditor::Region, lastRegionRect);
+        return;
+    }
+
+    if (scope == SelectionEditor::Region) {
+        const auto window = resolveCaptureScope(CaptureScopeKind::Window, mousePos, lastRegionRect, screensRect, frozenCaptureState);
+        if (window.available) {
+            setScope(SelectionEditor::Window, window.rect);
+            return;
+        }
+    }
+
+    if (scope == SelectionEditor::Region || scope == SelectionEditor::Window) {
+        const auto monitor = resolveCaptureScope(CaptureScopeKind::Monitor, mousePos, lastRegionRect, screensRect, frozenCaptureState);
+        if (monitor.available) {
+            setScope(SelectionEditor::Monitor, monitor.rect);
+            return;
+        }
+    }
+
+    setScope(SelectionEditor::AllScreens, screensRect);
 }
 
 void SelectionEditorPrivate::updateHandlePositions()
@@ -396,8 +440,11 @@ SelectionEditor::SelectionEditor(QObject *parent)
 {
     setObjectName(u"selectionEditor"_s);
 
-    connect(d->selection.get(), &Selection::rectChanged, this, [this](){
+    connect(d->selection.get(), &Selection::rectChanged, this, [this]() {
         d->updateHandlePositions();
+        if (d->scope == Region && !d->selection->isEmpty()) {
+            d->lastRegionRect = d->selection->normalized();
+        }
     });
 }
 
@@ -456,6 +503,31 @@ Location SelectionEditor::magnifierLocation() const
     return d->magnifierLocation;
 }
 
+SelectionEditor::Scope SelectionEditor::scope() const
+{
+    return d->scope;
+}
+
+QString SelectionEditor::scopeLabel() const
+{
+    switch (d->scope) {
+    case Region:
+        return i18nc("@item capture scope", "Region");
+    case Window:
+        return i18nc("@item capture scope", "Window");
+    case Monitor:
+        return i18nc("@item capture scope", "Monitor");
+    case AllScreens:
+        return i18nc("@item capture scope", "All Screens");
+    }
+    return {};
+}
+
+void SelectionEditor::setFrozenCaptureState(const FrozenCaptureState &state)
+{
+    d->frozenCaptureState = state;
+}
+
 void SelectionEditor::forceReleaseCapture(const bool enabled) const
 {
     d->forceReleaseCapture = enabled;
@@ -467,13 +539,17 @@ bool SelectionEditor::acceptSelection(ExportManager::Actions actions)
         return false;
     }
 
-    auto selectionRect = d->selection->normalized();
-    if (Settings::rememberSelectionRect() == Settings::Always) {
-        Settings::setSelectionRect(selectionRect.toAlignedRect());
-    }
-
-    if (selectionRect.isEmpty()) {
+    QRectF selectionRect;
+    if (d->scope == AllScreens) {
         selectionRect = d->screensRect;
+    } else {
+        selectionRect = d->selection->normalized();
+    }
+    if (selectionRect.isEmpty()) {
+        return false;
+    }
+    if (d->scope == Region && Settings::rememberSelectionRect() == Settings::Always) {
+        Settings::setSelectionRect(selectionRect.toAlignedRect());
     }
 
     Q_EMIT accepted(selectionRect, actions);
@@ -513,10 +589,25 @@ void SelectionEditor::reset()
         }
         d->selection->setRect(selectionRect);
     }
+    d->setScope(Region, d->selection->rectF());
 }
 
 bool SelectionEditor::eventFilter(QObject *watched, QEvent *event)
 {
+    if (const auto window = qobject_cast<CaptureWindow *>(watched)) {
+        if (event->type() == QEvent::MouseButtonPress) {
+            auto mouseEvent = static_cast<QMouseEvent *>(event);
+            if (mouseEvent->button() == Qt::RightButton) {
+                mousePressEvent(window->contentItem(), mouseEvent);
+                return true;
+            }
+        } else if (event->type() == QEvent::MouseButtonRelease && static_cast<QMouseEvent *>(event)->button() == Qt::RightButton) {
+            event->accept();
+            return true;
+        }
+        return false;
+    }
+
     auto *item = qobject_cast<QQuickItem *>(watched);
 
     if (!item) {
@@ -624,13 +715,18 @@ void SelectionEditor::mousePressEvent(QQuickItem *item, QMouseEvent *event)
     }
 
     if (event->button() & (Qt::LeftButton | Qt::RightButton)) {
-        if (event->button() & Qt::RightButton) {
-            d->selection->setRect({});
-        }
         item->setFocus(true);
         auto scenePosition = G::dprRound(event->scenePosition(), item->window()->devicePixelRatio());
         d->mousePos = mapSceneToLogicalGlobalPoint(scenePosition, item);
         Q_EMIT mousePositionChanged();
+        if (event->button() & Qt::RightButton) {
+            d->cycleScope();
+            event->accept();
+            return;
+        }
+        if (d->scope != Region) {
+            d->setScope(Region, d->lastRegionRect);
+        }
         d->setDragLocation(d->mouseLocation(d->mousePos));
         d->setMagnifierLocation(d->dragLocation);
         d->initialMouseOffset = d->determineInitialMouseOffset();
@@ -740,7 +836,6 @@ void SelectionEditor::mouseReleaseEvent(QQuickItem *item, QMouseEvent *event)
 {
     switch (event->button()) {
     case Qt::LeftButton:
-    case Qt::RightButton:
         if (d->dragLocation == Location::Outside && (Settings::useReleaseToCapture() || d->forceReleaseCapture)) {
             acceptSelection();
         } else {

@@ -25,9 +25,15 @@ target_sources(spectacular PRIVATE
     CommandLineOptions.cpp
     DocumentSession.cpp
     DocumentSession.h
+    HistoryStore.cpp
+    HistoryStore.h
+    HistoryThumbnailProvider.cpp
+    HistoryThumbnailProvider.h
     ExportManager.cpp
     Geometry.cpp
     OcrManager.cpp
+    Gui/CaptureScope.cpp
+    Gui/CaptureScope.h
     Gui/CaptureWindow.cpp
     Gui/ExportMenu.cpp
     Gui/HelpMenu.cpp
@@ -115,6 +121,7 @@ target_link_libraries(spectacular PRIVATE
     KF6::ConfigCore
     KF6::I18n
     KF6::KIOWidgets
+    KF6::KIOGui
     KF6::WindowSystem
     KF6::GlobalAccel
     KF6::XmlGui
@@ -166,6 +173,7 @@ qt_target_qml_sources(spectacular
     Gui/FloatingToolBar.qml
     Gui/Handle.qml
     Gui/HelpMenuButton.qml
+    Gui/HistoryView.qml
     Gui/InlineMessageList.qml
     Gui/Magnifier.qml
     Gui/NewScreenshotToolButton.qml

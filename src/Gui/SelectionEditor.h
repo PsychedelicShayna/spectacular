@@ -7,6 +7,7 @@
 #ifndef SELECTIONEDITOR_H
 #define SELECTIONEDITOR_H
 
+#include "CaptureScope.h"
 #include "ExportManager.h"
 
 #include <memory>
@@ -38,6 +39,8 @@ class SelectionEditor : public QObject
     Q_PROPERTY(Location dragLocation READ dragLocation NOTIFY dragLocationChanged FINAL)
     Q_PROPERTY(QRectF handlesRect READ handlesRect NOTIFY handlesRectChanged FINAL)
     Q_PROPERTY(QPointF mousePosition READ mousePosition NOTIFY mousePositionChanged)
+    Q_PROPERTY(Scope scope READ scope NOTIFY scopeChanged FINAL)
+    Q_PROPERTY(QString scopeLabel READ scopeLabel NOTIFY scopeChanged FINAL)
     /// Whether or not to show the magnifier.
     Q_PROPERTY(bool showMagnifier READ showMagnifier NOTIFY showMagnifierChanged FINAL)
     /// The location that the magnifier is looking at,
@@ -57,6 +60,14 @@ public:
         FollowMouse = Outside, // Semantic alias for the magnifier
     };
     Q_ENUM(Location)
+
+    enum Scope {
+        Region,
+        Window,
+        Monitor,
+        AllScreens,
+    };
+    Q_ENUM(Scope)
 
     static SelectionEditor *instance();
 
@@ -78,6 +89,9 @@ public:
     bool showMagnifier() const;
 
     Location magnifierLocation() const;
+    Scope scope() const;
+    QString scopeLabel() const;
+    void setFrozenCaptureState(const FrozenCaptureState &state);
 
     void forceReleaseCapture(bool) const;
 
@@ -102,6 +116,7 @@ Q_SIGNALS:
     void mousePositionChanged();
     void showMagnifierChanged();
     void magnifierLocationChanged();
+    void scopeChanged();
 
     void accepted(const QRectF &rect, const ExportManager::Actions &actions);
 

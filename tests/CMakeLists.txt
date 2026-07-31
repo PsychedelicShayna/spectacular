@@ -31,3 +31,21 @@ ecm_add_test(
     TEST_NAME "document_session_test"
     LINK_LIBRARIES Qt::Test Kollage
 )
+
+ecm_add_test(
+    CaptureScopeTest.cpp
+    ../src/Gui/CaptureScope.cpp
+    TEST_NAME "capture_scope_test"
+    LINK_LIBRARIES Qt::Test
+)
+
+set(HISTORY_STORE_TEST_SRCS
+    HistoryStoreTest.cpp
+    ../src/HistoryStore.cpp
+)
+kconfig_add_kcfg_files(HISTORY_STORE_TEST_SRCS GENERATE_MOC ${PROJECT_SOURCE_DIR}/src/Gui/SettingsDialog/settings.kcfgc)
+ecm_add_test(
+    ${HISTORY_STORE_TEST_SRCS}
+    TEST_NAME "history_store_test"
+    LINK_LIBRARIES Qt::Test Qt::Gui Qt::Qml KF6::I18n KF6::ConfigCore KF6::ConfigGui
+)
