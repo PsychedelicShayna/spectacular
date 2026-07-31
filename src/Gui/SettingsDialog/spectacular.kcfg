@@ -77,6 +77,18 @@
         <label>Default languages for OCR text recognition</label>
         <default>eng</default>
     </entry>
+    <entry name="blankCanvasWidth" type="Int">
+        <label>Width of the last successfully created blank canvas</label>
+        <default>1920</default>
+    </entry>
+    <entry name="blankCanvasHeight" type="Int">
+        <label>Height of the last successfully created blank canvas</label>
+        <default>1080</default>
+    </entry>
+    <entry name="blankCanvasColor" type="Color">
+        <label>Background color of the last successfully created blank canvas</label>
+        <default>#000000</default>
+    </entry>
 </group>
 <group name="GuiConfig">
     <entry name="selectionRect" type="RectF">

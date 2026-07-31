@@ -43,9 +43,7 @@ ExportMenu::ExportMenu(QWidget *parent)
 {
     setTitle(i18nc("@title:menu", "Export"));
     setIcon(QIcon::fromTheme(u"document-share"_s));
-    addAction(QIcon::fromTheme(u"document-open-folder"_s),
-              i18n("Open Default Screenshots Folder"),
-              this, &ExportMenu::openScreenshotsFolder);
+    addAction(QIcon::fromTheme(u"document-open-folder"_s), i18n("Open Default Screenshots Folder"), this, &ExportMenu::openScreenshotsFolder);
     addAction(KStandardActions::print(this, &ExportMenu::openPrintDialog, this));
 
     createOcrLanguageSubmenu();
@@ -102,16 +100,14 @@ void ExportMenu::getKServiceItems()
 
         connect(action, &QAction::triggered, this, [this, service]() {
             auto captureWindow = qobject_cast<CaptureWindow *>(getWidgetTransientParent(this));
-            if(captureWindow && !captureWindow->accept()) {
+            if (captureWindow && !captureWindow->accept()) {
                 return;
             }
-            QUrl filename;
-            if(ExportManager::instance()->isImageSavedNotInTemp()) {
-                filename = Settings::self()->lastImageSaveLocation();
-            } else {
-                filename = ExportManager::instance()->getAutosaveFilename();
-                SpectacleCore::instance()->syncExportImage();
-                ExportManager::instance()->exportImage(ExportManager::Save, filename);
+            auto core = SpectacleCore::instance();
+            const auto target = core->exportTarget();
+            QUrl filename = !target.dirty ? target.saveUrl : QUrl();
+            if (filename.isEmpty()) {
+                filename = ExportManager::instance()->tempSave(target);
             }
 
             auto *job = new KIO::ApplicationLauncherJob(service);
@@ -135,16 +131,14 @@ void ExportMenu::getKServiceItems()
 
     connect(openWith, &QAction::triggered, this, [this]() {
         auto captureWindow = qobject_cast<CaptureWindow *>(getWidgetTransientParent(this));
-        if(captureWindow && !captureWindow->accept()) {
+        if (captureWindow && !captureWindow->accept()) {
             return;
         }
-        QUrl filename;
-        if(ExportManager::instance()->isImageSavedNotInTemp()) {
-            filename = Settings::self()->lastImageSaveLocation();
-        } else {
-            filename = ExportManager::instance()->getAutosaveFilename();
-            SpectacleCore::instance()->syncExportImage();
-            ExportManager::instance()->exportImage(ExportManager::Save, filename);
+        auto core = SpectacleCore::instance();
+        const auto target = core->exportTarget();
+        QUrl filename = !target.dirty ? target.saveUrl : QUrl();
+        if (filename.isEmpty()) {
+            filename = ExportManager::instance()->tempSave(target);
         }
 
         auto job = new KIO::ApplicationLauncherJob;
@@ -186,7 +180,7 @@ void ExportMenu::loadPurposeMenu()
         if (captureWindow && !captureWindow->accept()) {
             return;
         }
-        const QString dataUri = ExportManager::instance()->tempSave().toString();
+        const QString dataUri = ExportManager::instance()->tempSave(SpectacleCore::instance()->exportTarget()).toString();
         auto mimeType = QMimeDatabase().mimeTypeForFile(dataUri).name();
         QJsonObject inputData = {{u"mimeType"_s, mimeType}, {u"urls"_s, QJsonArray({dataUri})}};
         mPurposeMenu->model()->setInputData(inputData);
@@ -201,15 +195,11 @@ void ExportMenu::loadPurposeItems()
     }
 
     // updated image available, we lazily load it now
-    ExportManager::instance()->updateTimestamp();
-    const QString dataUri = ExportManager::instance()->tempSave().toString();
+    const QString dataUri = ExportManager::instance()->tempSave(SpectacleCore::instance()->exportTarget()).toString();
     mUpdatedImageAvailable = false;
 
     auto mimeType = QMimeDatabase().mimeTypeForFile(dataUri).name();
-    QJsonObject inputData = {
-        {u"mimeType"_s, mimeType},
-        {u"urls"_s, QJsonArray({dataUri})}
-    };
+    QJsonObject inputData = {{u"mimeType"_s, mimeType}, {u"urls"_s, QJsonArray({dataUri})}};
     mPurposeMenu->model()->setInputData(inputData);
     mPurposeMenu->model()->setPluginType(u"Export"_s);
     mPurposeMenu->reload();
@@ -228,6 +218,7 @@ void ExportMenu::openPrintDialog()
     if (auto captureWindow = qobject_cast<CaptureWindow *>(getWidgetTransientParent(this))) {
         captureWindow->accept();
     }
+    const auto target = SpectacleCore::instance()->exportTarget();
     auto printer = new QPrinter(QPrinter::HighResolution);
     auto dialog = new QPrintDialog(printer);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
@@ -235,9 +226,9 @@ void ExportMenu::openPrintDialog()
     // properly set the transientparent chain
     setWidgetTransientParent(dialog, getWidgetTransientParent(this));
 
-    connect(dialog, &QDialog::finished, dialog, [printer](int result){
+    connect(dialog, &QDialog::finished, dialog, [target, printer](int result) {
         if (result == QDialog::Accepted) {
-            ExportManager::instance()->doPrint(printer);
+            ExportManager::instance()->doPrint(target, printer);
         }
         delete printer;
     });

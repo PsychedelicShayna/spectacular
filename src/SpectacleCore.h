@@ -5,14 +5,17 @@
 
 #pragma once
 
+#include <QColor>
 #include <QEventLoopLocker>
 #include <QObject>
+#include <QPointer>
 #include <QQmlEngine>
 #include <QQuickItem>
 #include <QVariantAnimation>
 
 #include "CaptureModeModel.h"
 #include "CommandLineOptions.h"
+#include "DocumentSession.h"
 #include "ExportManager.h"
 #include "Gui/CaptureWindow.h"
 #include "Gui/ViewerWindow.h"
@@ -41,7 +44,10 @@ class SpectacleCore : public QObject
     Q_PROPERTY(QString recordedTime READ recordedTime NOTIFY recordedTimeChanged)
     Q_PROPERTY(bool videoMode READ videoMode WRITE setVideoMode NOTIFY videoModeChanged)
     Q_PROPERTY(QUrl currentVideo READ currentVideo NOTIFY currentVideoChanged)
-    Q_PROPERTY(AnnotationDocument *annotationDocument READ annotationDocument CONSTANT FINAL)
+    Q_PROPERTY(DocumentSessionModel *documents READ documents CONSTANT FINAL)
+    Q_PROPERTY(DocumentSession *currentSession READ currentSession NOTIFY currentSessionChanged FINAL)
+    Q_PROPERTY(int currentSessionIndex READ currentSessionIndex WRITE setCurrentSessionIndex NOTIFY currentSessionChanged FINAL)
+    Q_PROPERTY(AnnotationDocument *annotationDocument READ annotationDocument NOTIFY currentSessionChanged FINAL)
     Q_PROPERTY(bool ocrAvailable READ ocrAvailable NOTIFY ocrStatusChanged FINAL)
     Q_PROPERTY(OcrManager::OcrStatus ocrStatus READ ocrStatus NOTIFY ocrStatusChanged FINAL)
 
@@ -60,6 +66,11 @@ public:
     VideoPlatform *videoPlatform() const;
 
     AnnotationDocument *annotationDocument() const;
+    DocumentSessionModel *documents() const;
+    DocumentSession *currentSession() const;
+    int currentSessionIndex() const;
+    void setCurrentSessionIndex(int index);
+    ExportManager::ExportTarget exportTarget();
 
     QUrl screenCaptureUrl() const;
     void setScreenCaptureUrl(const QUrl &url);
@@ -69,6 +80,7 @@ public:
     QUrl outputUrl() const;
 
     int captureTimeRemaining() const;
+    Q_INVOKABLE void saveAndCloseSession(int index);
     qreal captureProgress() const;
 
     QString recordedTime() const;
@@ -82,6 +94,9 @@ public:
     OcrManager::OcrStatus ocrStatus() const;
     Q_INVOKABLE QVariantMap ocrAvailableLanguages() const;
     Q_INVOKABLE bool startOcrExtraction(const QString &languageCode = QString());
+    Q_INVOKABLE bool openImage(const QUrl &url);
+    Q_INVOKABLE bool createBlankCanvas(int width, int height, const QColor &background);
+    Q_INVOKABLE bool closeSession(int index, bool discard = false);
 
     void initGuiNoScreenshot();
 
@@ -123,6 +138,7 @@ public Q_SLOTS:
     void showErrorMessage(const QString &message);
 
 Q_SIGNALS:
+    void currentSessionChanged();
     void screenCaptureUrlChanged();
     void captureTimeRemainingChanged();
     void captureProgressChanged();
@@ -144,6 +160,16 @@ private:
     };
 
     void takeNewScreenshot(ImagePlatform::GrabMode grabMode, int timeout, bool includePointer, bool includeDecorations, bool includeShadow);
+    static QUrl canonicalLocalUrl(const QUrl &url);
+    static QImage loadLocalImage(const QUrl &url, QString *error);
+    static QUrl canonicalSaveUrl(const QUrl &url);
+    bool saveDestinationAllowed(const QUrl &url, const DocumentSession *session);
+    DocumentSession *appendSession(DocumentSession::DocumentOrigin origin,
+                                   std::unique_ptr<AnnotationDocument> document,
+                                   const QUrl &sourceUrl = {},
+                                   const QUrl &saveUrl = {},
+                                   const QString &title = {});
+    void setCurrentSession(DocumentSession *session);
     void setExportImage(const QImage &image);
     void showViewerIfGuiMode(bool minimized = false);
     void doNotify(ScreenCapture type, const ExportManager::Actions &actions, const QUrl &saveUrl);
@@ -160,7 +186,10 @@ private:
     bool performOcrExtraction(const QString &languageCode);
 
     static SpectacleCore *s_self;
-    std::unique_ptr<AnnotationDocument> m_annotationDocument = nullptr;
+    QPointer<DocumentSession> m_pendingCloseSession;
+    std::unique_ptr<DocumentSessionModel> m_documents;
+    QPointer<DocumentSession> m_currentSession;
+    std::unique_ptr<AnnotationDocument> m_pendingDocument;
     StartMode m_startMode = StartMode::Gui;
     bool m_returnToViewer = false;
     bool m_ocrExportInProgress = false;

@@ -23,6 +23,8 @@ target_sources(spectacular PRIVATE
     ${SPECTACLE_SRCS}
     CaptureModeModel.cpp
     CommandLineOptions.cpp
+    DocumentSession.cpp
+    DocumentSession.h
     ExportManager.cpp
     Geometry.cpp
     OcrManager.cpp

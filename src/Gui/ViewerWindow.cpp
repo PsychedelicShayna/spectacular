@@ -167,11 +167,12 @@ void ViewerWindow::startDrag()
         return;
     }
 
-    SpectacleCore::instance()->syncExportImage();
+    auto core = SpectacleCore::instance();
     auto exportManager = ExportManager::instance();
-    const auto &image = exportManager->image();
-
-    const QUrl tempFile = SpectacleCore::instance()->videoMode() ? SpectacleCore::instance()->currentVideo() : exportManager->tempSave();
+    const bool video = core->videoMode();
+    const auto target = video ? ExportManager::ExportTarget{} : core->exportTarget();
+    const auto &image = target.image;
+    const QUrl tempFile = video ? core->currentVideo() : exportManager->tempSave(target);
     if (!tempFile.isValid()) {
         return;
     }
@@ -190,7 +191,7 @@ void ViewerWindow::startDrag()
     auto dragHandler = new QDrag(this);
     dragHandler->setMimeData(mimeData);
 
-    if (SpectacleCore::instance()->videoMode()) {
+    if (video) {
         auto units = engine()->singletonInstance<Kirigami::Platform::Units *>("org.kde.kirigami.platform", "Units");
         auto iconSize = units->iconSizes()->large();
         dragHandler->setPixmap(QIcon::fromTheme(u"video-x-generic"_s).pixmap(iconSize, iconSize));

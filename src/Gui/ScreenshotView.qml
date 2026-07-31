@@ -18,6 +18,22 @@ EmptyPage {
     readonly property real minZoom: Math.min(fitZoom, 1)
     readonly property real maxZoom: Math.max(minZoom, 8)
     readonly property real currentZoom: annotationEditor.scale
+    property bool restoringViewState: false
+
+    function restoreViewState() {
+        const session = SpectacleCore.currentSession
+        if (!session) {
+            return
+        }
+        restoringViewState = true
+        annotationEditor.scale = session.zoom > 0
+            ? Math.max(root.minZoom, Math.min(session.zoom, root.maxZoom))
+            : root.fitZoom
+        flickable.contentX = session.viewportPosition.x
+        flickable.contentY = session.viewportPosition.y
+        flickable.returnToBounds()
+        Qt.callLater(() => restoringViewState = false)
+    }
 
     function zoomToPercent(percent, center = flickable.mapToItem(flickable.contentItem,
                                                                  flickable.width / 2,
@@ -25,6 +41,9 @@ EmptyPage {
         const oldW = SpectacleCore.annotationDocument.canvasRect.width * annotationEditor.scale
         const oldH = SpectacleCore.annotationDocument.canvasRect.height * annotationEditor.scale
         annotationEditor.scale = Math.max(root.minZoom, Math.min(percent, root.maxZoom))
+        if (SpectacleCore.currentSession) {
+            SpectacleCore.currentSession.zoom = annotationEditor.scale
+        }
         const w = SpectacleCore.annotationDocument.canvasRect.width * annotationEditor.scale
         const h = SpectacleCore.annotationDocument.canvasRect.height * annotationEditor.scale
 
@@ -79,6 +98,16 @@ EmptyPage {
         rebound: Transition {} // Instant transition. Null doesn't do this.
         contentWidth: Math.max(width, SpectacleCore.annotationDocument.canvasRect.width * annotationEditor.scale)
         contentHeight: Math.max(height, SpectacleCore.annotationDocument.canvasRect.height * annotationEditor.scale)
+        onContentXChanged: {
+            if (!root.restoringViewState && SpectacleCore.currentSession) {
+                SpectacleCore.currentSession.viewportPosition = Qt.point(contentX, contentY)
+            }
+        }
+        onContentYChanged: {
+            if (!root.restoringViewState && SpectacleCore.currentSession) {
+                SpectacleCore.currentSession.viewportPosition = Qt.point(contentX, contentY)
+            }
+        }
 
         Kirigami.WheelHandler {
             property point angleDelta: Qt.point(0,0)
@@ -197,5 +226,14 @@ EmptyPage {
             }
         }
     }
+
+    Connections {
+        target: SpectacleCore
+        function onCurrentSessionChanged() {
+            Qt.callLater(root.restoreViewState)
+        }
+    }
+
+    Component.onCompleted: Qt.callLater(root.restoreViewState)
 
 }
