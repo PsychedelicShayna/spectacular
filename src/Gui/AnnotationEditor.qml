@@ -39,6 +39,7 @@ AnnotationViewport {
         }
     }
 
+
     component ToolShortcut: Shortcut {
         required property int tool
         enabled: root.enabled && !textTool.shouldShow

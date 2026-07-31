@@ -227,6 +227,25 @@ EmptyPage {
         }
     }
 
+    Rectangle {
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.top: parent.top
+        anchors.topMargin: 12
+        z: 2
+        width: cycleLabel.implicitWidth + 20
+        height: cycleLabel.implicitHeight + 10
+        radius: height / 2
+        color: "#cc202020"
+        visible: annotationEditor.overlapCycleTotal > 1
+
+        Text {
+            id: cycleLabel
+            anchors.centerIn: parent
+            color: "white"
+            text: qsTr("%1 of %2").arg(annotationEditor.overlapCycleCurrent).arg(annotationEditor.overlapCycleTotal)
+        }
+    }
+
     Connections {
         target: SpectacleCore
         function onCurrentSessionChanged() {
