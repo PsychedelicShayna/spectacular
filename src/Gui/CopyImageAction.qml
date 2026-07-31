@@ -3,7 +3,7 @@
  */
 
 import QtQuick.Templates as T
-import org.kde.spectacle.private
+import io.github.psychedelicshayna.spectacular
 
 T.Action {
     // We don't use this in video mode because you can't copy raw video to the

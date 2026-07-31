@@ -5,7 +5,7 @@
 import QtQuick
 import QtQuick.Templates as T
 import QtQuick.Controls as QQC
-import org.kde.spectacle.private
+import io.github.psychedelicshayna.spectacular
 import org.kollage
 
 ButtonGrid {

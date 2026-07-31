@@ -4,7 +4,7 @@
 
 import QtQuick
 import QtQuick.Templates as T
-import org.kde.spectacle.private
+import io.github.psychedelicshayna.spectacular
 
 T.Label {
     id: root

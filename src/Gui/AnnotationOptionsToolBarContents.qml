@@ -6,7 +6,7 @@ import QtQuick
 import QtQuick.Controls as QQC
 import QtQuick.Templates as T
 import org.kde.kirigami as Kirigami
-import org.kde.spectacle.private
+import io.github.psychedelicshayna.spectacular
 import org.kollage
 
 Row {

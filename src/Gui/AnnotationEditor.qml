@@ -7,7 +7,7 @@
 import QtQuick
 import QtQuick.Layouts
 import org.kollage
-import org.kde.spectacle.private
+import io.github.psychedelicshayna.spectacular
 
 AnnotationViewport {
     id: root

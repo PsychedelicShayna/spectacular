@@ -5,7 +5,7 @@
  */
 
 import QtQuick.Templates as T
-import org.kde.spectacle.private
+import io.github.psychedelicshayna.spectacular
 
 T.Action {
     enabled: !SpectacleCore.videoMode && 

@@ -3,11 +3,11 @@
 KDOCTOOLS_CREATE_HANDBOOK(
     index.docbook
         INSTALL_DESTINATION ${KDE_INSTALL_DOCBUNDLEDIR}/en
-        SUBDIR spectacle
+        SUBDIR spectacular
 )
 
 KDOCTOOLS_CREATE_MANPAGE(
-    man-spectacle.1.docbook 1
+    man-spectacular.1.docbook 1
     INSTALL_DESTINATION
     ${KDE_INSTALL_MANDIR}
 )

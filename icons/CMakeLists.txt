@@ -3,12 +3,12 @@
 
 ecm_install_icons(
     ICONS
-        sc-apps-spectacle.svg
+        sc-apps-spectacular.svg
     DESTINATION ${KDE_INSTALL_ICONDIR}
     THEME hicolor
 )
 
-qt_add_resources(spectacle "spectacle_icons"
+qt_add_resources(spectacular "spectacular_icons"
     PREFIX "/icons"
     FILES
         256-status-media-recording-started.webp
