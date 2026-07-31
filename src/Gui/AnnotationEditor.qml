@@ -6,7 +6,7 @@
 
 import QtQuick
 import QtQuick.Layouts
-import org.kde.kquickimageeditor
+import org.kollage
 import org.kde.spectacle.private
 
 AnnotationViewport {

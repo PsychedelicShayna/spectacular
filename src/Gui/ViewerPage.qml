@@ -8,7 +8,7 @@ import QtQuick.Layouts
 import QtQuick.Controls as QQC
 import org.kde.kirigami as Kirigami
 import org.kde.spectacle.private
-import org.kde.kquickimageeditor
+import org.kollage
 
 /**
  * This page is shown when a screenshot has been taken
