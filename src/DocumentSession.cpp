@@ -106,6 +106,15 @@ void DocumentSession::setSaveUrl(const QUrl &url)
     }
 }
 
+void DocumentSession::setHistoryId(const QString &id)
+{
+    if (m_historyId == id) {
+        return;
+    }
+    m_historyId = id;
+    Q_EMIT historyIdChanged();
+}
+
 void DocumentSession::setTitle(const QString &title)
 {
     if (m_title == title) {

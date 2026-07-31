@@ -8,7 +8,7 @@ import io.github.psychedelicshayna.spectacular
 T.Action {
     // We don't use this in video mode because the video is already
     // automatically saved and you can't edit the video.
-    enabled: !SpectacleCore.videoMode
+    enabled: !SpectacleCore.videoMode && !SpectacleCore.historyVisible
     icon.name: "document-save"
     text: i18nc("@action", "Save")
     onTriggered: contextWindow.save()

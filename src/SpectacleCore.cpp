@@ -17,6 +17,7 @@
 #include "Gui/Selection.h"
 #include "Gui/SelectionEditor.h"
 #include "Gui/SpectacleWindow.h"
+#include "HistoryThumbnailProvider.h"
 #include "ImageMetaData.h"
 #include "OcrManager.h"
 #if WITH_X11
@@ -128,6 +129,13 @@ SpectacleCore::SpectacleCore(QObject *parent)
     m_videoPlatform = loadVideoPlatform();
     auto imagePlatform = m_imagePlatform.get();
     m_documents = std::make_unique<DocumentSessionModel>(this);
+    m_historyStore = std::make_unique<HistoryStore>(QString(), this);
+    connect(m_historyStore.get(), &HistoryStore::errorMessage, this, &SpectacleCore::showErrorMessage);
+    if (!m_historyStore->initializationError().isEmpty()) {
+        QTimer::singleShot(0, this, [this] {
+            InlineMessageModel::instance()->push(InlineMessageModel::Error, m_historyStore->initializationError());
+        });
+    }
 
     // essential connections
     connect(
@@ -175,7 +183,10 @@ SpectacleCore::SpectacleCore(QObject *parent)
                 deleteWindows();
                 m_pendingDocument->cropCanvas(rect);
                 auto document = std::move(m_pendingDocument);
-                appendSession(DocumentSession::DocumentOrigin::Capture, std::move(document), {}, {}, i18nc("@title:tab", "Capture"));
+                const auto timestamp = QDateTime::currentDateTime();
+                const auto historyId = addCaptureToHistory(document->renderToImage(), i18nc("@title:history", "Capture"), timestamp);
+                appendSession(DocumentSession::DocumentOrigin::Capture, std::move(document), {}, {}, historyId, i18nc("@title:tab", "Capture"), timestamp);
+                setHistoryVisible(false);
                 syncExportImage();
                 auto exportActions = actions & ExportManager::AnyAction ? actions : autoExportActions();
                 if (m_ocrExportInProgress) {
@@ -202,9 +213,12 @@ SpectacleCore::SpectacleCore(QObject *parent)
 
     connect(imagePlatform, &ImagePlatform::newScreenshotTaken, this, [this](const QImage &image) {
         InlineMessageModel::instance()->clear();
+        const auto timestamp = QDateTime::currentDateTime();
+        const auto historyId = addCaptureToHistory(image, i18nc("@title:history", "Capture"), timestamp);
         auto document = std::make_unique<AnnotationDocument>();
         document->setBaseImage(image);
-        appendSession(DocumentSession::DocumentOrigin::Capture, std::move(document), {}, {}, i18nc("@title:tab", "Capture"));
+        appendSession(DocumentSession::DocumentOrigin::Capture, std::move(document), {}, {}, historyId, i18nc("@title:tab", "Capture"), timestamp);
+        setHistoryVisible(false);
         setExportImage(image);
         ExportManager::instance()->updateTimestamp();
         m_returnToViewer = true;
@@ -299,7 +313,8 @@ SpectacleCore::SpectacleCore(QObject *parent)
         SpectacleWindow::setTitleForAll(SpectacleWindow::Previous);
         const auto windows = SpectacleWindow::instances();
         if (windows.empty()) {
-            initViewerWindow(m_currentSession ? ViewerWindow::Viewer : ViewerWindow::Dialog);
+            setHistoryVisible(!m_currentSession);
+            initViewerWindow(ViewerWindow::Viewer);
             ViewerWindow::instance()->setVisible(true);
             return;
         }
@@ -711,6 +726,7 @@ SpectacleCore::SpectacleCore(QObject *parent)
                     return;
                 }
                 session->setSaveUrl(canonicalSaveUrl(url));
+                updateSessionHistoryAfterSave(session, canonicalSaveUrl(url));
                 const bool savedCapturedRevision = session->revision() == revision;
                 if (savedCapturedRevision) {
                     session->markClean(revision);
@@ -914,9 +930,47 @@ int SpectacleCore::currentSessionIndex() const
 void SpectacleCore::setCurrentSessionIndex(int index)
 {
     setCurrentSession(m_documents->at(index));
+    if (m_currentSession) {
+        setHistoryVisible(false);
+    }
+}
+
+HistoryModel *SpectacleCore::history() const
+{
+    return m_historyStore->model();
+}
+
+bool SpectacleCore::historyVisible() const
+{
+    return m_historyVisible;
+}
+
+void SpectacleCore::setHistoryVisible(bool visible)
+{
+    if (visible) {
+        history()->refresh();
+    }
+    if (m_historyVisible == visible) {
+        return;
+    }
+    m_historyVisible = visible;
+    Q_EMIT historyVisibleChanged();
 }
 ExportManager::ExportTarget SpectacleCore::exportTarget()
 {
+    if (m_historyVisible) {
+        const auto record = history()->recordAt(history()->currentIndex());
+        if (!record || !QFileInfo::exists(record->url.toLocalFile())) {
+            return {};
+        }
+        QString error;
+        const auto image = loadLocalImage(record->url, &error);
+        if (image.isNull()) {
+            return {};
+        }
+        return {image, record->timestamp, nullptr, 0, {}, record->url, false};
+    }
+
     auto session = m_currentSession;
     auto document = session ? session->document() : nullptr;
     if (!document) {
@@ -1006,9 +1060,11 @@ DocumentSession *SpectacleCore::appendSession(DocumentSession::DocumentOrigin or
                                               std::unique_ptr<AnnotationDocument> document,
                                               const QUrl &sourceUrl,
                                               const QUrl &saveUrl,
-                                              const QString &title)
+                                              const QString &historyId,
+                                              const QString &title,
+                                              const QDateTime &timestamp)
 {
-    auto session = new DocumentSession(origin, std::move(document), sourceUrl, saveUrl, {}, title, QDateTime::currentDateTime(), m_documents.get());
+    auto session = new DocumentSession(origin, std::move(document), sourceUrl, saveUrl, historyId, title, timestamp, m_documents.get());
     m_documents->append(session);
     connect(session->document(), &AnnotationDocument::repaintNeeded, m_annotationSyncTimer.get(), qOverload<>(&QTimer::start));
     setCurrentSession(session);
@@ -1032,6 +1088,7 @@ bool SpectacleCore::openImage(const QUrl &url)
     const QUrl canonicalUrl = canonicalLocalUrl(url);
     if (auto existing = m_documents->findByOwnedUrl(canonicalUrl)) {
         setCurrentSession(existing);
+        setHistoryVisible(false);
         showViewerIfGuiMode();
         return true;
     }
@@ -1043,6 +1100,7 @@ bool SpectacleCore::openImage(const QUrl &url)
         return false;
     }
 
+    const auto record = m_historyStore->addExternal(HistoryRecord::Origin::OpenedFile, canonicalUrl, QFileInfo(canonicalUrl.toLocalFile()).fileName());
     auto document = std::make_unique<AnnotationDocument>();
     document->setBaseImage(image);
     document->setModified(false);
@@ -1050,7 +1108,34 @@ bool SpectacleCore::openImage(const QUrl &url)
                   std::move(document),
                   canonicalUrl,
                   canonicalUrl,
+                  record ? record->id : QString(),
                   QFileInfo(canonicalUrl.toLocalFile()).fileName());
+    setHistoryVisible(false);
+    m_returnToViewer = true;
+    showViewerIfGuiMode();
+    return true;
+}
+
+bool SpectacleCore::openSelectedHistory()
+{
+    const auto record = history()->recordAt(history()->currentIndex());
+    if (!record || !QFileInfo::exists(record->url.toLocalFile())) {
+        showErrorMessage(i18nc("@info", "The selected history image is unavailable."));
+        return false;
+    }
+
+    QString error;
+    const auto image = loadLocalImage(record->url, &error);
+    if (image.isNull()) {
+        showErrorMessage(error);
+        return false;
+    }
+
+    auto document = std::make_unique<AnnotationDocument>();
+    document->setBaseImage(image);
+    document->setModified(false);
+    appendSession(DocumentSession::DocumentOrigin::HistoryFile, std::move(document), record->url, {}, record->id, record->title, record->timestamp);
+    setHistoryVisible(false);
     m_returnToViewer = true;
     showViewerIfGuiMode();
     return true;
@@ -1101,6 +1186,37 @@ bool SpectacleCore::insertImage(const QImage &image, const QPointF &center, cons
     return true;
 }
 
+QString SpectacleCore::addCaptureToHistory(const QImage &image, const QString &title, const QDateTime &timestamp)
+{
+    const auto record = m_historyStore->addCapture(image, title, timestamp);
+    return record ? record->id : QString();
+}
+
+void SpectacleCore::updateSessionHistoryAfterSave(DocumentSession *session, const QUrl &url)
+{
+    if (!session || url.isEmpty() || session->origin() == DocumentSession::DocumentOrigin::Capture) {
+        return;
+    }
+
+    if (session->origin() == DocumentSession::DocumentOrigin::HistoryFile) {
+        const auto record = m_historyStore->addExternal(HistoryRecord::Origin::OpenedFile, url, session->title(), session->timestamp());
+        if (record) {
+            session->setHistoryId(record->id);
+        }
+        return;
+    }
+
+    if (!session->historyId().isEmpty() && m_historyStore->findById(session->historyId())) {
+        m_historyStore->updateExternal(session->historyId(), url, session->title());
+        return;
+    }
+    const auto origin =
+        session->origin() == DocumentSession::DocumentOrigin::BlankCanvas ? HistoryRecord::Origin::BlankCanvas : HistoryRecord::Origin::OpenedFile;
+    const auto record = m_historyStore->addExternal(origin, url, session->title(), session->timestamp());
+    if (record) {
+        session->setHistoryId(record->id);
+    }
+}
 bool SpectacleCore::createBlankCanvas(int width, int height, const QColor &background)
 {
     if (width <= 0 || height <= 0 || !background.isValid()) {
@@ -1121,7 +1237,8 @@ bool SpectacleCore::createBlankCanvas(int width, int height, const QColor &backg
     Settings::setBlankCanvasWidth(width);
     Settings::setBlankCanvasHeight(height);
     Settings::setBlankCanvasColor(background);
-    appendSession(DocumentSession::DocumentOrigin::BlankCanvas, std::move(document), {}, {}, i18nc("@title:tab", "Untitled"));
+    appendSession(DocumentSession::DocumentOrigin::BlankCanvas, std::move(document), {}, {}, {}, i18nc("@title:tab", "Untitled"));
+    setHistoryVisible(false);
     m_returnToViewer = true;
     showViewerIfGuiMode();
     return true;
@@ -1137,9 +1254,9 @@ bool SpectacleCore::closeSession(int index, bool discard)
     const bool wasCurrent = session == m_currentSession;
     const int count = m_documents->rowCount();
     if (wasCurrent && count == 1) {
-        deleteWindows();
         m_currentSession = nullptr;
         m_documents->remove(session);
+        setHistoryVisible(true);
         Q_EMIT currentSessionChanged();
         return true;
     }
@@ -1424,8 +1541,7 @@ void SpectacleCore::activate(const QStringList &arguments, const QString &workin
         if (isGuiNull()) {
             if (m_cliOptions[Option::LaunchOnly] || //
                 (Settings::launchAction() == Settings::DoNotTakeScreenshot && !captureModeFromCli)) {
-                initViewerWindow(ViewerWindow::Dialog);
-                ViewerWindow::instance()->setVisible(true);
+                initGuiNoScreenshot();
             } else {
                 if (m_videoMode) {
                     startRecording(recordingMode, includePointer);
@@ -1558,7 +1674,8 @@ void SpectacleCore::cancelScreenshot()
         Q_EMIT currentSessionChanged();
     }
     if (!ViewerWindow::instance()) {
-        initViewerWindow(m_currentSession ? ViewerWindow::Viewer : ViewerWindow::Dialog);
+        setHistoryVisible(!m_currentSession);
+        initViewerWindow(ViewerWindow::Viewer);
         ViewerWindow::instance()->setVisible(true);
     } else {
         Q_EMIT allDone();
@@ -1772,7 +1889,8 @@ bool SpectacleCore::isGuiNull() const
 
 void SpectacleCore::initGuiNoScreenshot()
 {
-    initViewerWindow(ViewerWindow::Dialog);
+    setHistoryVisible(true);
+    initViewerWindow(ViewerWindow::Viewer);
     ViewerWindow::instance()->setVisible(true);
 }
 
@@ -1800,6 +1918,7 @@ QQmlEngine *SpectacleCore::getQmlEngine()
     if (m_engine == nullptr) {
         m_engine = std::make_unique<QQmlEngine>(this);
         m_engine->rootContext()->setContextObject(new KLocalizedQmlContext(m_engine.get()));
+        m_engine->addImageProvider(u"historythumbnail"_s, new HistoryThumbnailProvider(m_historyStore.get()));
     }
     return m_engine.get();
 }

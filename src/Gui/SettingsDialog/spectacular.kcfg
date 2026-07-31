@@ -47,6 +47,10 @@
         </choices>
         <default>PostScreenshotDoNothing</default>
     </entry>
+    <entry name="includeNonCaptureHistory" type="Bool">
+        <label>Show opened files and blank canvases in image history</label>
+        <default>false</default>
+    </entry>
     <entry name="useLightMaskColor" type="Bool">
         <label>Whether to use a light color mask in the region selection dialog</label>
         <default>false</default>

@@ -8,7 +8,7 @@ import io.github.psychedelicshayna.spectacular
 T.Action {
     // We don't use this in video mode because you can't copy raw video to the
     // clipboard, or at least not elegantly.
-    enabled: !SpectacleCore.videoMode
+    enabled: !SpectacleCore.videoMode && (!SpectacleCore.historyVisible || SpectacleCore.history.currentAvailable)
     icon.name: "edit-copy"
     text: i18nc("@action", "Copy")
     onTriggered: contextWindow.copyImage()
