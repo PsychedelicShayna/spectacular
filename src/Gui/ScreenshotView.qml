@@ -5,107 +5,143 @@
 
 import QtQuick
 import QtQuick.Controls as QQC
-import org.kde.kirigami as Kirigami
 import io.github.psychedelicshayna.spectacular
+import org.kde.kirigami as Kirigami
 import org.kollage
 
 // Can't use ScrollView because ScrollView prevents mice from being able to drag the view
 EmptyPage {
     id: root
 
-    readonly property real fitZoom: Math.min(flickable.width / SpectacleCore.annotationDocument.canvasRect.width,
-                                             flickable.height / SpectacleCore.annotationDocument.canvasRect.height)
+    // The Flickable has no size until the first layout pass, and a document may
+    // not have a canvas yet. Restoring view state before both are true would
+    // compute a fit zoom of 0 and permanently scale the editor to nothing.
+    readonly property bool viewportReady: flickable.width > 0 && flickable.height > 0 && SpectacleCore.annotationDocument !== null && SpectacleCore.annotationDocument.canvasRect.width > 0 && SpectacleCore.annotationDocument.canvasRect.height > 0
+    readonly property real fitZoom: viewportReady ? Math.min(flickable.width / SpectacleCore.annotationDocument.canvasRect.width, flickable.height / SpectacleCore.annotationDocument.canvasRect.height) : 1
     readonly property real minZoom: Math.min(fitZoom, 1)
     readonly property real maxZoom: Math.max(minZoom, 8)
     readonly property real currentZoom: annotationEditor.scale
     property bool restoringViewState: false
+    property bool viewStateRestorePending: false
 
     function restoreViewState() {
-        const session = SpectacleCore.currentSession
+        const session = SpectacleCore.currentSession;
         if (!session) {
-            return
+            viewStateRestorePending = false;
+            return ;
         }
-        restoringViewState = true
-        annotationEditor.scale = session.zoom > 0
-            ? Math.max(root.minZoom, Math.min(session.zoom, root.maxZoom))
-            : root.fitZoom
-        flickable.contentX = session.viewportPosition.x
-        flickable.contentY = session.viewportPosition.y
-        flickable.returnToBounds()
-        Qt.callLater(() => restoringViewState = false)
+        // Defer until geometry exists rather than baking in a zero scale.
+        if (!viewportReady) {
+            viewStateRestorePending = true;
+            return ;
+        }
+        viewStateRestorePending = false;
+        restoringViewState = true;
+        annotationEditor.scale = session.zoom > 0 ? Math.max(root.minZoom, Math.min(session.zoom, root.maxZoom)) : root.fitZoom;
+        flickable.contentX = session.viewportPosition.x;
+        flickable.contentY = session.viewportPosition.y;
+        flickable.returnToBounds();
+        Qt.callLater(() => {
+            return restoringViewState = false;
+        });
     }
 
     function visibleDocumentCenter() {
-        const sceneCenter = flickable.mapToItem(null, flickable.width / 2, flickable.height / 2)
-        return Utils.sceneToDocumentPoint(sceneCenter, annotationEditor)
+        const sceneCenter = flickable.mapToItem(null, flickable.width / 2, flickable.height / 2);
+        return Utils.sceneToDocumentPoint(sceneCenter, annotationEditor);
     }
 
     function visibleDocumentSize() {
-        return Qt.size(flickable.width / annotationEditor.scale,
-                       flickable.height / annotationEditor.scale)
+        return Qt.size(flickable.width / annotationEditor.scale, flickable.height / annotationEditor.scale);
     }
 
     function pasteImage() {
-        return SpectacleCore.pasteImage(visibleDocumentCenter(), visibleDocumentSize())
+        return SpectacleCore.pasteImage(visibleDocumentCenter(), visibleDocumentSize());
     }
 
     function insertImage(url) {
-        return SpectacleCore.insertImage(url, visibleDocumentCenter(), visibleDocumentSize())
+        return SpectacleCore.insertImage(url, visibleDocumentCenter(), visibleDocumentSize());
     }
 
-    function zoomToPercent(percent, center = flickable.mapToItem(flickable.contentItem,
-                                                                 flickable.width / 2,
-                                                                 flickable.height / 2)) {
-        const oldW = SpectacleCore.annotationDocument.canvasRect.width * annotationEditor.scale
-        const oldH = SpectacleCore.annotationDocument.canvasRect.height * annotationEditor.scale
-        annotationEditor.scale = Math.max(root.minZoom, Math.min(percent, root.maxZoom))
-        if (SpectacleCore.currentSession) {
-            SpectacleCore.currentSession.zoom = annotationEditor.scale
-        }
-        const w = SpectacleCore.annotationDocument.canvasRect.width * annotationEditor.scale
-        const h = SpectacleCore.annotationDocument.canvasRect.height * annotationEditor.scale
+    function zoomToPercent(percent, center = flickable.mapToItem(flickable.contentItem, flickable.width / 2, flickable.height / 2)) {
+        const oldW = SpectacleCore.annotationDocument.canvasRect.width * annotationEditor.scale;
+        const oldH = SpectacleCore.annotationDocument.canvasRect.height * annotationEditor.scale;
+        annotationEditor.scale = Math.max(root.minZoom, Math.min(percent, root.maxZoom));
+        if (SpectacleCore.currentSession)
+            SpectacleCore.currentSession.zoom = annotationEditor.scale;
 
+        const w = SpectacleCore.annotationDocument.canvasRect.width * annotationEditor.scale;
+        const h = SpectacleCore.annotationDocument.canvasRect.height * annotationEditor.scale;
         if (center.x !== 0) {
-            const min = flickable.width - Math.max(w, flickable.contentItem.width)
-            const target = dprRound(flickable.contentItem.x + center.x + (-center.x * w / oldW))
-            flickable.contentX = -Math.max(min, Math.min(target, 0)) // max
+            const min = flickable.width - Math.max(w, flickable.contentItem.width);
+            const target = dprRound(flickable.contentItem.x + center.x + (-center.x * w / oldW));
+            flickable.contentX = -Math.max(min, Math.min(target, 0)); // max
         }
         if (center.y !== 0) {
-            const min = flickable.height - Math.max(h, flickable.contentItem.height)
-            const target = dprRound(flickable.contentItem.y + center.y + (-center.y * w / oldW))
-            flickable.contentY = -Math.max(min, Math.min(target, 0)) // max
+            const min = flickable.height - Math.max(h, flickable.contentItem.height);
+            const target = dprRound(flickable.contentItem.y + center.y + (-center.y * w / oldW));
+            flickable.contentY = -Math.max(min, Math.min(target, 0)); // max
         }
-        flickable.returnToBounds()
+        flickable.returnToBounds();
     }
 
-    function zoomIn(centerPos = flickable.mapToItem(flickable.contentItem,
-                                                    flickable.width / 2,
-                                                    flickable.height / 2)) {
-        let stepSize = 1
-        if (currentZoom < 1) {
-            stepSize = 0.25
-        } else if (currentZoom < 2) {
-            stepSize = 0.5
-        }
-        zoomToPercent(currentZoom - (currentZoom % stepSize) + stepSize, centerPos)
+    function zoomIn(centerPos = flickable.mapToItem(flickable.contentItem, flickable.width / 2, flickable.height / 2)) {
+        let stepSize = 1;
+        if (currentZoom < 1)
+            stepSize = 0.25;
+        else if (currentZoom < 2)
+            stepSize = 0.5;
+        zoomToPercent(currentZoom - (currentZoom % stepSize) + stepSize, centerPos);
     }
 
-    function zoomOut(centerPos = flickable.mapToItem(flickable.contentItem,
-                                                     flickable.width / 2,
-                                                     flickable.height / 2)) {
-        let inverseRemainder = 1 - (currentZoom % 1)
-        let stepSize = 1
-        if (currentZoom <= 1) {
-            stepSize = 0.25
-        } else if (currentZoom <= 2) {
-            stepSize = 0.5
-        }
-        zoomToPercent(currentZoom + (inverseRemainder % stepSize) - stepSize, centerPos)
+    function zoomOut(centerPos = flickable.mapToItem(flickable.contentItem, flickable.width / 2, flickable.height / 2)) {
+        let inverseRemainder = 1 - (currentZoom % 1);
+        let stepSize = 1;
+        if (currentZoom <= 1)
+            stepSize = 0.25;
+        else if (currentZoom <= 2)
+            stepSize = 0.5;
+        zoomToPercent(currentZoom + (inverseRemainder % stepSize) - stepSize, centerPos);
     }
 
+    onViewportReadyChanged: {
+        if (viewportReady && viewStateRestorePending) {
+            restoreViewState();
+        }
+    }
     leftPadding: mirrored && verticalScrollBar.visible ? verticalScrollBar.width : 0
     rightPadding: !mirrored && verticalScrollBar.visible ? verticalScrollBar.width : 0
     bottomPadding: horizontalScrollBar.visible ? horizontalScrollBar.height : 0
+    Component.onCompleted: Qt.callLater(root.restoreViewState)
+
+    Rectangle {
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.top: parent.top
+        anchors.topMargin: 12
+        z: 2
+        width: cycleLabel.implicitWidth + 20
+        height: cycleLabel.implicitHeight + 10
+        radius: height / 2
+        color: "#cc202020"
+        visible: annotationEditor.overlapCycleTotal > 1
+
+        Text {
+            id: cycleLabel
+
+            anchors.centerIn: parent
+            color: "white"
+            text: qsTr("%1 of %2").arg(annotationEditor.overlapCycleCurrent).arg(annotationEditor.overlapCycleTotal)
+        }
+
+    }
+
+    Connections {
+        function onCurrentSessionChanged() {
+            Qt.callLater(root.restoreViewState);
+        }
+
+        target: SpectacleCore
+    }
 
     contentItem: Flickable {
         id: flickable
@@ -113,75 +149,57 @@ EmptyPage {
         clip: true
         interactive: SpectacleCore.annotationDocument.tool.type === AnnotationTool.NoTool
         boundsBehavior: Flickable.StopAtBounds
-        rebound: Transition {} // Instant transition. Null doesn't do this.
         contentWidth: Math.max(width, SpectacleCore.annotationDocument.canvasRect.width * annotationEditor.scale)
         contentHeight: Math.max(height, SpectacleCore.annotationDocument.canvasRect.height * annotationEditor.scale)
         onContentXChanged: {
-            if (!root.restoringViewState && SpectacleCore.currentSession) {
-                SpectacleCore.currentSession.viewportPosition = Qt.point(contentX, contentY)
-            }
+            if (!root.restoringViewState && SpectacleCore.currentSession)
+                SpectacleCore.currentSession.viewportPosition = Qt.point(contentX, contentY);
+
         }
         onContentYChanged: {
-            if (!root.restoringViewState && SpectacleCore.currentSession) {
-                SpectacleCore.currentSession.viewportPosition = Qt.point(contentX, contentY)
-            }
+            if (!root.restoringViewState && SpectacleCore.currentSession)
+                SpectacleCore.currentSession.viewportPosition = Qt.point(contentX, contentY);
+
         }
 
         Kirigami.WheelHandler {
-            property point angleDelta: Qt.point(0,0)
+            property point angleDelta: Qt.point(0, 0)
+
             target: flickable
             keyNavigationEnabled: true
             scrollFlickableTarget: true
             horizontalStepSize: dprRound(Application.styleHints.wheelScrollLines * 20)
             verticalStepSize: dprRound(Application.styleHints.wheelScrollLines * 20)
-            onWheel: wheel => {
-                    if (wheel.modifiers & Qt.ControlModifier && scrollFlickableTarget) {
+            onWheel: (wheel) => {
+                if (wheel.modifiers & Qt.ControlModifier && scrollFlickableTarget) {
                     // apparently it's impossible to add points to each other directly in QML
-                    angleDelta.x += wheel.angleDelta.x
-                    angleDelta.y += wheel.angleDelta.y
+                    angleDelta.x += wheel.angleDelta.x;
+                    angleDelta.y += wheel.angleDelta.y;
                     if (angleDelta.x >= 120 || angleDelta.y >= 120) {
-                        angleDelta = Qt.point(0,0)
-                        const centerPos = flickable.mapToItem(flickable.contentItem, wheel.x, wheel.y)
-                        root.zoomIn(centerPos)
+                        angleDelta = Qt.point(0, 0);
+                        const centerPos = flickable.mapToItem(flickable.contentItem, wheel.x, wheel.y);
+                        root.zoomIn(centerPos);
                     } else if (angleDelta.x <= -120 || angleDelta.y <= -120) {
-                        angleDelta = Qt.point(0,0)
-                        const centerPos = flickable.mapToItem(flickable.contentItem, wheel.x, wheel.y)
-                        root.zoomOut(centerPos)
+                        angleDelta = Qt.point(0, 0);
+                        const centerPos = flickable.mapToItem(flickable.contentItem, wheel.x, wheel.y);
+                        root.zoomOut(centerPos);
                     }
-                    wheel.accepted = true
+                    wheel.accepted = true;
                 }
             }
         }
 
         PinchHandler {
             id: pinchHandler
+
             acceptedButtons: Qt.LeftButton
             target: null
             // No 2 finger drag because it's difficult to make without the
             // viewport moving in janky ways. The viewport still moves in janky
             // ways near edges, but it's not as bad as with 2 finger drag.
             onScaleChanged: (delta) => {
-                root.zoomToPercent(root.currentZoom * delta)
+                root.zoomToPercent(root.currentZoom * delta);
             }
-        }
-
-        QQC.ScrollBar.vertical: QQC.ScrollBar {
-            id: verticalScrollBar
-            parent: root
-            z: 1
-            anchors.right: parent.right
-            y: root.topPadding
-            height: root.availableHeight
-            active: horizontalScrollBar.active
-        }
-        QQC.ScrollBar.horizontal: QQC.ScrollBar {
-            id: horizontalScrollBar
-            parent: root
-            z: 1
-            x: root.leftPadding
-            anchors.bottom: parent.bottom
-            width: root.availableWidth
-            active: verticalScrollBar.active
         }
 
         MouseArea {
@@ -189,16 +207,13 @@ EmptyPage {
             anchors.fill: annotationEditor
             transformOrigin: annotationEditor.transformOrigin
             scale: annotationEditor.scale
-            enabled: flickable.interactive
-                && (flickable.contentItem.width > flickable.width
-                    || flickable.contentItem.height > flickable.height)
-            cursorShape: enabled
-                ? (containsPress || flickable.dragging ? Qt.ClosedHandCursor : Qt.OpenHandCursor)
-                : undefined
+            enabled: flickable.interactive && (flickable.contentItem.width > flickable.width || flickable.contentItem.height > flickable.height)
+            cursorShape: enabled ? (containsPress || flickable.dragging ? Qt.ClosedHandCursor : Qt.OpenHandCursor) : undefined
         }
 
         AnnotationEditor {
             id: annotationEditor
+
             x: dprRound((flickable.contentItem.width - SpectacleCore.annotationDocument.canvasRect.width * scale) / 2)
             y: dprRound((flickable.contentItem.height - SpectacleCore.annotationDocument.canvasRect.height * scale) / 2)
             implicitWidth: SpectacleCore.annotationDocument.canvasRect.width
@@ -214,23 +229,25 @@ EmptyPage {
 
         DropArea {
             id: imageDropArea
+
             anchors.fill: annotationEditor
             transformOrigin: annotationEditor.transformOrigin
             scale: annotationEditor.scale
-            onDropped: drop => {
-                if (!drop.hasUrls || drop.urls.length !== 1) {
-                    return
-                }
-                const scenePoint = imageDropArea.mapToItem(null, drop.x, drop.y)
-                const point = Utils.sceneToDocumentPoint(scenePoint, annotationEditor)
-                if (SpectacleCore.insertImage(drop.urls[0], point, root.visibleDocumentSize())) {
-                    drop.acceptProposedAction()
-                }
+            onDropped: (drop) => {
+                if (!drop.hasUrls || drop.urls.length !== 1)
+                    return ;
+
+                const scenePoint = imageDropArea.mapToItem(null, drop.x, drop.y);
+                const point = Utils.sceneToDocumentPoint(scenePoint, annotationEditor);
+                if (SpectacleCore.insertImage(drop.urls[0], point, root.visibleDocumentSize()))
+                    drop.acceptProposedAction();
+
             }
         }
 
         CropTool {
             id: cropTool
+
             anchors.fill: annotationEditor
             transformOrigin: annotationEditor.transformOrigin
             scale: annotationEditor.scale
@@ -242,52 +259,58 @@ EmptyPage {
             parent: flickable
             anchors.centerIn: parent
             state: cropTool.item && !cropTool.item.activeFocus && cropTool.item.opacity === 0 ? "active" : "inactive"
+
             sourceComponent: Kirigami.Heading {
                 id: cropToolHelp
+
                 horizontalAlignment: Text.AlignHCenter
                 verticalAlignment: Text.AlignVCenter
                 text: i18nc("@info crop tool explanation", "Click and drag to make a selection.\nDouble click the selection to accept and crop.\nRight click to clear the selection.")
                 padding: cropToolHelpMetrics.height - cropToolHelpMetrics.descent
                 leftPadding: cropToolHelpMetrics.height
                 rightPadding: cropToolHelpMetrics.height
+
+                FontMetrics {
+                    id: cropToolHelpMetrics
+
+                    font: cropToolHelp.font
+                }
+
                 background: FloatingBackground {
                     color: Qt.rgba(palette.window.r, palette.window.g, palette.window.b, 0.9)
                     radius: cropToolHelpMetrics.height
                 }
-                FontMetrics {
-                    id: cropToolHelpMetrics
-                    font: cropToolHelp.font
-                }
+
             }
+
         }
-    }
 
-    Rectangle {
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.top: parent.top
-        anchors.topMargin: 12
-        z: 2
-        width: cycleLabel.implicitWidth + 20
-        height: cycleLabel.implicitHeight + 10
-        radius: height / 2
-        color: "#cc202020"
-        visible: annotationEditor.overlapCycleTotal > 1
-
-        Text {
-            id: cycleLabel
-            anchors.centerIn: parent
-            color: "white"
-            text: qsTr("%1 of %2").arg(annotationEditor.overlapCycleCurrent).arg(annotationEditor.overlapCycleTotal)
+        // Instant transition. Null doesn't do this.
+        rebound: Transition {
         }
-    }
 
-    Connections {
-        target: SpectacleCore
-        function onCurrentSessionChanged() {
-            Qt.callLater(root.restoreViewState)
+        QQC.ScrollBar.vertical: QQC.ScrollBar {
+            id: verticalScrollBar
+
+            parent: root
+            z: 1
+            anchors.right: parent.right
+            y: root.topPadding
+            height: root.availableHeight
+            active: horizontalScrollBar.active
         }
-    }
 
-    Component.onCompleted: Qt.callLater(root.restoreViewState)
+        QQC.ScrollBar.horizontal: QQC.ScrollBar {
+            id: horizontalScrollBar
+
+            parent: root
+            z: 1
+            x: root.leftPadding
+            anchors.bottom: parent.bottom
+            width: root.availableWidth
+            active: verticalScrollBar.active
+        }
+
+    }
 
 }

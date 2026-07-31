@@ -5,17 +5,26 @@
 import QtQuick
 import QtQuick.Controls as QQC
 import QtQuick.Layouts
-import org.kde.kirigami as Kirigami
 import io.github.psychedelicshayna.spectacular
+import org.kde.kirigami as Kirigami
 
 QQC.Pane {
     id: root
 
     required property var document
+
     signal closeRequested()
 
     implicitWidth: Kirigami.Units.gridUnit * 14
     padding: Kirigami.Units.smallSpacing
+
+    Connections {
+        function onAutoJoinRejected(message) {
+            InlineMessageModel.push(InlineMessageModel.Warning, message);
+        }
+
+        target: root.document
+    }
 
     contentItem: ColumnLayout {
         spacing: Kirigami.Units.smallSpacing
@@ -28,6 +37,7 @@ QQC.Pane {
                 level: 3
                 text: i18nc("@title:group", "Layers")
             }
+
             QQC.ToolButton {
                 icon.name: "dialog-close"
                 text: i18nc("@action:button", "Close Layers")
@@ -36,6 +46,7 @@ QQC.Pane {
                 QQC.ToolTip.text: text
                 QQC.ToolTip.visible: hovered
             }
+
         }
 
         QQC.Switch {
@@ -51,6 +62,7 @@ QQC.Pane {
 
         ListView {
             id: layerList
+
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
@@ -80,10 +92,21 @@ QQC.Pane {
                 height: Kirigami.Units.gridUnit * 2
                 highlighted: selected
                 z: reorderHandler.active ? 2 : 0
+
+                TapHandler {
+                    id: selectionHandler
+
+                    onTapped: {
+                        if (selectionHandler.point.modifiers & (Qt.ControlModifier | Qt.ShiftModifier))
+                            root.document.toggleLayerSelection(layerDelegate.layerId);
+                        else
+                            root.document.selectLayer(layerDelegate.layerId);
+                    }
+                }
+
                 transform: Translate {
                     y: reorderHandler.active ? reorderHandler.translation.y : 0
                 }
-
 
                 contentItem: RowLayout {
                     spacing: Kirigami.Units.smallSpacing
@@ -93,50 +116,75 @@ QQC.Pane {
                         Layout.preferredWidth: Kirigami.Units.iconSizes.smallMedium
                         Layout.preferredHeight: Kirigami.Units.iconSizes.smallMedium
                     }
+
                     QQC.Label {
                         Layout.fillWidth: true
                         text: layerDelegate.label
                         elide: Text.ElideRight
                         font.bold: layerDelegate.primary
                     }
+
                     QQC.Label {
                         text: layerDelegate.zIndex + 1
                         color: palette.placeholderText
                         Accessible.name: i18nc("@info:accessibility", "Layer position %1", text)
                     }
+
                     Kirigami.Icon {
+                        id: dragHandle
+
                         source: "handle-sort"
                         Layout.preferredWidth: Kirigami.Units.iconSizes.small
                         Layout.preferredHeight: Kirigami.Units.iconSizes.small
+                        opacity: reorderHandler.active ? 1 : 0.6
+
+                        DragHandler {
+                            // Row 0 is the topmost layer; the store is ordered bottom-up.
+
+                            id: reorderHandler
+
+                            property real finalTranslationY: 0
+
+                            target: null
+                            xAxis.enabled: false
+                            cursorShape: Qt.ClosedHandCursor
+                            // The enclosing ListView also claims vertical drags. Without
+                            // taking the grab the list just flicks and reordering never
+                            // starts, which is why dragging a row appeared to do nothing.
+                            grabPermissions: PointerHandler.CanTakeOverFromAnything
+                            onTranslationChanged: {
+                                if (active)
+                                    finalTranslationY = translation.y;
+
+                            }
+                            onActiveChanged: {
+                                // Keep the list still while a row is being dragged.
+                                layerList.interactive = !active;
+                                if (active) {
+                                    finalTranslationY = 0;
+                                    return ;
+                                }
+                                if (layerList.count < 2)
+                                    return ;
+
+                                const rowStride = layerDelegate.height + layerList.spacing;
+                                const deltaRows = Math.round(finalTranslationY / rowStride);
+                                if (deltaRows === 0)
+                                    return ;
+
+                                const targetRow = Math.max(0, Math.min(layerList.count - 1, layerDelegate.index + deltaRows));
+                                if (targetRow !== layerDelegate.index)
+                                    root.document.moveLayer(layerDelegate.layerId, layerList.count - targetRow - 1);
+
+                            }
+                        }
+
                     }
+
                 }
 
-                TapHandler {
-                    id: selectionHandler
-                    onTapped: {
-                        if (selectionHandler.point.modifiers & (Qt.ControlModifier | Qt.ShiftModifier)) {
-                            root.document.toggleLayerSelection(layerDelegate.layerId)
-                        } else {
-                            root.document.selectLayer(layerDelegate.layerId)
-                        }
-                    }
-                }
-                DragHandler {
-                    id: reorderHandler
-                    target: null
-                    xAxis.enabled: false
-                    onActiveChanged: {
-                        if (active || layerList.count < 2) {
-                            return
-                        }
-                        const deltaRows = Math.round(translation.y / layerDelegate.height)
-                        const targetRow = Math.max(0, Math.min(layerList.count - 1,
-                                                               layerDelegate.index + deltaRows))
-                        root.document.moveLayer(layerDelegate.layerId,
-                                                layerList.count - targetRow - 1)
-                    }
-                }
             }
+
         }
 
         Kirigami.Separator {
@@ -154,6 +202,7 @@ QQC.Pane {
                 QQC.ToolTip.text: text
                 QQC.ToolTip.visible: hovered
             }
+
             QQC.ToolButton {
                 icon.name: "edit-delete"
                 text: i18nc("@action:button", "Delete Selected Layers")
@@ -163,9 +212,11 @@ QQC.Pane {
                 QQC.ToolTip.text: text
                 QQC.ToolTip.visible: hovered
             }
+
             Item {
                 Layout.fillWidth: true
             }
+
             QQC.ToolButton {
                 icon.name: "object-group"
                 text: i18nc("@action:button", "Merge Selected Layers")
@@ -175,13 +226,9 @@ QQC.Pane {
                 QQC.ToolTip.text: enabled ? text : root.document.mergeSelectionError
                 QQC.ToolTip.visible: hovered
             }
+
         }
+
     }
 
-    Connections {
-        target: root.document
-        function onAutoJoinRejected(message) {
-            InlineMessageModel.push(InlineMessageModel.Warning, message)
-        }
-    }
 }
