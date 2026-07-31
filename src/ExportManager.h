@@ -14,7 +14,10 @@ class QIODevice;
 #include <QMap>
 #include <QObject>
 class QPrinter;
+#include <QPointer>
 #include <QUrl>
+#include <functional>
+class DocumentSession;
 
 class QTemporaryDir;
 
@@ -38,17 +41,27 @@ private:
 
 public:
     enum Action {
-        NoActions   = 0b00000,
-        Save        = 0b00001,
-        SaveAs      = 0b00010,
-        CopyImage   = 0b00100,
-        CopyPath    = 0b01000,
-        UserAction  = 0b10000,
-        AnySave     = Save | SaveAs,
-        AnyAction   = AnySave | CopyImage | CopyPath,
+        NoActions = 0b00000,
+        Save = 0b00001,
+        SaveAs = 0b00010,
+        CopyImage = 0b00100,
+        CopyPath = 0b01000,
+        UserAction = 0b10000,
+        AnySave = Save | SaveAs,
+        AnyAction = AnySave | CopyImage | CopyPath,
     };
     Q_DECLARE_FLAGS(Actions, Action)
     Q_FLAG(Action)
+
+    struct ExportTarget {
+        QImage image;
+        QDateTime timestamp;
+        QPointer<QObject> sessionObject;
+        quint64 revision = 0;
+        std::function<bool(const QUrl &)> destinationAllowed;
+        QUrl saveUrl;
+        bool dirty = false;
+    };
 
     static QString defaultSaveLocation();
     static QString defaultVideoSaveLocation();
@@ -63,7 +76,8 @@ public:
     /**
      * Returns a formatted filename using a template string.
      */
-    static QString formattedFilename(const QString &nameTemplate, const QDateTime &dateTime = {}, const QString &windowTitle = {}, const QUrl &saveLocation = {});
+    static QString
+    formattedFilename(const QString &nameTemplate, const QDateTime &dateTime = {}, const QString &windowTitle = {}, const QUrl &saveLocation = {});
 
     /**
      * The URL to use for an automatically named and saved file.
@@ -81,6 +95,7 @@ public:
      * Save a temporary screenshot file and return its URL.
      */
     QUrl tempSave();
+    QUrl tempSave(const ExportTarget &target);
 
     struct Placeholder {
         enum Flag {
@@ -121,6 +136,7 @@ public:
      * Export an image with the given actions using the given URL or an automatically generated URL.
      */
     void exportImage(ExportManager::Actions actions, QUrl url = {});
+    void exportImage(const ExportTarget &target, ExportManager::Actions actions, QUrl url = {});
 
     /**
      * Export an video with the given actions using the given URL or an automatically generated URL.
@@ -131,18 +147,22 @@ public:
      * Scan the current image for a QR code.
      */
     void scanQRCode();
+    void scanQRCode(const ExportTarget &target);
 
     /**
      * Print the current image with the given printer.
      */
     void doPrint(QPrinter *printer);
+    void doPrint(const ExportTarget &target, QPrinter *printer);
 
 Q_SIGNALS:
     void imageChanged();
 
     void errorMessage(const QString &str);
     void imageExported(const ExportManager::Actions &actions, const QUrl &url = {});
+    void imageTargetExported(const ExportManager::Actions &actions, const QUrl &url, QObject *sessionObject, quint64 revision);
     void videoExported(const ExportManager::Actions &actions, const QUrl &url = {});
+    void imageTargetExportFailed(QObject *sessionObject, quint64 revision);
     void qrCodeScanned(const QVariant &content);
 
 private:

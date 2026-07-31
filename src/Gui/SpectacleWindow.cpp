@@ -206,8 +206,8 @@ void SpectacleWindow::setSource(const QUrl &source, const QVariantMap &initialPr
 
 void SpectacleWindow::save()
 {
-    SpectacleCore::instance()->syncExportImage();
-    ExportManager::instance()->exportImage(ExportManager::Save | ExportManager::UserAction, SpectacleCore::instance()->outputUrl());
+    auto core = SpectacleCore::instance();
+    ExportManager::instance()->exportImage(core->exportTarget(), ExportManager::Save | ExportManager::UserAction, core->outputUrl());
 }
 
 void SpectacleWindow::saveAs()
@@ -216,14 +216,14 @@ void SpectacleWindow::saveAs()
         ExportManager::instance()->exportVideo(ExportManager::SaveAs | ExportManager::UserAction, SpectacleCore::instance()->currentVideo());
         return;
     }
-    SpectacleCore::instance()->syncExportImage();
-    ExportManager::instance()->exportImage(ExportManager::SaveAs | ExportManager::UserAction);
+    auto core = SpectacleCore::instance();
+    ExportManager::instance()->exportImage(core->exportTarget(), ExportManager::SaveAs | ExportManager::UserAction);
 }
 
 void SpectacleWindow::copyImage()
 {
-    SpectacleCore::instance()->syncExportImage();
-    ExportManager::instance()->exportImage(ExportManager::CopyImage | ExportManager::UserAction);
+    auto core = SpectacleCore::instance();
+    ExportManager::instance()->exportImage(core->exportTarget(), ExportManager::CopyImage | ExportManager::UserAction);
 }
 
 void SpectacleWindow::copyLocation()
@@ -232,13 +232,12 @@ void SpectacleWindow::copyLocation()
         ExportManager::instance()->exportVideo(ExportManager::CopyPath | ExportManager::UserAction, SpectacleCore::instance()->currentVideo());
         return;
     }
-    SpectacleCore::instance()->syncExportImage();
-    ExportManager::instance()->exportImage(ExportManager::CopyPath | ExportManager::UserAction);
+    auto core = SpectacleCore::instance();
+    ExportManager::instance()->exportImage(core->exportTarget(), ExportManager::CopyPath | ExportManager::UserAction);
 }
 
 void SpectacleWindow::showPrintDialog()
 {
-    SpectacleCore::instance()->syncExportImage();
     ExportMenu::instance()->openPrintDialog();
 }
 

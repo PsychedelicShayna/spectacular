@@ -51,6 +51,8 @@
 #include <QDBusMessage>
 #include <QDir>
 #include <QDrag>
+#include <QFileInfo>
+#include <QImageReader>
 #include <QKeySequence>
 #include <QMetaObject>
 #include <QMimeData>
@@ -125,7 +127,7 @@ SpectacleCore::SpectacleCore(QObject *parent)
     m_imagePlatform = loadImagePlatform();
     m_videoPlatform = loadVideoPlatform();
     auto imagePlatform = m_imagePlatform.get();
-    m_annotationDocument = std::make_unique<AnnotationDocument>();
+    m_documents = std::make_unique<DocumentSessionModel>(this);
 
     // essential connections
     connect(
@@ -165,9 +167,15 @@ SpectacleCore::SpectacleCore(QObject *parent)
                 static const auto rectKey = u"rect"_s;
                 m_videoPlatform->startRecording(output, VideoPlatform::Region, {{rectKey, rect}}, includePointer);
             } else {
+                if (!m_pendingDocument) {
+                    showErrorMessage(i18nc("@info", "There is no pending screenshot to accept."));
+                    return;
+                }
                 SpectacleWindow::setVisibilityForAll(QWindow::Hidden);
                 deleteWindows();
-                m_annotationDocument->cropCanvas(rect);
+                m_pendingDocument->cropCanvas(rect);
+                auto document = std::move(m_pendingDocument);
+                appendSession(DocumentSession::DocumentOrigin::Capture, std::move(document), {}, {}, i18nc("@title:tab", "Capture"));
                 syncExportImage();
                 auto exportActions = actions & ExportManager::AnyAction ? actions : autoExportActions();
                 if (m_ocrExportInProgress) {
@@ -185,30 +193,34 @@ SpectacleCore::SpectacleCore(QObject *parent)
                 m_returnToViewer &= !terminalCopy && !willQuit;
                 showViewerIfGuiMode();
                 SpectacleWindow::setTitleForAll(SpectacleWindow::Unsaved);
-                ExportManager::instance()->scanQRCode();
-                ExportManager::instance()->exportImage(exportActions, outputUrl());
+                const auto target = exportTarget();
+                ExportManager::instance()->scanQRCode(target);
+                ExportManager::instance()->exportImage(target, exportActions, outputUrl());
             }
         },
         Qt::QueuedConnection);
 
     connect(imagePlatform, &ImagePlatform::newScreenshotTaken, this, [this](const QImage &image) {
         InlineMessageModel::instance()->clear();
-        m_annotationDocument->clearAnnotations();
-        m_annotationDocument->setBaseImage(image);
+        auto document = std::make_unique<AnnotationDocument>();
+        document->setBaseImage(image);
+        appendSession(DocumentSession::DocumentOrigin::Capture, std::move(document), {}, {}, i18nc("@title:tab", "Capture"));
         setExportImage(image);
         ExportManager::instance()->updateTimestamp();
         m_returnToViewer = true;
         showViewerIfGuiMode();
         SpectacleWindow::setTitleForAll(SpectacleWindow::Unsaved);
-        ExportManager::instance()->scanQRCode();
-        ExportManager::instance()->exportImage(autoExportActions(), outputUrl());
+        const auto target = exportTarget();
+        ExportManager::instance()->scanQRCode(target);
+        ExportManager::instance()->exportImage(target, autoExportActions(), outputUrl());
         setVideoMode(false);
     });
     connect(imagePlatform, &ImagePlatform::newCroppableScreenshotTaken, this, [this](const QImage &image) {
         InlineMessageModel::instance()->clear();
         setVideoMode(false);
-        m_annotationDocument->clearAnnotations();
-        m_annotationDocument->setBaseImage(image);
+        m_pendingDocument = std::make_unique<AnnotationDocument>();
+        m_pendingDocument->setBaseImage(image);
+        Q_EMIT currentSessionChanged();
         setExportImage(image);
         ExportManager::instance()->updateTimestamp();
         initCaptureWindows(CaptureWindow::Image);
@@ -224,6 +236,10 @@ SpectacleCore::SpectacleCore(QObject *parent)
 
     // The behavior happens to be very similar right now, so we use a shared base function
     auto onScreenshotOrRecordingFailed = [this](const QString &message, QString uiMessage, void (SpectacleCore::*dBusFailedSignal)(const QString &)) {
+        if (m_pendingDocument) {
+            m_pendingDocument.reset();
+            Q_EMIT currentSessionChanged();
+        }
         if (!message.isEmpty()) {
             uiMessage = uiMessage % u"\n"_s % message;
         }
@@ -271,6 +287,10 @@ SpectacleCore::SpectacleCore(QObject *parent)
         onScreenshotOrRecordingFailed(message, uiMessage, &SpectacleCore::dbusScreenshotFailed);
     });
     connect(imagePlatform, &ImagePlatform::newScreenshotCanceled, this, [this]() {
+        if (m_pendingDocument) {
+            m_pendingDocument.reset();
+            Q_EMIT currentSessionChanged();
+        }
         if (m_startMode != StartMode::Gui || !m_returnToViewer || isGuiNull()) {
             Q_EMIT allDone();
             return;
@@ -278,7 +298,8 @@ SpectacleCore::SpectacleCore(QObject *parent)
         SpectacleWindow::setTitleForAll(SpectacleWindow::Previous);
         const auto windows = SpectacleWindow::instances();
         if (windows.empty()) {
-            initViewerWindow(ViewerWindow::Viewer);
+            initViewerWindow(m_currentSession ? ViewerWindow::Viewer : ViewerWindow::Dialog);
+            ViewerWindow::instance()->setVisible(true);
             return;
         }
         for (auto w : windows) {
@@ -680,15 +701,43 @@ SpectacleCore::SpectacleCore(QObject *parent)
     });
 
     connect(exportManager, &ExportManager::errorMessage, this, &SpectacleCore::showErrorMessage);
+    connect(exportManager,
+            &ExportManager::imageTargetExported,
+            this,
+            [this](ExportManager::Actions actions, const QUrl &url, QObject *sessionObject, quint64 revision) {
+                auto session = qobject_cast<DocumentSession *>(sessionObject);
+                if (!session || !(actions & ExportManager::AnySave) || !url.isValid()) {
+                    return;
+                }
+                session->setSaveUrl(canonicalSaveUrl(url));
+                const bool savedCapturedRevision = session->revision() == revision;
+                if (savedCapturedRevision) {
+                    session->markClean(revision);
+                }
+                if (m_pendingCloseSession == session) {
+                    m_pendingCloseSession = nullptr;
+                    if (savedCapturedRevision) {
+                        closeSession(m_documents->indexOf(session), true);
+                    }
+                }
+            });
+    connect(exportManager, &ExportManager::imageTargetExportFailed, this, [this](QObject *sessionObject, quint64) {
+        if (m_pendingCloseSession == sessionObject) {
+            m_pendingCloseSession = nullptr;
+        }
+    });
 
-    connect(m_annotationDocument.get(), &AnnotationDocument::repaintNeeded, m_annotationSyncTimer.get(), qOverload<>(&QTimer::start));
     connect(
         m_annotationSyncTimer.get(),
         &QTimer::timeout,
         this,
         [this] {
-            auto image = m_annotationDocument->renderToImage();
-            auto canvasPos = m_annotationDocument->canvasRect().topLeft();
+            auto document = annotationDocument();
+            if (!document) {
+                return;
+            }
+            auto image = document->renderToImage();
+            auto canvasPos = document->canvasRect().topLeft();
             ImageMetaData::setLogicalXY(image, canvasPos.x(), canvasPos.y());
             ExportManager::instance()->setImage(image);
         },
@@ -796,7 +845,8 @@ bool SpectacleCore::performOcrExtraction(const QString &languageCode)
         return false;
     }
 
-    const QImage image = m_annotationDocument->renderToImage();
+    auto document = annotationDocument();
+    const QImage image = document ? document->renderToImage() : QImage();
     if (image.isNull()) {
         inlineMessages->push(InlineMessageModel::Error, i18nc("@info", "No screenshot available."));
         return false;
@@ -839,7 +889,234 @@ VideoPlatform *SpectacleCore::videoPlatform() const
 
 AnnotationDocument *SpectacleCore::annotationDocument() const
 {
-    return m_annotationDocument.get();
+    if (m_pendingDocument) {
+        return m_pendingDocument.get();
+    }
+    return m_currentSession ? m_currentSession->document() : nullptr;
+}
+
+DocumentSessionModel *SpectacleCore::documents() const
+{
+    return m_documents.get();
+}
+
+DocumentSession *SpectacleCore::currentSession() const
+{
+    return m_currentSession;
+}
+
+int SpectacleCore::currentSessionIndex() const
+{
+    return m_documents->indexOf(m_currentSession);
+}
+
+void SpectacleCore::setCurrentSessionIndex(int index)
+{
+    setCurrentSession(m_documents->at(index));
+}
+ExportManager::ExportTarget SpectacleCore::exportTarget()
+{
+    auto session = m_currentSession;
+    auto document = session ? session->document() : nullptr;
+    if (!document) {
+        return {};
+    }
+
+    auto image = document->renderToImage();
+    const auto canvasPos = document->canvasRect().topLeft();
+    ImageMetaData::setLogicalXY(image, canvasPos.x(), canvasPos.y());
+    return {
+        image,
+        session->timestamp(),
+        session,
+        session->revision(),
+        [core = QPointer(this), session = QPointer(session)](const QUrl &url) {
+            return core && session && core->saveDestinationAllowed(url, session);
+        },
+        session->saveUrl(),
+        session->dirty(),
+    };
+}
+
+QUrl SpectacleCore::canonicalLocalUrl(const QUrl &url)
+{
+    if (!url.isLocalFile()) {
+        return {};
+    }
+    const QString path = QFileInfo(url.toLocalFile()).canonicalFilePath();
+    return path.isEmpty() ? QUrl() : QUrl::fromLocalFile(path);
+}
+QUrl SpectacleCore::canonicalSaveUrl(const QUrl &url)
+{
+    if (!url.isLocalFile()) {
+        return url.adjusted(QUrl::NormalizePathSegments);
+    }
+
+    const QFileInfo file(url.toLocalFile());
+    const QString canonicalPath = file.canonicalFilePath();
+    if (!canonicalPath.isEmpty()) {
+        return QUrl::fromLocalFile(canonicalPath);
+    }
+
+    const QString canonicalParent = QFileInfo(file.absolutePath()).canonicalFilePath();
+    if (canonicalParent.isEmpty()) {
+        return QUrl::fromLocalFile(file.absoluteFilePath());
+    }
+    return QUrl::fromLocalFile(QDir(canonicalParent).filePath(file.fileName()));
+}
+
+bool SpectacleCore::saveDestinationAllowed(const QUrl &url, const DocumentSession *session)
+{
+    const QUrl destination = canonicalSaveUrl(url);
+    for (int index = 0; index < m_documents->rowCount(); ++index) {
+        auto other = m_documents->at(index);
+        if (other == session) {
+            continue;
+        }
+        if ((!other->sourceUrl().isEmpty() && canonicalSaveUrl(other->sourceUrl()) == destination)
+            || (!other->saveUrl().isEmpty() && canonicalSaveUrl(other->saveUrl()) == destination)) {
+            InlineMessageModel::instance()->push(InlineMessageModel::Error, i18nc("@info", "That file is already open in another tab."));
+            return false;
+        }
+    }
+    return true;
+}
+
+QImage SpectacleCore::loadLocalImage(const QUrl &url, QString *error)
+{
+    const QUrl canonicalUrl = canonicalLocalUrl(url);
+    if (canonicalUrl.isEmpty()) {
+        if (error) {
+            *error = i18nc("@info", "The selected image does not exist or is not a readable local file.");
+        }
+        return {};
+    }
+
+    QImageReader reader(canonicalUrl.toLocalFile());
+    reader.setAutoTransform(true);
+    QImage image = reader.read();
+    if (image.isNull() && error) {
+        *error = i18nc("@info", "Could not open the selected image: %1", reader.errorString());
+    }
+    return image;
+}
+
+DocumentSession *SpectacleCore::appendSession(DocumentSession::DocumentOrigin origin,
+                                              std::unique_ptr<AnnotationDocument> document,
+                                              const QUrl &sourceUrl,
+                                              const QUrl &saveUrl,
+                                              const QString &title)
+{
+    auto session = new DocumentSession(origin, std::move(document), sourceUrl, saveUrl, {}, title, QDateTime::currentDateTime(), m_documents.get());
+    m_documents->append(session);
+    connect(session->document(), &AnnotationDocument::repaintNeeded, m_annotationSyncTimer.get(), qOverload<>(&QTimer::start));
+    setCurrentSession(session);
+    return session;
+}
+
+void SpectacleCore::setCurrentSession(DocumentSession *session)
+{
+    if (!session || m_currentSession == session) {
+        return;
+    }
+    m_currentSession = session;
+    m_editExistingUrl = session->saveUrl();
+    syncExportImage();
+    Q_EMIT currentSessionChanged();
+    SpectacleWindow::setTitleForAll(session->dirty() ? SpectacleWindow::Modified : SpectacleWindow::Saved, session->title());
+}
+
+bool SpectacleCore::openImage(const QUrl &url)
+{
+    const QUrl canonicalUrl = canonicalLocalUrl(url);
+    if (auto existing = m_documents->findByOwnedUrl(canonicalUrl)) {
+        setCurrentSession(existing);
+        showViewerIfGuiMode();
+        return true;
+    }
+
+    QString error;
+    QImage image = loadLocalImage(url, &error);
+    if (image.isNull()) {
+        showErrorMessage(error);
+        return false;
+    }
+
+    auto document = std::make_unique<AnnotationDocument>();
+    document->setBaseImage(image);
+    document->setModified(false);
+    appendSession(DocumentSession::DocumentOrigin::OpenedFile,
+                  std::move(document),
+                  canonicalUrl,
+                  canonicalUrl,
+                  QFileInfo(canonicalUrl.toLocalFile()).fileName());
+    m_returnToViewer = true;
+    showViewerIfGuiMode();
+    return true;
+}
+
+bool SpectacleCore::createBlankCanvas(int width, int height, const QColor &background)
+{
+    if (width <= 0 || height <= 0 || !background.isValid()) {
+        showErrorMessage(i18nc("@info", "Canvas width and height must be positive and the background color must be valid."));
+        return false;
+    }
+
+    QImage image(QSize(width, height), QImage::Format_ARGB32_Premultiplied);
+    if (image.isNull()) {
+        showErrorMessage(i18nc("@info", "Could not allocate the requested blank canvas."));
+        return false;
+    }
+    image.fill(background);
+
+    auto document = std::make_unique<AnnotationDocument>();
+    document->setBaseImage(image);
+    Settings::setBlankCanvasWidth(width);
+    Settings::setBlankCanvasHeight(height);
+    Settings::setBlankCanvasColor(background);
+    appendSession(DocumentSession::DocumentOrigin::BlankCanvas, std::move(document), {}, {}, i18nc("@title:tab", "Untitled"));
+    m_returnToViewer = true;
+    showViewerIfGuiMode();
+    return true;
+}
+
+bool SpectacleCore::closeSession(int index, bool discard)
+{
+    auto session = m_documents->at(index);
+    if (!session || (session->dirty() && !discard)) {
+        return false;
+    }
+
+    const bool wasCurrent = session == m_currentSession;
+    const int count = m_documents->rowCount();
+    if (wasCurrent && count == 1) {
+        deleteWindows();
+        m_currentSession = nullptr;
+        m_documents->remove(session);
+        Q_EMIT currentSessionChanged();
+        return true;
+    }
+    if (wasCurrent) {
+        setCurrentSession(m_documents->at(index + 1 < count ? index + 1 : index - 1));
+    }
+    const bool removed = m_documents->remove(session);
+    if (removed) {
+        Q_EMIT currentSessionChanged();
+    }
+    return removed;
+}
+void SpectacleCore::saveAndCloseSession(int index)
+{
+    auto session = m_documents->at(index);
+    if (!session || !session->dirty()) {
+        closeSession(index);
+        return;
+    }
+
+    setCurrentSession(session);
+    m_pendingCloseSession = session;
+    const auto action = session->saveUrl().isEmpty() ? ExportManager::SaveAs : ExportManager::Save;
+    ExportManager::instance()->exportImage(exportTarget(), action | ExportManager::UserAction, session->saveUrl());
 }
 
 QUrl SpectacleCore::screenCaptureUrl() const
@@ -867,6 +1144,9 @@ void SpectacleCore::setScreenCaptureUrl(const QString &filePath)
 
 QUrl SpectacleCore::outputUrl() const
 {
+    if (m_currentSession && !m_currentSession->saveUrl().isEmpty()) {
+        return m_currentSession->saveUrl();
+    }
     return m_outputUrl.isEmpty() ? m_editExistingUrl : m_outputUrl;
 }
 
@@ -984,25 +1264,14 @@ void SpectacleCore::activate(const QStringList &arguments, const QString &workin
     }
 
     if (m_cliOptions[Option::EditExisting]) {
-        auto input = parser.value(CommandLineOptions::self()->editExisting);
-        m_editExistingUrl = QUrl::fromUserInput(input, QDir::currentPath(), QUrl::AssumeLocalFile);
-        // QFileInfo::exists() only works with local files.
-        auto existingLocalFile = m_editExistingUrl.toLocalFile();
-        if (QFileInfo::exists(existingLocalFile)) {
-            InlineMessageModel::instance()->clear();
-            // If editing an existing image, open the annotation editor.
-            // This QImage constructor only works with local files or Qt resource file names.
-            QImage existingImage(existingLocalFile);
-            m_annotationDocument->clearAnnotations();
-            m_annotationDocument->setBaseImage(existingImage);
-            m_returnToViewer = true;
-            showViewerIfGuiMode();
-            SpectacleWindow::setTitleForAll(SpectacleWindow::Saved, m_editExistingUrl.fileName());
+        const auto input = parser.value(CommandLineOptions::self()->editExisting);
+        const auto url = QUrl::fromUserInput(input, QDir::currentPath(), QUrl::AssumeLocalFile);
+        InlineMessageModel::instance()->clear();
+        if (openImage(url)) {
             return;
-        } else {
-            m_cliOptions[Option::EditExisting] = false;
-            m_editExistingUrl.clear();
         }
+        m_cliOptions[Option::EditExisting] = false;
+        m_editExistingUrl.clear();
     } else {
         m_editExistingUrl.clear();
     }
@@ -1234,10 +1503,17 @@ void SpectacleCore::cancelScreenshot()
     m_delayAnimation->stop();
     if (currentTime > 0) {
         SpectacleWindow::setTitleForAll(SpectacleWindow::Previous);
-    } else if (!ViewerWindow::instance()) {
-        initViewerWindow(ViewerWindow::Viewer);
+        return;
+    }
+
+    if (m_pendingDocument) {
+        m_pendingDocument.reset();
+        Q_EMIT currentSessionChanged();
+    }
+    if (!ViewerWindow::instance()) {
+        initViewerWindow(m_currentSession ? ViewerWindow::Viewer : ViewerWindow::Dialog);
         ViewerWindow::instance()->setVisible(true);
-    } else if (ViewerWindow::instance()) {
+    } else {
         Q_EMIT allDone();
     }
 }
@@ -1453,14 +1729,14 @@ void SpectacleCore::initGuiNoScreenshot()
     ViewerWindow::instance()->setVisible(true);
 }
 
-// Hurry up the sync if the sync timer is active.
 void SpectacleCore::syncExportImage()
 {
-    if (!m_annotationSyncTimer->isActive()) {
+    auto document = annotationDocument();
+    if (!document) {
         return;
     }
-    auto image = m_annotationDocument->renderToImage();
-    auto canvasPos = m_annotationDocument->canvasRect().topLeft();
+    auto image = document->renderToImage();
+    auto canvasPos = document->canvasRect().topLeft();
     ImageMetaData::setLogicalXY(image, canvasPos.x(), canvasPos.y());
     setExportImage(image);
 }
@@ -1494,7 +1770,8 @@ void SpectacleCore::initCaptureWindows(CaptureWindow::Mode mode)
     for (auto *screen : screens) {
         const auto screenRect = Geometry::mapFromPlatformRect(screen->geometry(), screen->devicePixelRatio());
         // Don't show windows for screens that don't have an image.
-        if (!m_videoMode && !m_annotationDocument->baseImage().isNull() && !screenRect.intersects(m_annotationDocument->canvasRect())) {
+        auto document = annotationDocument();
+        if (!m_videoMode && document && !document->baseImage().isNull() && !screenRect.intersects(document->canvasRect())) {
             continue;
         }
         m_captureWindows.emplace_back(CaptureWindow::makeUnique(mode, screen, engine));
@@ -1562,7 +1839,7 @@ void SpectacleCore::setVideoMode(bool videoMode)
     }
     InlineMessageModel::instance()->clear();
     m_videoMode = videoMode;
-    if (!videoMode && m_annotationDocument->baseImage().isNull()) {
+    if (!videoMode && (!annotationDocument() || annotationDocument()->baseImage().isNull())) {
         // Change this if there ends up being a way to toggle video mode outside of rectangle capture mode.
         takeNewScreenshot(ImagePlatform::PerScreenImageNative, 0, Settings::includePointer(), Settings::includeDecorations(), Settings::includeShadow());
     }

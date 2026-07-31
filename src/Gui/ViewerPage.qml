@@ -6,6 +6,7 @@ import QtQuick
 import QtQuick.Window
 import QtQuick.Layouts
 import QtQuick.Controls as QQC
+import QtQuick.Dialogs as Dialogs
 import org.kde.kirigami as Kirigami
 import io.github.psychedelicshayna.spectacular
 import org.kollage
@@ -34,6 +35,98 @@ EmptyPage {
     LayoutMirroring.enabled: Qt.application.layoutDirection === Qt.RightToLeft
     LayoutMirroring.childrenInherit: true
 
+    function requestClose(index, dirty) {
+        if (dirty) {
+            closeDialog.sessionIndex = index
+            closeDialog.open()
+        } else {
+            SpectacleCore.closeSession(index)
+        }
+    }
+
+    Dialogs.FileDialog {
+        id: openDialog
+        title: i18nc("@title:window", "Open Image")
+        fileMode: Dialogs.FileDialog.OpenFile
+        nameFilters: [i18nc("@item:inlistbox", "Images (*.png *.jpg *.jpeg *.webp *.bmp *.gif *.tif *.tiff)"),
+                      i18nc("@item:inlistbox", "All Files (*)")]
+        onAccepted: SpectacleCore.openImage(selectedFile)
+    }
+
+    Dialogs.ColorDialog {
+        id: canvasColorDialog
+        title: i18nc("@title:window", "Canvas Background")
+        selectedColor: Settings.blankCanvasColor
+    }
+
+    QQC.Dialog {
+        id: newCanvasDialog
+        title: i18nc("@title:window", "New Canvas")
+        modal: true
+        anchors.centerIn: parent
+        standardButtons: QQC.Dialog.Ok | QQC.Dialog.Cancel
+        onAccepted: SpectacleCore.createBlankCanvas(canvasWidth.value,
+                                                     canvasHeight.value,
+                                                     canvasColorDialog.selectedColor)
+        contentItem: GridLayout {
+            columns: 2
+            QQC.Label { text: i18nc("@label", "Width:") }
+            QQC.SpinBox {
+                id: canvasWidth
+                from: 1
+                to: 32768
+                value: Settings.blankCanvasWidth
+                editable: true
+            }
+            QQC.Label { text: i18nc("@label", "Height:") }
+            QQC.SpinBox {
+                id: canvasHeight
+                from: 1
+                to: 32768
+                value: Settings.blankCanvasHeight
+                editable: true
+            }
+            QQC.Label { text: i18nc("@label", "Background:") }
+            QQC.Button {
+                text: canvasColorDialog.selectedColor
+                onClicked: canvasColorDialog.open()
+                background: Rectangle {
+                    color: canvasColorDialog.selectedColor
+                    border.color: parent.palette.mid
+                    radius: Kirigami.Units.smallSpacing
+                }
+            }
+        }
+    }
+
+    QQC.Dialog {
+        id: closeDialog
+        property int sessionIndex: -1
+        title: i18nc("@title:window", "Save Changes?")
+        modal: true
+        anchors.centerIn: parent
+        width: Math.min(parent.width - Kirigami.Units.largeSpacing * 2,
+                        Kirigami.Units.gridUnit * 24)
+        contentItem: QQC.Label {
+            text: i18nc("@info", "This document has unsaved changes.")
+            wrapMode: Text.Wrap
+        }
+        footer: QQC.DialogButtonBox {
+            standardButtons: QQC.DialogButtonBox.Save
+                | QQC.DialogButtonBox.Discard
+                | QQC.DialogButtonBox.Cancel
+            onClicked: button => {
+                const standard = standardButton(button)
+                if (standard === QQC.DialogButtonBox.Save) {
+                    SpectacleCore.saveAndCloseSession(closeDialog.sessionIndex)
+                } else if (standard === QQC.DialogButtonBox.Discard) {
+                    SpectacleCore.closeSession(closeDialog.sessionIndex, true)
+                }
+                closeDialog.close()
+            }
+        }
+    }
+
     header: QQC.ToolBar {
         id: header
         contentItem: ButtonGrid {
@@ -45,6 +138,18 @@ EmptyPage {
                     buttonHeight: QmlUtils.iconTextButtonHeight
                     spacing: mainToolBarContents.spacing
                 }
+            }
+            TtToolButton {
+                display: TtToolButton.IconOnly
+                text: i18nc("@action:button", "Open")
+                icon.name: "document-open"
+                onClicked: openDialog.open()
+            }
+            TtToolButton {
+                display: TtToolButton.IconOnly
+                text: i18nc("@action:button", "New Canvas")
+                icon.name: "document-new"
+                onClicked: newCanvasDialog.open()
             }
             TtToolButton {
                 display: TtToolButton.IconOnly
@@ -87,17 +192,54 @@ EmptyPage {
     Keys.enabled: !SpectacleCore.videoMode && contentLoader.item !== null
     Keys.forwardTo: contentLoader.item
 
+    QQC.TabBar {
+        id: documentTabs
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        visible: !SpectacleCore.videoMode && count > 0
+        Binding on currentIndex {
+            value: SpectacleCore.currentSessionIndex
+            restoreMode: Binding.RestoreNone
+        }
+
+        Repeater {
+            model: SpectacleCore.documents
+            QQC.TabButton {
+                required property int index
+                required property string title
+                required property bool dirty
+                text: (dirty ? qsTr("*") : "") + title
+                onClicked: SpectacleCore.currentSessionIndex = index
+                contentItem: RowLayout {
+                    QQC.Label {
+                        Layout.fillWidth: true
+                        text: parent.parent.text
+                        elide: Text.ElideMiddle
+                    }
+                    QQC.ToolButton {
+                        text: qsTr("×")
+                        display: QQC.AbstractButton.TextOnly
+                        onClicked: root.requestClose(index, dirty)
+                        QQC.ToolTip.text: i18nc("@info:tooltip", "Close")
+                        QQC.ToolTip.visible: hovered
+                    }
+                }
+            }
+        }
+    }
     InlineMessageList {
         id: inlineMessageList
         // parent is contentItem
         anchors.left: annotationsToolBar.right
         anchors.right: parent.right
-        anchors.top: parent.top
+        anchors.top: documentTabs.bottom
     }
 
     QQC.Pane { // parent is contentItem
         id: annotationsToolBar
         anchors.left: parent.left
+        anchors.top: documentTabs.bottom
         visible: !SpectacleCore.videoMode && contentLoader.item !== null
         leftPadding: header.leftPadding
         rightPadding: header.rightPadding
@@ -119,7 +261,7 @@ EmptyPage {
         id: separator
         visible: !SpectacleCore.videoMode && contentLoader.item !== null
         anchors.left: annotationsToolBar.right
-        anchors.top: parent.top
+        anchors.top: documentTabs.bottom
         anchors.bottom: parent.bottom
     }
 
@@ -220,6 +362,18 @@ EmptyPage {
         enabled: !SpectacleCore.videoMode && contentLoader.item !== null
         sequences: [StandardKey.ZoomOut]
         onActivated: contentLoader.item.zoomOut()
+    }
+    Shortcut {
+        enabled: documentTabs.count > 1
+        sequences: ["Ctrl+Tab"]
+        onActivated: SpectacleCore.currentSessionIndex
+            = (SpectacleCore.currentSessionIndex + 1) % documentTabs.count
+    }
+    Shortcut {
+        enabled: documentTabs.count > 1
+        sequences: ["Ctrl+Shift+Tab"]
+        onActivated: SpectacleCore.currentSessionIndex
+            = (SpectacleCore.currentSessionIndex - 1 + documentTabs.count) % documentTabs.count
     }
     // FIXME: This shortcut only exists here because spectacle interprets "Ctrl+Shift+,"
     // as "Ctrl+Shift+<" for some reason unless we use a QML Shortcut.

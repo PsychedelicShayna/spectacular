@@ -28,8 +28,8 @@
 #include <QString>
 #include <QTemporaryDir>
 #include <QTemporaryFile>
-#include <QtConcurrent/QtConcurrentRun>
 #include <QTimer>
+#include <QtConcurrent/QtConcurrentRun>
 
 #include <KIO/DeleteJob>
 #include <KIO/FileCopyJob>
@@ -138,10 +138,9 @@ QUrl ExportManager::getAutosaveFilename() const
 {
     const QString baseDir = defaultSaveLocation();
     const QDir baseDirPath(baseDir);
-    const QString filename = formattedFilename(Settings::imageFilenameTemplate(), m_timestamp, ImageMetaData::windowTitle(m_saveImage), Settings::imageSaveLocation());
-    const QString fullpath = autoIncrementFilename(baseDirPath.filePath(filename),
-                                                   Settings::preferredImageFormat().toLower(),
-                                                   &ExportManager::isFileExists);
+    const QString filename =
+        formattedFilename(Settings::imageFilenameTemplate(), m_timestamp, ImageMetaData::windowTitle(m_saveImage), Settings::imageSaveLocation());
+    const QString fullpath = autoIncrementFilename(baseDirPath.filePath(filename), Settings::preferredImageFormat().toLower(), &ExportManager::isFileExists);
 
     const QUrl fileNameUrl = QUrl::fromUserInput(fullpath);
     if (fileNameUrl.isValid()) {
@@ -245,7 +244,7 @@ inline static void removePlaceholderAndSeparators(const QString &placeholder, QS
     // Remove these first so that text before the placeholder is more likely to be preserved.
     const QRE after(placeholder % separatorsAfter);
     string.remove(after);
-    // 
+    //
     const QRE before(separatorsBefore % placeholder);
     string.remove(before);
     // Just remove the placeholder if none of the other matches work.
@@ -431,11 +430,13 @@ QImage scaledImageFromSubGeometry(const QImage &image)
     const bool fastScale = !invalidDpr && fmod(imageDpr, maxIntersectingDpr) == 0;
     if (invalidDpr || maxIntersectingDpr == imageDpr //
         || (dprSet.size() > 1 && !fastScale && !allIntIntersectingDprs)) {
-        Log::debug() << "Unscaled:" << "imageDpr" << imageDpr << "maxIntersectingDpr" << maxIntersectingDpr << "allIntIntersectingDprs" << allIntIntersectingDprs << "fastScale" << fastScale;
+        Log::debug() << "Unscaled:" << "imageDpr" << imageDpr << "maxIntersectingDpr" << maxIntersectingDpr << "allIntIntersectingDprs"
+                     << allIntIntersectingDprs << "fastScale" << fastScale;
         return image;
     }
     const qreal scale = maxIntersectingDpr / imageDpr;
-    Log::debug() << "Scaled:" << "imageDpr" << imageDpr << "maxIntersectingDpr" << maxIntersectingDpr << "allIntIntersectingDprs" << allIntIntersectingDprs << "fastScale" << fastScale << "scale" << scale;
+    Log::debug() << "Scaled:" << "imageDpr" << imageDpr << "maxIntersectingDpr" << maxIntersectingDpr << "allIntIntersectingDprs" << allIntIntersectingDprs
+                 << "fastScale" << fastScale << "scale" << scale;
     return image.transformed(QTransform::fromScale(scale, scale), //
                              fastScale ? Qt::FastTransformation : Qt::SmoothTransformation);
 }
@@ -543,6 +544,18 @@ bool ExportManager::remoteSave(const QUrl &url, const QString &suffix, QByteArra
 
 QUrl ExportManager::tempSave()
 {
+    ExportTarget target;
+    target.image = m_saveImage;
+    target.timestamp = m_timestamp;
+    return tempSave(target);
+}
+
+QUrl ExportManager::tempSave(const ExportTarget &target)
+{
+    if (target.image.cacheKey() != m_saveImage.cacheKey()) {
+        setImage(target.image);
+    }
+    m_timestamp = target.timestamp;
     // if we already have a temp file saved, use that
     if (m_tempFile.isValid()) {
         if (QFile(m_tempFile.toLocalFile()).exists()) {
@@ -556,7 +569,8 @@ QUrl ExportManager::tempSave()
         // supports the use-case of creating multiple screenshots in a row
         // and exporting them to the same destination e.g. via clipboard,
         // where the temp file name is used as filename suggestion
-        const auto formattedFilename = this->formattedFilename(Settings::imageFilenameTemplate(), m_timestamp, ImageMetaData::windowTitle(m_saveImage), Settings::imageSaveLocation());
+        const auto formattedFilename =
+            this->formattedFilename(Settings::imageFilenameTemplate(), m_timestamp, ImageMetaData::windowTitle(m_saveImage), Settings::imageSaveLocation());
         const QString baseFileName = m_tempDir->path() + u'/' + QUrl::fromLocalFile(formattedFilename).fileName();
 
         QString suffix = imageFileSuffix(QUrl(baseFileName));
@@ -623,8 +637,21 @@ bool ExportManager::isTempFileAlreadyUsed(const QUrl &url) const
 
 void ExportManager::exportImage(ExportManager::Actions actions, QUrl url)
 {
+    ExportTarget target;
+    target.image = m_saveImage;
+    target.timestamp = m_timestamp;
+    exportImage(target, actions, url);
+}
+
+void ExportManager::exportImage(const ExportTarget &target, ExportManager::Actions actions, QUrl url)
+{
+    if (target.image.cacheKey() != m_saveImage.cacheKey()) {
+        setImage(target.image);
+    }
+    m_timestamp = target.timestamp;
     if (m_saveImage.isNull() && actions & (Save | SaveAs | CopyImage)) {
         Q_EMIT errorMessage(i18n("Cannot save an empty screenshot image."));
+        Q_EMIT imageTargetExportFailed(target.sessionObject.data(), target.revision);
         return;
     }
 
@@ -658,19 +685,21 @@ void ExportManager::exportImage(ExportManager::Actions actions, QUrl url)
 
         // Don't use exec() like the QFileDialog docs show.
         // It can cause a race condition that leads to a crash when the QML environment is being destroyed.
-        connect(dialog, &QFileDialog::finished, this, [actions, url, dialog](int result) mutable {
+        connect(dialog, &QFileDialog::finished, this, [this, target, actions, url, dialog](int result) mutable {
             dialog->deleteLater();
             const bool accepted = result == QDialog::Accepted;
-            const auto &selectedUrl = dialog->selectedUrls().value(0, QUrl());
-            if (accepted && !selectedUrl.fileName().isEmpty()) {
-                url = selectedUrl;
+            const auto selectedUrl = dialog->selectedUrls().value(0, QUrl());
+            if (!accepted || selectedUrl.fileName().isEmpty()) {
+                Q_EMIT imageTargetExportFailed(target.sessionObject.data(), target.revision);
+                return;
             }
+            url = selectedUrl;
             // Replace SaveAs with Save since we will definitely be using this URL.
             actions.setFlag(SaveAs, false);
-            actions.setFlag(Save, accepted);
+            actions.setFlag(Save, true);
             Settings::setLastImageSaveAsLocation(url);
-            // restart the export now that we've done the save as action
-            ExportManager::instance()->exportImage(actions, url);
+            // Restart with the immutable target captured before the dialog opened.
+            exportImage(target, actions, url);
         });
         dialog->open();
         return;
@@ -683,6 +712,10 @@ void ExportManager::exportImage(ExportManager::Actions actions, QUrl url)
     if (saved) {
         if (!url.isValid()) {
             url = getAutosaveFilename();
+        }
+        if (target.destinationAllowed && !target.destinationAllowed(url)) {
+            Q_EMIT imageTargetExportFailed(target.sessionObject.data(), target.revision);
+            return;
         }
 
         const QString saveFormat = imageFileSuffix(url);
@@ -698,13 +731,16 @@ void ExportManager::exportImage(ExportManager::Actions actions, QUrl url)
         const QByteArrayView encodedImage = hasSharedImageData ? QByteArrayView(sharedImageData) : QByteArrayView();
         saved = success = save(url, encodedImage);
         if (!success) {
+            Q_EMIT imageTargetExportFailed(target.sessionObject.data(), target.revision);
             actions.setFlag(Save, false);
             actions.setFlag(SaveAs, false);
         }
     }
 
     if (actions & CopyImage) {
-        if (!url.isValid() && m_imageSavedNotInTemp) {
+        if (!url.isValid() && !target.dirty && !target.saveUrl.isEmpty()) {
+            url = target.saveUrl;
+        } else if (!url.isValid() && !target.sessionObject && m_imageSavedNotInTemp) {
             url = Settings::self()->lastImageSaveLocation();
         }
         auto data = new QMimeData();
@@ -757,13 +793,14 @@ void ExportManager::exportImage(ExportManager::Actions actions, QUrl url)
         // https://bugs.kde.org/show_bug.cgi?id=357423
         || (saved && Settings::clipboardGroup() == Settings::PostScreenshotCopyLocation)) {
         if (!url.isValid()) {
-            if (m_imageSavedNotInTemp) {
-                // The image has been saved (manually or automatically),
-                // we need to choose that file path
+            if (!target.dirty && !target.saveUrl.isEmpty()) {
+                url = target.saveUrl;
+            } else if (!target.sessionObject && m_imageSavedNotInTemp) {
+                // Legacy callers without a session use the last successful path.
                 url = Settings::self()->lastImageSaveLocation();
             } else {
-                // use a temporary save path, and copy that to clipboard instead
-                url = ExportManager::instance()->tempSave();
+                // Use a temporary save path and copy that to the clipboard instead.
+                url = ExportManager::instance()->tempSave(target);
             }
         }
 
@@ -777,16 +814,26 @@ void ExportManager::exportImage(ExportManager::Actions actions, QUrl url)
     if (success) {
         // when copying to the clipboard, make sure the process stays long enough for transfer to be seen by klipper and start
         QSharedPointer<QEventLoopLocker> lock(new QEventLoopLocker);
-        QTimer::singleShot(2000, [lock](){});
+        QTimer::singleShot(2000, [lock]() { });
 
         Q_EMIT imageExported(actions, url);
+        Q_EMIT imageTargetExported(actions, url, target.sessionObject.data(), target.revision);
     }
 }
 
 void ExportManager::scanQRCode()
 {
-    auto scan = [this] {
-        const auto result = Prison::ImageScanner::scan(ExportManager::instance()->image());
+    ExportTarget target;
+    target.image = m_saveImage;
+    target.timestamp = m_timestamp;
+    scanQRCode(target);
+}
+
+void ExportManager::scanQRCode(const ExportTarget &target)
+{
+    const QImage image = target.image;
+    auto scan = [this, image] {
+        const auto result = Prison::ImageScanner::scan(image);
 
         if (result.hasText()) {
             Q_EMIT qrCodeScanned(result.text());
@@ -796,21 +843,20 @@ void ExportManager::scanQRCode()
     };
     auto future = QtConcurrent::run(scan);
 }
-
 void ExportManager::exportVideo(ExportManager::Actions actions, const QUrl &inputUrl, QUrl outputUrl)
 {
     // input can be empty or nonexistent, but not if we're saving
     const auto &inputFile = inputUrl.toLocalFile();
     const auto &inputName = inputUrl.fileName();
     if ((inputName.isEmpty() || !QFileInfo::exists(inputFile)) && actions & (Save | SaveAs)) {
-        Q_EMIT errorMessage(i18nc("@info:shell","Failed to export video: Temporary file URL must be an existing local file"));
+        Q_EMIT errorMessage(i18nc("@info:shell", "Failed to export video: Temporary file URL must be an existing local file"));
         return;
     }
 
     // output can be empty, but not invalid or with an empty name when not empty and saving
     const auto &outputName = outputUrl.fileName();
     if (!outputUrl.isEmpty() && (!outputUrl.isValid() || outputName.isEmpty()) && actions & (Save | SaveAs)) {
-        Q_EMIT errorMessage(i18nc("@info:shell","Failed to export video: Output file URL must be a valid URL with a file name"));
+        Q_EMIT errorMessage(i18nc("@info:shell", "Failed to export video: Output file URL must be a valid URL with a file name"));
         return;
     }
 
@@ -921,6 +967,14 @@ void ExportManager::exportVideo(ExportManager::Actions actions, const QUrl &inpu
 
 void ExportManager::doPrint(QPrinter *printer)
 {
+    ExportTarget target;
+    target.image = m_saveImage;
+    target.timestamp = m_timestamp;
+    doPrint(target, printer);
+}
+
+void ExportManager::doPrint(const ExportTarget &target, QPrinter *printer)
+{
     QPainter painter;
 
     if (!(painter.begin(printer))) {
@@ -931,7 +985,7 @@ void ExportManager::doPrint(QPrinter *printer)
     painter.setRenderHint(QPainter::LosslessImageRendering);
 
     QRect devRect(0, 0, printer->width(), printer->height());
-    QImage image = m_saveImage.scaled(devRect.size(), Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    QImage image = target.image.scaled(devRect.size(), Qt::KeepAspectRatio, Qt::SmoothTransformation);
     QRect srcRect = image.rect();
     srcRect.moveCenter(devRect.center());
 
