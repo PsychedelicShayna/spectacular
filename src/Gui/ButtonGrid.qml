@@ -5,7 +5,7 @@
 import QtQuick
 import QtQuick.Controls as QQC
 import org.kde.kirigami as Kirigami
-import org.kde.spectacle.private
+import io.github.psychedelicshayna.spectacular
 
 Grid {
     id: root

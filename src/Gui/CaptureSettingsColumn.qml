@@ -6,7 +6,7 @@ import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls as QQC
 import org.kde.kirigami as Kirigami
-import org.kde.spectacle.private
+import io.github.psychedelicshayna.spectacular
 
 ColumnLayout {
     Layout.minimumWidth: delayRow.implicitWidth

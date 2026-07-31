@@ -9,7 +9,7 @@ import QtQuick.Layouts
 import QtQuick.Shapes
 import QtQuick.Controls as QQC
 import org.kde.kirigami as Kirigami
-import org.kde.spectacle.private
+import io.github.psychedelicshayna.spectacular
 import org.kollage
 
 /**
@@ -65,7 +65,6 @@ MouseArea {
         state: !SpectacleCore.videoMode ? "active" : "inactive"
         animationDuration: Kirigami.Units.veryLongDuration
         sourceComponent: AnnotationEditor {
-            enabled: contextWindow.annotating
             document: SpectacleCore.annotationDocument
             viewportRect: root.viewportRect
         }
@@ -262,61 +261,25 @@ MouseArea {
         x: -root.viewportRect.x
         y: -root.viewportRect.y
 
-        function getScreenForEdge(yEdge) {
-            const centerX = SelectionEditor.selection.empty 
-                ? root.viewportRect.x + root.width / 2 
-                : SelectionEditor.selection.horizontalCenter;
-
-            
-            for (let i = 0; i < Qt.application.screens.length; ++i) {
-                const screen = Qt.application.screens[i];
-                if (centerX >= screen.virtualX && centerX < screen.virtualX + screen.width &&
-                    yEdge >= screen.virtualY && yEdge < screen.virtualY + screen.height) {
-                    return Qt.rect(screen.virtualX, screen.virtualY, screen.width, screen.height);
-                }
-            }
-            
-            return getDominantScreenRect();
+        function getScreenForEdge(unusedYEdge) {
+            return getDominantScreenRect()
         }
+
         function getDominantScreenRect() {
-            // No Selection -> Fallback to Center
-            if (SelectionEditor.selection.empty) {
-                const centerX = root.viewportRect.x + root.width / 2;
-                const centerY = root.viewportRect.y + root.height / 2;
-                for (let i = 0; i < Qt.application.screens.length; ++i) {
-                    const screen = Qt.application.screens[i];
-                    if (centerX >= screen.virtualX && centerX < screen.virtualX + screen.width &&
-                        centerY >= screen.virtualY && centerY < screen.virtualY + screen.height) {
-                        return Qt.rect(screen.virtualX, screen.virtualY, screen.width, screen.height);
-                    }
-                }
-                return root.viewportRect;
-            }
-
-            // Selection exists -> Find the screen with maximum overlap area
-            let maxArea = 0;
-            let bestScreenRect = root.viewportRect; // Fallback
-            
-            const sel = SelectionEditor.selection;
-
-            for (let i = 0; i < Qt.application.screens.length; ++i) {
-                const screen = Qt.application.screens[i];
-                
-                // Calculate intersection
-                const x1 = Math.max(sel.x, screen.virtualX);
-                const y1 = Math.max(sel.y, screen.virtualY);
-                const x2 = Math.min(sel.x + sel.width, screen.virtualX + screen.width);
-                const y2 = Math.min(sel.y + sel.height, screen.virtualY + screen.height);
-
-                if (x2 > x1 && y2 > y1) {
-                    const area = (x2 - x1) * (y2 - y1);
-                    if (area > maxArea) {
-                        maxArea = area;
-                        bestScreenRect = Qt.rect(screen.virtualX, screen.virtualY, screen.width, screen.height);
-                    }
+            const target = SelectionEditor.selection.empty
+                ? SelectionEditor.mousePosition
+                : Qt.point(SelectionEditor.selection.horizontalCenter,
+                           SelectionEditor.selection.verticalCenter)
+            for (let screen of Qt.application.screens) {
+                if (target.x >= screen.virtualX
+                        && target.x < screen.virtualX + screen.width
+                        && target.y >= screen.virtualY
+                        && target.y < screen.virtualY + screen.height) {
+                    return Qt.rect(screen.virtualX, screen.virtualY,
+                                   screen.width, screen.height)
                 }
             }
-            return bestScreenRect;
+            return root.viewportRect
         }
 
         function constrainToRect(proposedX, itemWidth, boundaryRect, padding) {

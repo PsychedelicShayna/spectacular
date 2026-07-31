@@ -34,7 +34,7 @@ SettingsDialog::SettingsDialog(QWidget *parent)
     , m_shortcutsPage(new ShortcutsOptionsPage(this))
 {
     setFaceType(KPageDialog::List);
-    addPage(m_generalPage, Settings::self(), i18nc("Settings category", "General"), "spectacle"_L1);
+    addPage(m_generalPage, Settings::self(), i18nc("Settings category", "General"), "spectacular"_L1);
     addPage(m_imagesPage, Settings::self(), i18nc("Settings category", "Image Saving"), "image-x-generic"_L1);
     addPage(m_videosPage, Settings::self(), i18nc("Settings category", "Video Saving"), "video-x-generic"_L1);
     addPage(m_shortcutsPage, i18nc("Settings category", "Shortcuts"), "preferences-desktop-keyboard"_L1);
@@ -67,8 +67,7 @@ QSize SettingsDialog::sizeHint() const
     sh = sh.expandedTo(m_imagesPage->sizeHint());
     sh = sh.expandedTo(m_videosPage->sizeHint());
     sh = sh.expandedTo(m_shortcutsPage->sizeHint());
-    sh.rheight() += headerSize.height() + footerSize.height()
-                 + style()->pixelMetric(QStyle::PM_LayoutVerticalSpacing) * 2;
+    sh.rheight() += headerSize.height() + footerSize.height() + style()->pixelMetric(QStyle::PM_LayoutVerticalSpacing) * 2;
     sh = KConfigDialog::sizeHint().expandedTo(sh);
     const auto screenHeight = screen() ? screen()->availableGeometry().height() : 0;
     sh.setHeight(std::min(sh.height(), screenHeight));
@@ -80,9 +79,9 @@ void SettingsDialog::showEvent(QShowEvent *event)
     auto parent = parentWidget();
     bool onTop = parent && parent->windowHandle()->flags().testFlag(Qt::WindowStaysOnTopHint);
     windowHandle()->setFlag(Qt::WindowStaysOnTopHint, onTop);
-    
+
     m_generalPage->refreshOcrLanguageSettings();
-    
+
     KConfigDialog::showEvent(event);
 }
 

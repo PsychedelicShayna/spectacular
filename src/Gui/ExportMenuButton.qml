@@ -4,7 +4,7 @@
 
 import QtQuick
 import org.kde.kirigami as Kirigami
-import org.kde.spectacle.private
+import io.github.psychedelicshayna.spectacular
 
 TtToolButton {
     // FIXME: make export menu actually work with videos

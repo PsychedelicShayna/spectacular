@@ -4,7 +4,7 @@
 
 import QtQuick
 import QtQuick.Controls
-import org.kde.spectacle.private
+import io.github.psychedelicshayna.spectacular
 
 Menu {
     id: root

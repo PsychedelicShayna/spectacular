@@ -13,19 +13,19 @@
 #include "ExportManager.h"
 #include "Geometry.h"
 #include "Gui/CaptureWindow.h"
+#include "Gui/InlineMessageModel.h"
 #include "Gui/Selection.h"
 #include "Gui/SelectionEditor.h"
 #include "Gui/SpectacleWindow.h"
-#include "Gui/InlineMessageModel.h"
 #include "ImageMetaData.h"
 #include "OcrManager.h"
 #if WITH_X11
 #include "Platforms/ImagePlatformXcb.h"
 #endif
+#include "PlasmaVersion.h"
 #include "Platforms/PlatformLoader.h"
 #include "RecordingModeModel.h"
 #include "ShortcutActions.h"
-#include "PlasmaVersion.h"
 // generated
 #include "settings.h"
 
@@ -92,10 +92,7 @@ SpectacleCore::SpectacleCore(QObject *parent)
     auto delayAnimation = m_delayAnimation.get();
     // We need to reset this on start in case a previous instance
     // didn't reset these before it closed or crashed.
-    unityLauncherUpdate({
-        {u"progress-visible"_s, false},
-        {u"progress"_s, 0}
-    });
+    unityLauncherUpdate({{u"progress-visible"_s, false}, {u"progress"_s, 0}});
     using State = QVariantAnimation::State;
     auto onStateChanged = [this](State newState, State oldState) {
         Q_UNUSED(oldState)
@@ -121,12 +118,9 @@ SpectacleCore::SpectacleCore(QObject *parent)
     auto onFinished = [this]() {
         m_imagePlatform->doGrab(ImagePlatform::ShutterMode::Immediate, m_lastGrabMode, m_lastIncludePointer, m_lastIncludeDecorations, m_lastIncludeShadow);
     };
-    QObject::connect(delayAnimation, &QVariantAnimation::stateChanged,
-                     this, onStateChanged, Qt::QueuedConnection);
-    QObject::connect(delayAnimation, &QVariantAnimation::valueChanged,
-                     this, onValueChanged, Qt::QueuedConnection);
-    QObject::connect(delayAnimation, &QVariantAnimation::finished,
-                     this, onFinished, Qt::QueuedConnection);
+    QObject::connect(delayAnimation, &QVariantAnimation::stateChanged, this, onStateChanged, Qt::QueuedConnection);
+    QObject::connect(delayAnimation, &QVariantAnimation::valueChanged, this, onValueChanged, Qt::QueuedConnection);
+    QObject::connect(delayAnimation, &QVariantAnimation::finished, this, onFinished, Qt::QueuedConnection);
 
     m_imagePlatform = loadImagePlatform();
     m_videoPlatform = loadVideoPlatform();
@@ -134,66 +128,70 @@ SpectacleCore::SpectacleCore(QObject *parent)
     m_annotationDocument = std::make_unique<AnnotationDocument>();
 
     // essential connections
-    connect(SelectionEditor::instance(), &SelectionEditor::accepted,
-            this, [this](const QRectF &rect, const ExportManager::Actions &actions){
-        m_returnToViewer = m_startMode == StartMode::Gui;
-        if (m_videoMode) {
-            const auto captureWindows = CaptureWindow::instances();
-            SpectacleWindow::setVisibilityForAll(QWindow::Hidden);
-            for (auto captureWindow : captureWindows) {
-                // Destroy the QPlatformWindow so we can change the window behavior.
-                // The QPlatformWindow will be recreated when the window is shown again.
-                captureWindow->destroy();
-                captureWindow->setFlag(Qt::WindowTransparentForInput, true);
-                captureWindow->setFlag(Qt::WindowStaysOnTopHint, true);
-                if (auto window = LayerShellQt::Window::get(captureWindow)) {
-                    using namespace LayerShellQt;
-                    window->setCloseOnDismissed(true);
-                    window->setLayer(Window::LayerOverlay);
-                    auto anchors = Window::Anchors::fromInt(Window::AnchorTop | Window::AnchorBottom | Window::AnchorLeft | Window::AnchorRight);
-                    window->setAnchors(anchors);
-                    // -1 means this window should not make way for other surfaces such as panels.
-                    window->setExclusiveZone(-1);
-                    window->setKeyboardInteractivity(Window::KeyboardInteractivityNone);
-                    window->setScreen(captureWindow->screenToFollow());
+    connect(
+        SelectionEditor::instance(),
+        &SelectionEditor::accepted,
+        this,
+        [this](const QRectF &rect, const ExportManager::Actions &actions) {
+            m_returnToViewer = m_startMode == StartMode::Gui;
+            if (m_videoMode) {
+                const auto captureWindows = CaptureWindow::instances();
+                SpectacleWindow::setVisibilityForAll(QWindow::Hidden);
+                for (auto captureWindow : captureWindows) {
+                    // Destroy the QPlatformWindow so we can change the window behavior.
+                    // The QPlatformWindow will be recreated when the window is shown again.
+                    captureWindow->destroy();
+                    captureWindow->setFlag(Qt::WindowTransparentForInput, true);
+                    captureWindow->setFlag(Qt::WindowStaysOnTopHint, true);
+                    if (auto window = LayerShellQt::Window::get(captureWindow)) {
+                        using namespace LayerShellQt;
+                        window->setCloseOnDismissed(true);
+                        window->setLayer(Window::LayerOverlay);
+                        auto anchors = Window::Anchors::fromInt(Window::AnchorTop | Window::AnchorBottom | Window::AnchorLeft | Window::AnchorRight);
+                        window->setAnchors(anchors);
+                        // -1 means this window should not make way for other surfaces such as panels.
+                        window->setExclusiveZone(-1);
+                        window->setKeyboardInteractivity(Window::KeyboardInteractivityNone);
+                        window->setScreen(captureWindow->screenToFollow());
+                    }
                 }
-            }
-            SpectacleWindow::setVisibilityForAll(QWindow::FullScreen);
-            // deleteWindows();
-            // showViewerIfGuiMode(true);
-            bool includePointer = m_cliOptions[CommandLineOptions::Pointer];
-            includePointer |= m_startMode != StartMode::Background && Settings::videoIncludePointer();
-            ExportManager::instance()->updateTimestamp();
-            const auto &output = m_outputUrl.isLocalFile() ? videoOutputUrl() : QUrl();
-            static const auto rectKey = u"rect"_s;
-            m_videoPlatform->startRecording(output, VideoPlatform::Region, {{rectKey, rect}}, includePointer);
-        } else {
-            SpectacleWindow::setVisibilityForAll(QWindow::Hidden);
-            deleteWindows();
-            m_annotationDocument->cropCanvas(rect);
-            syncExportImage();
-            auto exportActions = actions & ExportManager::AnyAction ? actions : autoExportActions();
-            if (m_ocrExportInProgress) {
-                if (Settings::closeAfterOcr()) {
-                    exportActions.setFlag(ExportManager::Action::Save, false);
-                    exportActions.setFlag(ExportManager::Action::CopyPath, false);
-                    m_quitAfterOcr = true;
+                SpectacleWindow::setVisibilityForAll(QWindow::FullScreen);
+                // deleteWindows();
+                // showViewerIfGuiMode(true);
+                bool includePointer = m_cliOptions[CommandLineOptions::Pointer];
+                includePointer |= m_startMode != StartMode::Background && Settings::videoIncludePointer();
+                ExportManager::instance()->updateTimestamp();
+                const auto &output = m_outputUrl.isLocalFile() ? videoOutputUrl() : QUrl();
+                static const auto rectKey = u"rect"_s;
+                m_videoPlatform->startRecording(output, VideoPlatform::Region, {{rectKey, rect}}, includePointer);
+            } else {
+                SpectacleWindow::setVisibilityForAll(QWindow::Hidden);
+                deleteWindows();
+                m_annotationDocument->cropCanvas(rect);
+                syncExportImage();
+                auto exportActions = actions & ExportManager::AnyAction ? actions : autoExportActions();
+                if (m_ocrExportInProgress) {
+                    if (Settings::closeAfterOcr()) {
+                        exportActions.setFlag(ExportManager::Action::Save, false);
+                        exportActions.setFlag(ExportManager::Action::CopyPath, false);
+                        m_quitAfterOcr = true;
+                    }
+                    exportActions.setFlag(ExportManager::Action::CopyImage, false);
+                    m_ocrExportInProgress = false;
                 }
-                exportActions.setFlag(ExportManager::Action::CopyImage, false);
-                m_ocrExportInProgress = false;
+                const bool userAction = exportActions.testFlag(ExportManager::UserAction);
+                const bool terminalCopy = userAction && exportActions.testFlag(ExportManager::CopyImage) && !exportActions.testAnyFlags(ExportManager::AnySave);
+                const bool willQuit = exportActions.testAnyFlags(ExportManager::AnyAction) && userAction && Settings::quitAfterSaveCopyExport();
+                m_returnToViewer &= !terminalCopy && !willQuit;
+                showViewerIfGuiMode();
+                SpectacleWindow::setTitleForAll(SpectacleWindow::Unsaved);
+                ExportManager::instance()->scanQRCode();
+                ExportManager::instance()->exportImage(exportActions, outputUrl());
             }
-            const bool willQuit = exportActions.testAnyFlags(ExportManager::AnyAction) //
-                && exportActions.testFlag(ExportManager::UserAction) //
-                && Settings::quitAfterSaveCopyExport();
-            m_returnToViewer &= !willQuit;
-            showViewerIfGuiMode();
-            SpectacleWindow::setTitleForAll(SpectacleWindow::Unsaved);
-            ExportManager::instance()->scanQRCode();
-            ExportManager::instance()->exportImage(exportActions, outputUrl());
-        }
-    }, Qt::QueuedConnection);
+        },
+        Qt::QueuedConnection);
 
-    connect(imagePlatform, &ImagePlatform::newScreenshotTaken, this, [this](const QImage &image){
+    connect(imagePlatform, &ImagePlatform::newScreenshotTaken, this, [this](const QImage &image) {
         InlineMessageModel::instance()->clear();
         m_annotationDocument->clearAnnotations();
         m_annotationDocument->setBaseImage(image);
@@ -217,19 +215,20 @@ SpectacleCore::SpectacleCore(QObject *parent)
         SpectacleWindow::setTitleForAll(SpectacleWindow::Unsaved);
         SpectacleWindow::setVisibilityForAll(QWindow::FullScreen);
         // SelectionEditor::reset has to be delayed until after all the DPRs are correct on Wayland.
-        connect(m_captureWindows.front().get(), &CaptureWindow::allExposed, //
-                SelectionEditor::instance(), &SelectionEditor::reset, Qt::SingleShotConnection);
+        connect(m_captureWindows.front().get(),
+                &CaptureWindow::allExposed, //
+                SelectionEditor::instance(),
+                &SelectionEditor::reset,
+                Qt::SingleShotConnection);
     });
 
     // The behavior happens to be very similar right now, so we use a shared base function
-    auto onScreenshotOrRecordingFailed = [this](const QString &message,
-                                                QString uiMessage,
-                                                void (SpectacleCore::*dBusFailedSignal)(const QString &)) {
+    auto onScreenshotOrRecordingFailed = [this](const QString &message, QString uiMessage, void (SpectacleCore::*dBusFailedSignal)(const QString &)) {
         if (!message.isEmpty()) {
             uiMessage = uiMessage % u"\n"_s % message;
         }
         const auto &windows = qGuiApp->allWindows();
-        const bool hasVisibleWindow = std::any_of(windows.cbegin(), windows.cend(), [](auto *window){
+        const bool hasVisibleWindow = std::any_of(windows.cbegin(), windows.cend(), [](auto *window) {
             // Is visible and is a normal window or dialog (no tooltips or menus)
             const auto typeFlags = window->flags() & Qt::WindowType_Mask;
             return window->isVisible() && (typeFlags == Qt::Window || typeFlags == Qt::Dialog);
@@ -243,7 +242,7 @@ SpectacleCore::SpectacleCore(QObject *parent)
             return;
         case StartMode::DBus: {
             showErrorMessage(uiMessage);
-            Q_EMIT (this->*dBusFailedSignal)(message);
+            Q_EMIT(this->*dBusFailedSignal)(message);
             if (!hasVisibleWindow) {
                 Q_EMIT allDone();
             }
@@ -329,7 +328,9 @@ SpectacleCore::SpectacleCore(QObject *parent)
             }
             const auto messageBody = stopShortcut.isEmpty()
                 ? i18nc("recording notification message without shortcut", "To finish the recording, click the pulsing red System Tray icon.")
-                : xi18nc("recording notification message with shortcut", "To finish the recording, click the pulsing red System Tray icon or press <shortcut>%1</shortcut>.", stopShortcut.toString(QKeySequence::NativeText));
+                : xi18nc("recording notification message with shortcut",
+                         "To finish the recording, click the pulsing red System Tray icon or press <shortcut>%1</shortcut>.",
+                         stopShortcut.toString(QKeySequence::NativeText));
             auto notification = new KNotification(u"notification"_s, KNotification::CloseOnTimeout | KNotification::DefaultEvent, this);
             notification->setTitle(messageTitle);
             notification->setText(messageBody);
@@ -347,7 +348,9 @@ SpectacleCore::SpectacleCore(QObject *parent)
             notification->sendEvent();
             if (!QMovie::supportedFormats().contains("webp"_ba)) {
                 const auto messageTitle = i18nc("missing webp support notification title", "WebP support is missing.");
-                const auto messageBody = i18nc("missing webp support notification message", "Please install Qt Image Formats to get animated system tray icons for Spectacle, and then report this packaging issue to your distributor.");
+                const auto messageBody = i18nc("missing webp support notification message",
+                                               "Please install Qt Image Formats to get animated system tray icons for Spectacle, and then report this "
+                                               "packaging issue to your distributor.");
                 s_systemTrayIcon->showMessage(messageTitle, messageBody, u"dialog-warning"_s, 4000);
                 s_systemTrayIcon->setIconByName(u"media-record"_s);
                 return;
@@ -438,7 +441,7 @@ SpectacleCore::SpectacleCore(QObject *parent)
             w->setVisible(true);
         }
     });
-    connect(videoPlatform, &VideoPlatform::recordingFailed, this, [onScreenshotOrRecordingFailed](const QString &message){
+    connect(videoPlatform, &VideoPlatform::recordingFailed, this, [onScreenshotOrRecordingFailed](const QString &message) {
         auto uiMessage = i18nc("@info", "An error occurred while attempting to record the screen.");
         onScreenshotOrRecordingFailed(message, uiMessage, &SpectacleCore::dbusRecordingFailed);
     });
@@ -447,8 +450,11 @@ SpectacleCore::SpectacleCore(QObject *parent)
         SpectacleWindow::setTitleForAll(SpectacleWindow::Unsaved);
         SpectacleWindow::setVisibilityForAll(QWindow::FullScreen);
         // SelectionEditor::reset has to be delayed until after all the DPRs are correct on Wayland.
-        connect(m_captureWindows.front().get(), &CaptureWindow::allExposed, //
-                SelectionEditor::instance(), &SelectionEditor::reset, Qt::SingleShotConnection);
+        connect(m_captureWindows.front().get(),
+                &CaptureWindow::allExposed, //
+                SelectionEditor::instance(),
+                &SelectionEditor::reset,
+                Qt::SingleShotConnection);
     });
 
     // set up the export manager
@@ -606,7 +612,8 @@ SpectacleCore::SpectacleCore(QObject *parent)
         if (displayLanguages.size() == 1) {
             languagesText = displayLanguages.first();
         } else if (displayLanguages.size() == 2) {
-            languagesText = i18nc("@info The variables are language names, e.g. 'English and German'", "%1 and %2", displayLanguages.at(0), displayLanguages.at(1));
+            languagesText =
+                i18nc("@info The variables are language names, e.g. 'English and German'", "%1 and %2", displayLanguages.at(0), displayLanguages.at(1));
         } else {
             languagesText = displayLanguages.join(u", "_s);
         }
@@ -675,12 +682,17 @@ SpectacleCore::SpectacleCore(QObject *parent)
     connect(exportManager, &ExportManager::errorMessage, this, &SpectacleCore::showErrorMessage);
 
     connect(m_annotationDocument.get(), &AnnotationDocument::repaintNeeded, m_annotationSyncTimer.get(), qOverload<>(&QTimer::start));
-    connect(m_annotationSyncTimer.get(), &QTimer::timeout, this, [this] {
-        auto image = m_annotationDocument->renderToImage();
-        auto canvasPos = m_annotationDocument->canvasRect().topLeft();
-        ImageMetaData::setLogicalXY(image, canvasPos.x(), canvasPos.y());
-        ExportManager::instance()->setImage(image);
-    }, Qt::QueuedConnection); // QueuedConnection to help prevent making the visible render lag.
+    connect(
+        m_annotationSyncTimer.get(),
+        &QTimer::timeout,
+        this,
+        [this] {
+            auto image = m_annotationDocument->renderToImage();
+            auto canvasPos = m_annotationDocument->canvasRect().topLeft();
+            ImageMetaData::setLogicalXY(image, canvasPos.x(), canvasPos.y());
+            ExportManager::instance()->setImage(image);
+        },
+        Qt::QueuedConnection); // QueuedConnection to help prevent making the visible render lag.
 
     // set up shortcuts
     KGlobalAccel::self()->setGlobalShortcut(ShortcutActions::self()->openAction(),
@@ -837,7 +849,7 @@ QUrl SpectacleCore::screenCaptureUrl() const
 
 void SpectacleCore::setScreenCaptureUrl(const QUrl &url)
 {
-    if(m_screenCaptureUrl == url) {
+    if (m_screenCaptureUrl == url) {
         return;
     }
     m_screenCaptureUrl = url;
@@ -862,15 +874,13 @@ int SpectacleCore::captureTimeRemaining() const
 {
     int totalDuration = m_delayAnimation->totalDuration();
     int currentTime = m_delayAnimation->currentTime();
-    return currentTime > totalDuration || m_delayAnimation->state() == QVariantAnimation::Stopped ?
-        0 : totalDuration - currentTime;
+    return currentTime > totalDuration || m_delayAnimation->state() == QVariantAnimation::Stopped ? 0 : totalDuration - currentTime;
 }
 
 qreal SpectacleCore::captureProgress() const
 {
     // using currentValue() sometimes gives 1.0 when we don't want it.
-    return m_delayAnimation->state() == QVariantAnimation::Stopped ?
-        0 : m_delayAnimation->currentValue().toReal();
+    return m_delayAnimation->state() == QVariantAnimation::Stopped ? 0 : m_delayAnimation->currentValue().toReal();
 }
 
 void SpectacleCore::activate(const QStringList &arguments, const QString &workingDirectory)
@@ -906,9 +916,7 @@ void SpectacleCore::activate(const QStringList &arguments, const QString &workin
     // Gui is an option that's normally useless since it's the default mode.
     // Make it override the other modes if explicitly set, using the launchonly option,
     // or editing an existing image. Editing an existing image requires a viewer window.
-    if (!m_cliOptions[Option::Gui]
-        && !m_cliOptions[Option::LaunchOnly]
-        && !m_cliOptions[Option::EditExisting]) {
+    if (!m_cliOptions[Option::Gui] && !m_cliOptions[Option::LaunchOnly] && !m_cliOptions[Option::EditExisting]) {
         // Background gets precedence over DBus
         if (m_cliOptions[Option::Background]) {
             m_startMode = StartMode::Background;
@@ -958,8 +966,7 @@ void SpectacleCore::activate(const QStringList &arguments, const QString &workin
     } else {
         transientOnly = Settings::transientOnly() || m_cliOptions[Option::TransientOnly];
         onClick = Settings::captureOnClick() || m_cliOptions[Option::OnClick];
-        includeDecorations = Settings::includeDecorations()
-                            && !m_cliOptions[Option::NoDecoration];
+        includeDecorations = Settings::includeDecorations() && !m_cliOptions[Option::NoDecoration];
         includeShadow = Settings::includeShadow() && !m_cliOptions[Option::NoShadow];
         includePointer = Settings::includePointer() || m_cliOptions[Option::Pointer];
     }
@@ -1001,8 +1008,7 @@ void SpectacleCore::activate(const QStringList &arguments, const QString &workin
     }
 
     if (m_cliOptions[Option::Output]) {
-        m_outputUrl = QUrl::fromUserInput(parser.value(CommandLineOptions::self()->output),
-                                          QDir::currentPath(), QUrl::AssumeLocalFile);
+        m_outputUrl = QUrl::fromUserInput(parser.value(CommandLineOptions::self()->output), QDir::currentPath(), QUrl::AssumeLocalFile);
         if (!m_outputUrl.isValid()) {
             m_cliOptions[Option::Output] = false;
             m_outputUrl.clear();
@@ -1139,9 +1145,7 @@ void SpectacleCore::activate(const QStringList &arguments, const QString &workin
             case Actions::StartNewInstance: {
                 QProcess newInstance;
                 newInstance.setProgram(QCoreApplication::applicationFilePath());
-                newInstance.setArguments({
-                    CommandLineOptions::toArgument(CommandLineOptions::self()->newInstance)
-                });
+                newInstance.setArguments({CommandLineOptions::toArgument(CommandLineOptions::self()->newInstance)});
                 newInstance.startDetached();
                 break;
             }
@@ -1169,8 +1173,7 @@ void SpectacleCore::takeNewScreenshot(ImagePlatform::GrabMode grabMode, int time
     m_lastIncludeShadow = includeWindowShadow;
 
     if ((timeout < 0 || !m_imagePlatform->supportedShutterModes().testFlag(ImagePlatform::Immediate))
-        && m_imagePlatform->supportedShutterModes().testFlag(ImagePlatform::OnClick)
-    ) {
+        && m_imagePlatform->supportedShutterModes().testFlag(ImagePlatform::OnClick)) {
         SpectacleWindow::setVisibilityForAll(QWindow::Hidden);
         m_imagePlatform->doGrab(ImagePlatform::ShutterMode::OnClick, m_lastGrabMode, m_lastIncludePointer, m_lastIncludeDecorations, m_lastIncludeShadow);
         return;
@@ -1254,9 +1257,6 @@ void SpectacleCore::showViewerIfGuiMode(bool minimized)
         return;
     }
     initViewerWindow(ViewerWindow::Viewer);
-    if (!m_videoMode && m_cliOptions[CommandLineOptions::EditExisting]) {
-        ViewerWindow::instance()->setAnnotating(true);
-    }
     if (minimized) {
         ViewerWindow::instance()->showMinimized();
     } else {
@@ -1297,27 +1297,30 @@ void SpectacleCore::doNotify(ScreenCapture type, const ExportManager::Actions &a
     if (type == ScreenCapture::Screenshot) {
         if (actions & Action::AnySave && !saveFileName.isEmpty()) {
             if (actions & Action::CopyPath) {
-                notification->setText(i18nc("%1 is the filename, %2 the path to the save location", "A screenshot was saved as '%1' to '%2' and the file path of the screenshot has been saved to your clipboard.",
-                                        saveFileName, saveDirPath));
+                notification->setText(i18nc("%1 is the filename, %2 the path to the save location",
+                                            "A screenshot was saved as '%1' to '%2' and the file path of the screenshot has been saved to your clipboard.",
+                                            saveFileName,
+                                            saveDirPath));
             } else if (saveDirPath == QStandardPaths::writableLocation(QStandardPaths::PicturesLocation)) {
-                notification->setText(i18nc("%1 is the filename",
-                                            "A screenshot was saved as '%1' to your Pictures folder.",
-                                            saveFileName));
+                notification->setText(i18nc("%1 is the filename", "A screenshot was saved as '%1' to your Pictures folder.", saveFileName));
             } else {
-                notification->setText(i18nc("%1 is the filename, %2 the path to the save location", "A screenshot was saved as '%1' to '%2'.",
-                                        saveFileName, saveDirPath));
+                notification->setText(
+                    i18nc("%1 is the filename, %2 the path to the save location", "A screenshot was saved as '%1' to '%2'.", saveFileName, saveDirPath));
             }
         } else if (actions & Action::CopyImage) {
             notification->setText(i18n("A screenshot was saved to your clipboard."));
         }
     } else if (type == ScreenCapture::Recording && actions & Action::AnySave && !saveFileName.isEmpty()) {
         if (actions & Action::CopyPath) {
-            notification->setText(
-                i18nc("%1 is the filename, %2 the path to the save location", "A recording was saved as '%1' to '%2' and the file path of the recording has been saved to your clipboard.", saveFileName, saveDirPath));
+            notification->setText(i18nc("%1 is the filename, %2 the path to the save location",
+                                        "A recording was saved as '%1' to '%2' and the file path of the recording has been saved to your clipboard.",
+                                        saveFileName,
+                                        saveDirPath));
         } else if (saveDirPath == QStandardPaths::writableLocation(QStandardPaths::MoviesLocation)) {
             notification->setText(i18nc("%1 is the filename", "A recording was saved as '%1' to your Videos folder.", saveFileName));
         } else {
-            notification->setText(i18nc("%1 is the filename, %2 the path to the save location", "A recording was saved as '%1' to '%2'.", saveFileName, saveDirPath));
+            notification->setText(
+                i18nc("%1 is the filename, %2 the path to the save location", "A recording was saved as '%1' to '%2'.", saveFileName, saveDirPath));
         }
     }
 
@@ -1336,11 +1339,9 @@ void SpectacleCore::doNotify(ScreenCapture type, const ExportManager::Actions &a
             auto annotate = [saveUrl]() {
                 QProcess newInstance;
                 newInstance.setProgram(QCoreApplication::applicationFilePath());
-                newInstance.setArguments({
-                    CommandLineOptions::toArgument(CommandLineOptions::self()->newInstance),
-                    CommandLineOptions::toArgument(CommandLineOptions::self()->editExisting),
-                    saveUrl.toLocalFile()
-                });
+                newInstance.setArguments({CommandLineOptions::toArgument(CommandLineOptions::self()->newInstance),
+                                          CommandLineOptions::toArgument(CommandLineOptions::self()->editExisting),
+                                          saveUrl.toLocalFile()});
                 newInstance.startDetached();
             };
             auto annotateAction = notification->addAction(i18n("Annotate"));
@@ -1396,25 +1397,20 @@ ImagePlatform::GrabMode SpectacleCore::toGrabMode(CaptureModeModel::CaptureMode 
     using GrabMode = ImagePlatform::GrabMode;
     using CaptureMode = CaptureModeModel::CaptureMode;
     const auto &supportedGrabModes = m_imagePlatform->supportedGrabModes();
-    if (captureMode == CaptureMode::CurrentScreen
-        && supportedGrabModes.testFlag(ImagePlatform::CurrentScreen)) {
+    if (captureMode == CaptureMode::CurrentScreen && supportedGrabModes.testFlag(ImagePlatform::CurrentScreen)) {
         return GrabMode::CurrentScreen;
-    } else if (captureMode == CaptureMode::ActiveWindow
-        && supportedGrabModes.testFlag(ImagePlatform::ActiveWindow)) {
+    } else if (captureMode == CaptureMode::ActiveWindow && supportedGrabModes.testFlag(ImagePlatform::ActiveWindow)) {
         return GrabMode::ActiveWindow;
-    } else if (captureMode == CaptureMode::WindowUnderCursor
-        && supportedGrabModes.testFlag(ImagePlatform::WindowUnderCursor)) {
+    } else if (captureMode == CaptureMode::WindowUnderCursor && supportedGrabModes.testFlag(ImagePlatform::WindowUnderCursor)) {
         // TODO: Improve API for transientOnly or make it obsolete.
         if (transientOnly || !supportedGrabModes.testFlag(ImagePlatform::TransientWithParent)) {
             return GrabMode::WindowUnderCursor;
         } else {
             return GrabMode::TransientWithParent;
         }
-    } else if (captureMode == CaptureMode::RectangularRegion
-        && supportedGrabModes.testFlag(ImagePlatform::PerScreenImageNative)) {
+    } else if (captureMode == CaptureMode::RectangularRegion && supportedGrabModes.testFlag(ImagePlatform::PerScreenImageNative)) {
         return GrabMode::PerScreenImageNative;
-    } else if (captureMode == CaptureMode::AllScreensScaled
-        && supportedGrabModes.testFlag(ImagePlatform::AllScreensScaled)) {
+    } else if (captureMode == CaptureMode::AllScreensScaled && supportedGrabModes.testFlag(ImagePlatform::AllScreensScaled)) {
         return GrabMode::AllScreensScaled;
     } else if (supportedGrabModes.testFlag(ImagePlatform::AllScreens)) { // default if supported
         return GrabMode::AllScreens;
@@ -1498,9 +1494,7 @@ void SpectacleCore::initCaptureWindows(CaptureWindow::Mode mode)
     for (auto *screen : screens) {
         const auto screenRect = Geometry::mapFromPlatformRect(screen->geometry(), screen->devicePixelRatio());
         // Don't show windows for screens that don't have an image.
-        if (!m_videoMode
-            && !m_annotationDocument->baseImage().isNull()
-            && !screenRect.intersects(m_annotationDocument->canvasRect())) {
+        if (!m_videoMode && !m_annotationDocument->baseImage().isNull() && !screenRect.intersects(m_annotationDocument->canvasRect())) {
             continue;
         }
         m_captureWindows.emplace_back(CaptureWindow::makeUnique(mode, screen, engine));
@@ -1528,9 +1522,7 @@ void SpectacleCore::deleteWindows()
 
 void SpectacleCore::unityLauncherUpdate(const QVariantMap &properties) const
 {
-    QDBusMessage message = QDBusMessage::createSignal(u"/org/kde/Spectacle"_s,
-                                                      u"com.canonical.Unity.LauncherEntry"_s,
-                                                      u"Update"_s);
+    QDBusMessage message = QDBusMessage::createSignal(u"/io/github/psychedelicshayna/spectacular"_s, u"com.canonical.Unity.LauncherEntry"_s, u"Update"_s);
     message.setArguments({QApplication::desktopFileName(), properties});
     QDBusConnection::sessionBus().send(message);
 }

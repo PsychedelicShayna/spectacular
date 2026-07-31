@@ -4,7 +4,7 @@
 
 import QtQuick
 import QtQuick.Controls as QQC
-import org.kde.spectacle.private
+import io.github.psychedelicshayna.spectacular
 
 TtToolButton {
     icon.name: "camera-photo"

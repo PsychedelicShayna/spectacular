@@ -7,7 +7,7 @@ import QtQuick.Window
 import QtQuick.Layouts
 import QtQuick.Controls as QQC
 import org.kde.kirigami as Kirigami
-import org.kde.spectacle.private
+import io.github.psychedelicshayna.spectacular
 import org.kollage
 
 /**
@@ -40,7 +40,7 @@ EmptyPage {
             id: mainToolBarContents
             animationsEnabled: true
             AnimatedLoader {
-                state: contextWindow.annotating ? "active" : "inactive"
+                state: !SpectacleCore.videoMode && contentLoader.item !== null ? "active" : "inactive"
                 sourceComponent: UndoRedoGroup {
                     buttonHeight: QmlUtils.iconTextButtonHeight
                     spacing: mainToolBarContents.spacing
@@ -73,10 +73,6 @@ EmptyPage {
                 action: CopyLocationAction {}
             }
             ExportMenuButton {}
-            TtToolButton {
-                visible: action.enabled
-                action: EditAction {}
-            }
             QQC.ToolSeparator {
                 height: QmlUtils.iconTextButtonHeight
             }
@@ -101,10 +97,8 @@ EmptyPage {
 
     QQC.Pane { // parent is contentItem
         id: annotationsToolBar
-        anchors.top: parent.top
-        anchors.bottom: parent.bottom
-        anchors.right: parent.left
-        visible: false
+        anchors.left: parent.left
+        visible: !SpectacleCore.videoMode && contentLoader.item !== null
         leftPadding: header.leftPadding
         rightPadding: header.rightPadding
         topPadding: header.topPadding
@@ -123,7 +117,7 @@ EmptyPage {
 
     Kirigami.Separator { // parent is contentItem
         id: separator
-        visible: false
+        visible: !SpectacleCore.videoMode && contentLoader.item !== null
         anchors.left: annotationsToolBar.right
         anchors.top: parent.top
         anchors.bottom: parent.bottom
@@ -152,8 +146,8 @@ EmptyPage {
         id: footerLoader
         anchors.left: separator.right
         anchors.right: parent.right
-        anchors.top: parent.bottom
-        visible: false
+        anchors.bottom: parent.bottom
+        visible: !SpectacleCore.videoMode && contentLoader.item !== null
         active: visible
         sourceComponent: QQC.ToolBar { // parent is contentItem
             position: QQC.ToolBar.Footer
@@ -218,12 +212,12 @@ EmptyPage {
     }
 
     Shortcut {
-        enabled: contextWindow.annotating && !SpectacleCore.videoMode && contentLoader.item !== null
+        enabled: !SpectacleCore.videoMode && contentLoader.item !== null
         sequences: [StandardKey.ZoomIn]
         onActivated: contentLoader.item.zoomIn()
     }
     Shortcut {
-        enabled: contextWindow.annotating && !SpectacleCore.videoMode && contentLoader.item !== null
+        enabled: !SpectacleCore.videoMode && contentLoader.item !== null
         sequences: [StandardKey.ZoomOut]
         onActivated: contentLoader.item.zoomOut()
     }
@@ -234,69 +228,4 @@ EmptyPage {
         onActivated: contextWindow.showPreferencesDialog()
     }
 
-    state: "normal"
-    states: [
-        State {
-            name: "annotating"
-            when: contextWindow.annotating
-                && !SpectacleCore.videoMode
-                && contentLoader.item !== null
-            AnchorChanges {
-                target: annotationsToolBar
-                anchors.left: parent.left
-                anchors.right: undefined
-            }
-            AnchorChanges {
-                target: footerLoader
-                anchors.bottom: parent.bottom
-                anchors.top: undefined
-            }
-        },
-        State {
-            name: "normal"
-            when: !contextWindow.annotating
-                || SpectacleCore.videoMode
-                || contentLoader.item === null
-            AnchorChanges {
-                target: annotationsToolBar
-                anchors.left: undefined
-                anchors.right: parent.left
-            }
-            AnchorChanges {
-                target: footerLoader
-                anchors.bottom: undefined
-                anchors.top: parent.bottom
-            }
-        }
-    ]
-    transitions: [
-        Transition {
-            to: "annotating"
-            SequentialAnimation {
-                PropertyAction {
-                    targets: [annotationsToolBar, separator, footerLoader]
-                    property: "visible"
-                    value: true
-                }
-                AnchorAnimation {
-                    duration: Kirigami.Units.longDuration
-                    easing.type: Easing.OutCubic
-                }
-            }
-        },
-        Transition {
-            to: "normal"
-            SequentialAnimation {
-                AnchorAnimation {
-                    duration: Kirigami.Units.longDuration
-                    easing.type: Easing.OutCubic
-                }
-                PropertyAction {
-                    targets: [annotationsToolBar, separator, footerLoader]
-                    property: "visible"
-                    value: false
-                }
-            }
-        }
-    ]
 }

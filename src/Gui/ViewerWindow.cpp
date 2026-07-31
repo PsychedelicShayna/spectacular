@@ -33,7 +33,6 @@ ViewerWindow::ViewerWindow(Mode mode, QQmlEngine *engine, QWindow *parent)
     , m_mode(mode)
 {
     s_viewerWindowInstance = this;
-    s_isAnnotating = false;
 
     // Set up shortcuts. We won't need to access these again and the memory will be managed by Qt.
     new QShortcut(QKeySequence::Save, this, this, &ViewerWindow::save);

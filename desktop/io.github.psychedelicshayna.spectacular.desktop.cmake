@@ -53,7 +53,7 @@ GenericName[tr]=Ekran Görüntüsü Yakalama İzlencesi
 GenericName[uk]=Програма для створення знімків екрана
 GenericName[zh_CN]=屏幕截图工具
 GenericName[zh_TW]=畫面擷取工具
-Name=Spectacle
+Name=Spectacular
 Name[ar]=لاقط الشاشة
 Name[ast]=Spectacle
 Name[az]=Spectacle
@@ -194,14 +194,14 @@ Keywords[tr]=anlık görüntü;yakala;yazdır;ekran görüntüsü;kırpma;kırpm
 Keywords[uk]=знімок;захоплення;друк;знімок вікна;вікно;знімок екрана;екран;нарізка;нарізання;snapshot;capture;print;screenshot;snipping;snip;
 Keywords[zh_CN]=snapshot;capture;print;screenshot;snipping;snip;快照;截图;抓取;屏幕截图;捕获;标注;批注;注释;截屏;kuaizhao;jietu;zhuaqu;pingmujietu;buhuo;biaozhu;pizhu;zhushi;jieping;
 Keywords[zh_TW]=snapshot;capture;print;screenshot;snipping;snip;截圖;擷取;截圖程式;snipping tool;
-Exec=${KDE_INSTALL_FULL_BINDIR}/spectacle
-Icon=spectacle
+Exec=${KDE_INSTALL_FULL_BINDIR}/spectacular
+Icon=spectacular
 Type=Application
 StartupNotify=false
 Actions=FullScreenScreenShot;CurrentMonitorScreenShot;ActiveWindowScreenShot;RectangularRegionScreenShot;WindowUnderCursorScreenShot;RecordRegion;RecordScreen;RecordWindow;OpenWithoutScreenshot;
 DBusActivatable=true
 X-DBUS-StartupType=Unique
-X-DBUS-ServiceName=org.kde.Spectacle
+X-DBUS-ServiceName=io.github.psychedelicshayna.spectacular
 X-KDE-Shortcuts=Print,Meta+Shift+S
 X-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2
 X-KDE-Wayland-Interfaces=org_kde_plasma_window_management,zkde_screencast_unstable_v1
@@ -262,7 +262,7 @@ Name[ug]=پۈتكۈل ئۈستەلئۈستىدىن كۆرۈنۈش تۇتىدۇ
 Name[uk]=Захопити зображення усієї стільниці
 Name[zh_CN]=截取整个桌面
 Name[zh_TW]=擷取整個桌面
-Exec=${KDE_INSTALL_FULL_BINDIR}/spectacle -f
+Exec=${KDE_INSTALL_FULL_BINDIR}/spectacular -f
 X-KDE-Shortcuts=Shift+Print
 
 [Desktop Action CurrentMonitorScreenShot]
@@ -321,7 +321,7 @@ Name[ug]=نۆۋەتتىكى كۆزەتكۈچتىن كۆرۈنۈش تۇتىدۇ
 Name[uk]=Захопити зображення на моніторі
 Name[zh_CN]=截取当前显示器
 Name[zh_TW]=擷取目前螢幕
-Exec=${KDE_INSTALL_FULL_BINDIR}/spectacle -m
+Exec=${KDE_INSTALL_FULL_BINDIR}/spectacular -m
 
 
 [Desktop Action ActiveWindowScreenShot]
@@ -380,7 +380,7 @@ Name[ug]=ئاكتىپ كۆزنەكتىن كۆرۈنۈش تۇتىدۇ
 Name[uk]=Захопити зображення активного вікна
 Name[zh_CN]=截取活动窗口
 Name[zh_TW]=擷取作用中的視窗
-Exec=${KDE_INSTALL_FULL_BINDIR}/spectacle -a
+Exec=${KDE_INSTALL_FULL_BINDIR}/spectacular -a
 X-KDE-Shortcuts=Meta+Print
 
 [Desktop Action RectangularRegionScreenShot]
@@ -438,7 +438,7 @@ Name[tr]=Dikdörtgen Bölge Yakala
 Name[uk]=Захопити прямокутну область екрана
 Name[zh_CN]=截取矩形区域
 Name[zh_TW]=擷取矩形區域
-Exec=${KDE_INSTALL_FULL_BINDIR}/spectacle -r
+Exec=${KDE_INSTALL_FULL_BINDIR}/spectacular -r
 X-KDE-Shortcuts=Meta+Shift+Print
 
 [Desktop Action WindowUnderCursorScreenShot]
@@ -491,7 +491,7 @@ Name[tr]=İmleç Altındaki Pencereyi Yakala
 Name[uk]=Захопити зображення вікна під вказівником миші
 Name[zh_CN]=捕获光标所在窗口
 Name[zh_TW]=擷取游標下的視窗
-Exec=${KDE_INSTALL_FULL_BINDIR}/spectacle -u
+Exec=${KDE_INSTALL_FULL_BINDIR}/spectacular -u
 X-KDE-Shortcuts=Meta+Ctrl+Print
 
 [Desktop Action RecordRegion]
@@ -534,7 +534,7 @@ Name[tr]=Bölge Kaydını Başlat/Durdur
 Name[uk]=Почати або зупинити записування ділянки
 Name[zh_CN]=开始/停止区域录制
 Name[zh_TW]=開始/停止區域錄製
-Exec=${KDE_INSTALL_FULL_BINDIR}/spectacle -R region
+Exec=${KDE_INSTALL_FULL_BINDIR}/spectacular -R region
 X-KDE-Shortcuts=Meta+Shift+R,Meta+R
 
 [Desktop Action RecordScreen]
@@ -577,7 +577,7 @@ Name[tr]=Ekran Kaydını Başlat/Durdur
 Name[uk]=Почати або зупинити записування з екрана
 Name[zh_CN]=开始/停止屏幕录制
 Name[zh_TW]=開始/停止螢幕錄製
-Exec=${KDE_INSTALL_FULL_BINDIR}/spectacle -R screen
+Exec=${KDE_INSTALL_FULL_BINDIR}/spectacular -R screen
 X-KDE-Shortcuts=Meta+Alt+R
 
 [Desktop Action RecordWindow]
@@ -620,7 +620,7 @@ Name[tr]=Pencere Kaydını Başlat/Durdur
 Name[uk]=Почати або зупинити записування з вікна
 Name[zh_CN]=开始/停止窗口录制
 Name[zh_TW]=開始/停止視窗錄製
-Exec=${KDE_INSTALL_FULL_BINDIR}/spectacle -R window
+Exec=${KDE_INSTALL_FULL_BINDIR}/spectacular -R window
 X-KDE-Shortcuts=Meta+Ctrl+R
 
 [Desktop Action OpenWithoutScreenshot]
@@ -672,4 +672,4 @@ Name[tr]=Bir Ekran Görüntüsü Almadan Çalıştır
 Name[uk]=Запустити без створення знімка
 Name[zh_CN]=启动时不进行截图
 Name[zh_TW]=啟動而不擷取螢幕截圖
-Exec=${KDE_INSTALL_FULL_BINDIR}/spectacle -l
+Exec=${KDE_INSTALL_FULL_BINDIR}/spectacular -l

@@ -1,7 +1,7 @@
 # common - configure file and version definitions
 
-set(SPECTACLE_QML_URI "org.kde.spectacle.private")
-set(SPECTACLE_QML_PATH "qrc:/qt/qml/org/kde/spectacle/private")
+set(SPECTACLE_QML_URI "io.github.psychedelicshayna.spectacular")
+set(SPECTACLE_QML_PATH "qrc:/qt/qml/io/github/psychedelicshayna/spectacular")
 configure_file(Config.h.in ${CMAKE_CURRENT_BINARY_DIR}/Config.h)
 
 # target
@@ -11,15 +11,15 @@ kconfig_add_kcfg_files(SPECTACLE_SRCS GENERATE_MOC Gui/SettingsDialog/settings.k
 ecm_qt_declare_logging_category(SPECTACLE_SRCS
     HEADER spectacle_debug.h
     IDENTIFIER SPECTACLE_LOG
-    CATEGORY_NAME spectacle
-    DESCRIPTION "spectacle (general)"
+    CATEGORY_NAME spectacular
+    DESCRIPTION "spectacular (general)"
     EXPORT SPECTACLE
 )
 
-add_executable(spectacle)
-qt_add_qml_module(spectacle URI ${SPECTACLE_QML_URI} DEPENDENCIES QtCore QtQuick)
+add_executable(spectacular)
+qt_add_qml_module(spectacular URI ${SPECTACLE_QML_URI} DEPENDENCIES QtCore QtQuick)
 
-target_sources(spectacle PRIVATE
+target_sources(spectacular PRIVATE
     ${SPECTACLE_SRCS}
     CaptureModeModel.cpp
     CommandLineOptions.cpp
@@ -65,38 +65,38 @@ target_sources(spectacle PRIVATE
 )
 
 if(WITH_X11)
-    target_sources(spectacle PRIVATE Platforms/ImagePlatformXcb.cpp Platforms/ImagePlatformXcb.h)
+    target_sources(spectacular PRIVATE Platforms/ImagePlatformXcb.cpp Platforms/ImagePlatformXcb.h)
 
-    target_link_libraries(spectacle PRIVATE
+    target_link_libraries(spectacular PRIVATE
         XCB::XFIXES
         XCB::IMAGE
         XCB::CURSOR
         XCB::UTIL
         XCB::RANDR
     )
-    target_link_libraries(spectacle PRIVATE Qt6::GuiPrivate) # Gui/private/qtx11extras_p.h
+    target_link_libraries(spectacular PRIVATE Qt6::GuiPrivate) # Gui/private/qtx11extras_p.h
 endif()
 
-qt6_generate_wayland_protocol_client_sources(spectacle
+qt6_generate_wayland_protocol_client_sources(spectacular
     PRIVATE_CODE
     FILES
         ${PLASMA_WAYLAND_PROTOCOLS_DIR}/zkde-screencast-unstable-v1.xml
 )
 
 if(PURPOSE_FOUND)
-    target_link_libraries(spectacle PRIVATE KF6::PurposeWidgets)
+    target_link_libraries(spectacular PRIVATE KF6::PurposeWidgets)
 endif()
 
-ki18n_wrap_ui(spectacle
+ki18n_wrap_ui(spectacular
     Gui/SettingsDialog/GeneralOptions.ui
     Gui/SettingsDialog/ImageSaveOptions.ui
     Gui/SettingsDialog/VideoSaveOptions.ui
 )
 
 # Needed to compile with Tesseract
-target_compile_options (spectacle PRIVATE -fexceptions)
+target_compile_options (spectacular PRIVATE -fexceptions)
 
-target_link_libraries(spectacle PRIVATE
+target_link_libraries(spectacular PRIVATE
     Qt::Concurrent
     Qt::DBus
     Qt::PrintSupport
@@ -131,7 +131,7 @@ target_link_libraries(spectacle PRIVATE
 
 # qt_add_qml_module doesn't know how to deal with headers in subdirectories so
 # make sure to add those so the headers can be found.
-target_include_directories(spectacle PRIVATE
+target_include_directories(spectacular PRIVATE
     "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/Gui>"
     "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/Platforms>"
 )
@@ -140,7 +140,7 @@ set_source_files_properties(Gui/QmlUtils.qml PROPERTIES
   QT_QML_SINGLETON_TYPE TRUE
 )
 
-qt_target_qml_sources(spectacle
+qt_target_qml_sources(spectacular
     QML_FILES
     Gui/AcceptAction.qml
     Gui/AnimatedLoader.qml
@@ -158,7 +158,6 @@ qt_target_qml_sources(spectacle
     Gui/DashedOutline.qml
     Gui/DelaySpinBox.qml
     Gui/DialogPage.qml
-    Gui/EditAction.qml
     Gui/EmptyPage.qml
     Gui/ExportMenuButton.qml
     Gui/FloatingBackground.qml
@@ -190,5 +189,5 @@ qt_target_qml_sources(spectacle
     Gui/ViewerPage.qml
 )
 
-install(TARGETS spectacle ${KDE_INSTALL_TARGETS_DEFAULT_ARGS})
-install(FILES Gui/SettingsDialog/spectacle.kcfg DESTINATION ${KDE_INSTALL_KCFGDIR})
+install(TARGETS spectacular ${KDE_INSTALL_TARGETS_DEFAULT_ARGS})
+install(FILES Gui/SettingsDialog/spectacular.kcfg DESTINATION ${KDE_INSTALL_KCFGDIR})

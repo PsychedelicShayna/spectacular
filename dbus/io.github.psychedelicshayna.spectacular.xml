@@ -3,13 +3,13 @@
     "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
 
 <!--
-    This file contains the definition for the org.kde.Spectacle D-Bus interface.
+    This file contains the definition for the io.github.psychedelicshayna.spectacular D-Bus interface.
     Originally written by Boudhayan Gupta <bgupta@kde.org>. It may be copied
     freely and modified as needed.
 -->
 
 <node xmlns:doc="http://www.freedesktop.org/dbus/1.0/doc.dtd">
-    <interface name="org.kde.Spectacle">
+    <interface name="io.github.psychedelicshayna.spectacular">
         <method name="StartAgent">
             <doc:doc>
                 <doc:description>

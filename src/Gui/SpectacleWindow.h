@@ -6,8 +6,8 @@
 
 #pragma once
 
-#include <QQuickView>
 #include <QQmlContext>
+#include <QQuickView>
 
 class SpectacleWindowPrivate;
 
@@ -18,7 +18,6 @@ class SpectacleWindowPrivate;
 class SpectacleWindow : public QQuickView
 {
     Q_OBJECT
-    Q_PROPERTY(bool annotating READ isAnnotating WRITE setAnnotating NOTIFY annotatingChanged FINAL)
     Q_PROPERTY(qreal logicalX READ logicalX NOTIFY logicalXChanged)
     Q_PROPERTY(qreal logicalY READ logicalY NOTIFY logicalYChanged)
     // TODO: Remove after Qt 6.11, which makes the same property available in QQuickWindow
@@ -36,9 +35,6 @@ public:
 
     qreal logicalX() const;
     qreal logicalY() const;
-
-    bool isAnnotating() const;
-    void setAnnotating(bool annotating);
 
     /**
      * Makes the window visible and removes the WindowMinimized flag from the WindowStates flags.
@@ -93,7 +89,6 @@ public Q_SLOTS:
     void showColorDialog(int option);
 
 Q_SIGNALS:
-    void annotatingChanged();
     void logicalXChanged();
     void logicalYChanged();
     void devicePixelRatioChanged();
@@ -121,8 +116,6 @@ protected:
     static bool s_synchronizingTitle;
     static TitlePreset s_lastTitlePreset;
     static QString s_previousTitle;
-    static bool s_synchronizingAnnotating;
-    static bool s_isAnnotating;
 
     const std::unique_ptr<QQmlContext> m_context;
     std::unique_ptr<QQmlComponent> m_component;

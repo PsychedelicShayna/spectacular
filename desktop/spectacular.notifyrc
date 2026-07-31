@@ -1,7 +1,7 @@
 [Global]
-IconName=spectacle
-DesktopEntry=org.kde.spectacle
-Name=Spectacle
+IconName=spectacular
+DesktopEntry=io.github.psychedelicshayna.spectacular
+Name=Spectacular
 Name[ar]=لاقط الشاشة
 Name[ast]=Spectacle
 Name[az]=Spectacle
