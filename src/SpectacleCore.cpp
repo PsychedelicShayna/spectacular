@@ -1055,6 +1055,51 @@ bool SpectacleCore::openImage(const QUrl &url)
     return true;
 }
 
+bool SpectacleCore::pasteImage(const QPointF &center, const QSizeF &visibleViewport)
+{
+    const QImage image = QApplication::clipboard()->image();
+    if (image.isNull()) {
+        showErrorMessage(i18nc("@info", "The clipboard does not contain an image."));
+        return false;
+    }
+    return insertImage(image, center, visibleViewport);
+}
+
+bool SpectacleCore::insertImage(const QUrl &url, const QPointF &center, const QSizeF &visibleViewport)
+{
+    QString error;
+    const QImage image = loadLocalImage(url, &error);
+    if (image.isNull()) {
+        showErrorMessage(error);
+        return false;
+    }
+    return insertImage(image, center, visibleViewport);
+}
+
+bool SpectacleCore::insertImage(const QImage &image, const QPointF &center, const QSizeF &visibleViewport)
+{
+    auto document = annotationDocument();
+    if (!document || image.isNull()) {
+        showErrorMessage(i18nc("@info", "No image document is available."));
+        return false;
+    }
+
+    QSizeF imageSize = image.deviceIndependentSize();
+    QSizeF viewportSize = visibleViewport;
+    if (viewportSize.isEmpty()) {
+        viewportSize = document->canvasRect().size();
+    }
+    const QSizeF maximumSize = viewportSize * 0.8;
+    const qreal scale = std::min({1.0, maximumSize.width() / imageSize.width(), maximumSize.height() / imageSize.height()});
+    imageSize *= scale;
+    const QRectF targetRect(center - QPointF(imageSize.width() / 2, imageSize.height() / 2), imageSize);
+    if (!document->insertImage(image, targetRect)) {
+        showErrorMessage(i18nc("@info", "Could not insert the image."));
+        return false;
+    }
+    return true;
+}
+
 bool SpectacleCore::createBlankCanvas(int width, int height, const QColor &background)
 {
     if (width <= 0 || height <= 0 || !background.isValid()) {

@@ -35,6 +35,24 @@ EmptyPage {
         Qt.callLater(() => restoringViewState = false)
     }
 
+    function visibleDocumentCenter() {
+        const sceneCenter = flickable.mapToItem(null, flickable.width / 2, flickable.height / 2)
+        return Utils.sceneToDocumentPoint(sceneCenter, annotationEditor)
+    }
+
+    function visibleDocumentSize() {
+        return Qt.size(flickable.width / annotationEditor.scale,
+                       flickable.height / annotationEditor.scale)
+    }
+
+    function pasteImage() {
+        return SpectacleCore.pasteImage(visibleDocumentCenter(), visibleDocumentSize())
+    }
+
+    function insertImage(url) {
+        return SpectacleCore.insertImage(url, visibleDocumentCenter(), visibleDocumentSize())
+    }
+
     function zoomToPercent(percent, center = flickable.mapToItem(flickable.contentItem,
                                                                  flickable.width / 2,
                                                                  flickable.height / 2)) {
@@ -192,6 +210,23 @@ EmptyPage {
             document: SpectacleCore.annotationDocument
             Keys.forwardTo: cropTool
             Keys.priority: Keys.AfterItem
+        }
+
+        DropArea {
+            id: imageDropArea
+            anchors.fill: annotationEditor
+            transformOrigin: annotationEditor.transformOrigin
+            scale: annotationEditor.scale
+            onDropped: drop => {
+                if (!drop.hasUrls || drop.urls.length !== 1) {
+                    return
+                }
+                const scenePoint = imageDropArea.mapToItem(null, drop.x, drop.y)
+                const point = Utils.sceneToDocumentPoint(scenePoint, annotationEditor)
+                if (SpectacleCore.insertImage(drop.urls[0], point, root.visibleDocumentSize())) {
+                    drop.acceptProposedAction()
+                }
+            }
         }
 
         CropTool {

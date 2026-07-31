@@ -96,6 +96,8 @@ public:
     Q_INVOKABLE bool startOcrExtraction(const QString &languageCode = QString());
     Q_INVOKABLE bool openImage(const QUrl &url);
     Q_INVOKABLE bool createBlankCanvas(int width, int height, const QColor &background);
+    Q_INVOKABLE bool pasteImage(const QPointF &center, const QSizeF &visibleViewport);
+    Q_INVOKABLE bool insertImage(const QUrl &url, const QPointF &center, const QSizeF &visibleViewport);
     Q_INVOKABLE bool closeSession(int index, bool discard = false);
 
     void initGuiNoScreenshot();
@@ -164,6 +166,7 @@ private:
     static QImage loadLocalImage(const QUrl &url, QString *error);
     static QUrl canonicalSaveUrl(const QUrl &url);
     bool saveDestinationAllowed(const QUrl &url, const DocumentSession *session);
+    bool insertImage(const QImage &image, const QPointF &center, const QSizeF &visibleViewport);
     DocumentSession *appendSession(DocumentSession::DocumentOrigin origin,
                                    std::unique_ptr<AnnotationDocument> document,
                                    const QUrl &sourceUrl = {},
