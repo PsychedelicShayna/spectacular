@@ -53,6 +53,15 @@ EmptyPage {
         onAccepted: SpectacleCore.openImage(selectedFile)
     }
 
+    Dialogs.FileDialog {
+        id: insertImageDialog
+        title: i18nc("@title:window", "Insert Image")
+        fileMode: Dialogs.FileDialog.OpenFile
+        nameFilters: [i18nc("@item:inlistbox", "Images (*.png *.jpg *.jpeg *.webp *.bmp *.gif *.tif *.tiff)"),
+                      i18nc("@item:inlistbox", "All Files (*)")]
+        onAccepted: contentLoader.item.insertImage(selectedFile)
+    }
+
     Dialogs.ColorDialog {
         id: canvasColorDialog
         title: i18nc("@title:window", "Canvas Background")
@@ -150,6 +159,30 @@ EmptyPage {
                 text: i18nc("@action:button", "New Canvas")
                 icon.name: "document-new"
                 onClicked: newCanvasDialog.open()
+            }
+            TtToolButton {
+                display: TtToolButton.IconOnly
+                action: QQC.Action {
+                    text: i18nc("@action:button", "Paste Image")
+                    icon.name: "edit-paste"
+                    shortcut: StandardKey.Paste
+                    enabled: !SpectacleCore.videoMode
+                        && contentLoader.item !== null
+                        && (SpectacleCore.annotationDocument.selectedItem.options & AnnotationTool.TextOption) === 0
+                    onTriggered: contentLoader.item.pasteImage()
+                }
+            }
+            TtToolButton {
+                display: TtToolButton.IconOnly
+                action: QQC.Action {
+                    text: i18nc("@action:button", "Insert Image")
+                    icon.name: "document-import"
+                    shortcut: "I"
+                    enabled: !SpectacleCore.videoMode
+                        && contentLoader.item !== null
+                        && (SpectacleCore.annotationDocument.selectedItem.options & AnnotationTool.TextOption) === 0
+                    onTriggered: insertImageDialog.open()
+                }
             }
             TtToolButton {
                 display: TtToolButton.IconOnly
