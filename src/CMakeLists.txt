@@ -25,6 +25,8 @@ target_sources(spectacular PRIVATE
     CommandLineOptions.cpp
     DocumentSession.cpp
     DocumentSession.h
+    ExportHooks.cpp
+    ExportHooks.h
     HistoryStore.cpp
     HistoryStore.h
     HistoryThumbnailProvider.cpp
@@ -43,6 +45,8 @@ target_sources(spectacular PRIVATE
     Gui/ScreenshotModeMenu.cpp
     Gui/Selection.cpp
     Gui/SelectionEditor.cpp
+    Gui/SettingsDialog/ExportHooksOptionsPage.cpp
+    Gui/SettingsDialog/ExportHooksOptionsPage.h
     Gui/SettingsDialog/GeneralOptionsPage.cpp
     Gui/SettingsDialog/ImageSaveOptionsPage.cpp
     Gui/SettingsDialog/OcrLanguageSelector.cpp

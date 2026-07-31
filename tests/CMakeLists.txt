@@ -49,3 +49,14 @@ ecm_add_test(
     TEST_NAME "history_store_test"
     LINK_LIBRARIES Qt::Test Qt::Gui Qt::Qml KF6::I18n KF6::ConfigCore KF6::ConfigGui
 )
+
+set(EXPORT_HOOKS_TEST_SRCS
+    ExportHooksTest.cpp
+    ../src/ExportHooks.cpp
+)
+kconfig_add_kcfg_files(EXPORT_HOOKS_TEST_SRCS GENERATE_MOC ${PROJECT_SOURCE_DIR}/src/Gui/SettingsDialog/settings.kcfgc)
+ecm_add_test(
+    ${EXPORT_HOOKS_TEST_SRCS}
+    TEST_NAME "export_hooks_test"
+    LINK_LIBRARIES Qt::Test Qt::Gui Qt::Qml KF6::I18n KF6::ConfigCore KF6::ConfigGui
+)

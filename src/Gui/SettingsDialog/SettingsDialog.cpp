@@ -8,6 +8,7 @@
 
 #include "SettingsDialog.h"
 
+#include "ExportHooksOptionsPage.h"
 #include "GeneralOptionsPage.h"
 #include "ImageSaveOptionsPage.h"
 #include "OcrLanguageSelector.h"
@@ -32,12 +33,17 @@ SettingsDialog::SettingsDialog(QWidget *parent)
     , m_imagesPage(new ImageSaveOptionsPage(this))
     , m_videosPage(new VideoSaveOptionsPage(this))
     , m_shortcutsPage(new ShortcutsOptionsPage(this))
+    , m_exportHooksPage(new ExportHooksOptionsPage(this))
 {
     setFaceType(KPageDialog::List);
     addPage(m_generalPage, Settings::self(), i18nc("Settings category", "General"), "spectacular"_L1);
     addPage(m_imagesPage, Settings::self(), i18nc("Settings category", "Image Saving"), "image-x-generic"_L1);
     addPage(m_videosPage, Settings::self(), i18nc("Settings category", "Video Saving"), "video-x-generic"_L1);
     addPage(m_shortcutsPage, i18nc("Settings category", "Shortcuts"), "preferences-desktop-keyboard"_L1);
+    addPage(m_exportHooksPage, i18nc("Settings category", "Export Hooks"), "document-share"_L1);
+    connect(m_exportHooksPage, &ExportHooksOptionsPage::hooksChanged, this, [this] {
+        updateButtons();
+    });
     connect(m_shortcutsPage, &ShortcutsOptionsPage::shortCutsChanged, this, [this] {
         updateButtons();
     });
@@ -91,7 +97,7 @@ bool SettingsDialog::hasChanged()
     if (OcrManager::instance()->isAvailable()) {
         ocrHasChanges = m_generalPage->ocrLanguageSelector()->hasChanges();
     }
-    return m_shortcutsPage->isModified() || ocrHasChanges || KConfigDialog::hasChanged();
+    return m_shortcutsPage->isModified() || m_exportHooksPage->isModified() || ocrHasChanges || KConfigDialog::hasChanged();
 }
 
 bool SettingsDialog::isDefault()
@@ -100,13 +106,14 @@ bool SettingsDialog::isDefault()
     if (OcrManager::instance()->isAvailable()) {
         ocrIsDefault = m_generalPage->ocrLanguageSelector()->isDefault();
     }
-    return currentPage()->name() != i18n("Shortcuts") && ocrIsDefault && KConfigDialog::isDefault();
+    return currentPage()->name() != i18n("Shortcuts") && ocrIsDefault && m_exportHooksPage->isDefault() && KConfigDialog::isDefault();
 }
 
 void SettingsDialog::updateSettings()
 {
     KConfigDialog::updateSettings();
     m_shortcutsPage->saveChanges();
+    m_exportHooksPage->saveChanges();
 
     if (OcrManager::instance()->isAvailable()) {
         m_generalPage->ocrLanguageSelector()->saveSettings();
@@ -121,6 +128,7 @@ void SettingsDialog::updateWidgets()
 {
     KConfigDialog::updateWidgets();
     m_shortcutsPage->resetChanges();
+    m_exportHooksPage->resetChanges();
 
     if (OcrManager::instance()->isAvailable()) {
         m_generalPage->ocrLanguageSelector()->updateWidgets();
@@ -140,6 +148,7 @@ void SettingsDialog::updateWidgetsDefault()
 
     KConfigDialog::updateWidgetsDefault();
     m_shortcutsPage->defaults();
+    m_exportHooksPage->applyDefaults();
 
     if (OcrManager::instance()->isAvailable()) {
         m_generalPage->ocrLanguageSelector()->applyDefaults();

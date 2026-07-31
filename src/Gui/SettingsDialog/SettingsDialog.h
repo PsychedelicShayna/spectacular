@@ -9,6 +9,7 @@
 
 #include <KConfigDialog>
 
+class ExportHooksOptionsPage;
 class GeneralOptionsPage;
 class ImageSaveOptionsPage;
 class VideoSaveOptionsPage;
@@ -37,6 +38,7 @@ private:
     ImageSaveOptionsPage *const m_imagesPage;
     VideoSaveOptionsPage *const m_videosPage;
     ShortcutsOptionsPage *const m_shortcutsPage;
+    ExportHooksOptionsPage *const m_exportHooksPage;
 };
 
 #endif // SETTINGSDIALOG_H

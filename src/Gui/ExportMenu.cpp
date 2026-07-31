@@ -6,6 +6,8 @@
 
 #include "ExportMenu.h"
 #include "CaptureWindow.h"
+#include "ExportHooks.h"
+#include "Gui/InlineMessageModel.h"
 #include "OcrManager.h"
 #include "SpectacleCore.h"
 #include "WidgetWindowUtils.h"
@@ -52,6 +54,9 @@ ExportMenu::ExportMenu(QWidget *parent)
     loadPurposeMenu();
     connect(ExportManager::instance(), &ExportManager::imageChanged, this, &ExportMenu::onImageChanged);
 #endif
+
+    addSeparator();
+    loadExportHooks();
 
     addSeparator();
     getKServiceItems();
@@ -147,6 +152,45 @@ void ExportMenu::getKServiceItems()
         job->start();
     });
     addAction(openWith);
+}
+
+void ExportMenu::loadExportHooks()
+{
+    connect(ExportHookRunner::instance(), &ExportHookRunner::failed, this, [](const QString &message) {
+        InlineMessageModel::instance()->push(InlineMessageModel::Error, message);
+    });
+
+    m_exportHooksSeparator = addSeparator();
+    connect(this, &QMenu::aboutToShow, this, &ExportMenu::rebuildExportHooks);
+    rebuildExportHooks();
+}
+
+void ExportMenu::rebuildExportHooks()
+{
+    qDeleteAll(std::exchange(m_exportHookActions, {}));
+
+    const auto hooks = ExportHookStore::enabledHooks();
+    for (const auto &hook : hooks) {
+        auto action = new QAction(QIcon::fromTheme(hook.iconName.isEmpty() ? u"system-run"_s : hook.iconName), hook.name, this);
+        connect(action, &QAction::triggered, this, [this, hook] {
+            auto captureWindow = qobject_cast<CaptureWindow *>(getWidgetTransientParent(this));
+            if (captureWindow && !captureWindow->accept()) {
+                return;
+            }
+            const auto target = SpectacleCore::instance()->exportTarget();
+            QUrl url = !target.dirty ? target.saveUrl : QUrl();
+            if (url.isEmpty() || !url.isLocalFile()) {
+                url = ExportManager::instance()->tempSave(target);
+            }
+            if (!url.isLocalFile()) {
+                return;
+            }
+            ExportHookRunner::instance()->run(hook, url.toLocalFile());
+        });
+        insertAction(m_exportHooksSeparator, action);
+        m_exportHookActions.append(action);
+    }
+    m_exportHooksSeparator->setVisible(!m_exportHookActions.isEmpty());
 }
 
 #ifdef PURPOSE_FOUND
