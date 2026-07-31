@@ -171,6 +171,7 @@ qt_target_qml_sources(spectacular
     Gui/NewScreenshotToolButton.qml
     Gui/OcrAction.qml
     Gui/OptionsMenuButton.qml
+    Gui/LayerPanel.qml
     Gui/Outline.qml
     Gui/QmlUtils.qml
     Gui/RecordAction.qml

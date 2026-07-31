@@ -21,6 +21,7 @@ import org.kollage
 EmptyPage {
     id: root
     focus: true
+    property bool layersVisible: false
 
     // Used in ViewerWindow::setMode()
     readonly property real minimumWidth: Math.max(
@@ -186,6 +187,17 @@ EmptyPage {
             }
             TtToolButton {
                 display: TtToolButton.IconOnly
+                visible: !SpectacleCore.videoMode
+                action: QQC.Action {
+                    text: i18nc("@action:button", "Layers")
+                    icon.name: "view-list-details"
+                    checkable: true
+                    checked: root.layersVisible
+                    onTriggered: root.layersVisible = checked
+                }
+            }
+            TtToolButton {
+                display: TtToolButton.IconOnly
                 visible: action.enabled
                 action: SaveAction {}
             }
@@ -298,11 +310,31 @@ EmptyPage {
         anchors.bottom: parent.bottom
     }
 
+    Kirigami.Separator {
+        id: layerSeparator
+        visible: layerPanel.visible
+        anchors.right: layerPanel.left
+        anchors.top: inlineMessageList.bottom
+        anchors.bottom: parent.bottom
+    }
+
+    LayerPanel {
+        id: layerPanel
+        visible: root.layersVisible && !SpectacleCore.videoMode
+            && contentLoader.item !== null
+        width: visible ? implicitWidth : 0
+        anchors.right: parent.right
+        anchors.top: inlineMessageList.bottom
+        anchors.bottom: parent.bottom
+        document: SpectacleCore.annotationDocument
+        onCloseRequested: root.layersVisible = false
+    }
+
     Loader { // parent is contentItem
         id: contentLoader
         anchors {
             left: footerLoader.left
-            right: parent.right
+            right: layerSeparator.left
             top: inlineMessageList.bottom
             bottom: footerLoader.top
         }
@@ -320,7 +352,7 @@ EmptyPage {
     Loader {
         id: footerLoader
         anchors.left: separator.right
-        anchors.right: parent.right
+        anchors.right: layerSeparator.left
         anchors.bottom: parent.bottom
         visible: !SpectacleCore.videoMode && contentLoader.item !== null
         active: visible
