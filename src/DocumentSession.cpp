@@ -26,6 +26,7 @@ DocumentSession::DocumentSession(DocumentOrigin origin,
     , m_baseDirty(origin == DocumentOrigin::Capture || origin == DocumentOrigin::BlankCanvas)
 {
     Q_ASSERT(m_document);
+    m_document->setAutoJoinEnabled(true);
     if (m_title.isEmpty()) {
         const auto url = m_saveUrl.isEmpty() ? m_sourceUrl : m_saveUrl;
         m_title = url.isLocalFile() ? QFileInfo(url.toLocalFile()).fileName() : QStringLiteral("Untitled");

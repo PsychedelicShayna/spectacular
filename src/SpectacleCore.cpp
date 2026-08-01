@@ -216,6 +216,7 @@ SpectacleCore::SpectacleCore(QObject *parent)
         const auto timestamp = QDateTime::currentDateTime();
         const auto historyId = addCaptureToHistory(image, i18nc("@title:history", "Capture"), timestamp);
         auto document = std::make_unique<AnnotationDocument>();
+        document->setCanvasBackground(QColor(Qt::black));
         document->setBaseImage(image);
         appendSession(DocumentSession::DocumentOrigin::Capture, std::move(document), {}, {}, historyId, i18nc("@title:tab", "Capture"), timestamp);
         setHistoryVisible(false);
@@ -234,6 +235,8 @@ SpectacleCore::SpectacleCore(QObject *parent)
         InlineMessageModel::instance()->clear();
         setVideoMode(false);
         m_pendingDocument = std::make_unique<AnnotationDocument>();
+        m_pendingDocument->setAutoJoinEnabled(true);
+        m_pendingDocument->setCanvasBackground(QColor(Qt::black));
         m_pendingDocument->setBaseImage(image);
         Q_EMIT currentSessionChanged();
         setExportImage(image);
@@ -1102,6 +1105,7 @@ bool SpectacleCore::openImage(const QUrl &url)
 
     const auto record = m_historyStore->addExternal(HistoryRecord::Origin::OpenedFile, canonicalUrl, QFileInfo(canonicalUrl.toLocalFile()).fileName());
     auto document = std::make_unique<AnnotationDocument>();
+    document->setCanvasBackground(QColor(Qt::black));
     document->setBaseImage(image);
     document->setModified(false);
     appendSession(DocumentSession::DocumentOrigin::OpenedFile,
@@ -1132,6 +1136,7 @@ bool SpectacleCore::openSelectedHistory()
     }
 
     auto document = std::make_unique<AnnotationDocument>();
+    document->setCanvasBackground(QColor(Qt::black));
     document->setBaseImage(image);
     document->setModified(false);
     appendSession(DocumentSession::DocumentOrigin::HistoryFile, std::move(document), record->url, {}, record->id, record->title, record->timestamp);

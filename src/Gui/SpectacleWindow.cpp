@@ -363,6 +363,30 @@ void SpectacleWindow::showColorDialog(int option)
     dialog->open();
 }
 
+void SpectacleWindow::showCanvasColorDialog()
+{
+    auto document = SpectacleCore::instance()->annotationDocument();
+    if (!document) {
+        return;
+    }
+
+    auto dialog = new QColorDialog(document->canvasBackground());
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setOption(QColorDialog::ShowAlphaChannel);
+    setWidgetTransientParent(dialog, this);
+
+    if (flags().testFlag(Qt::WindowStaysOnTopHint)) {
+        dialog->setWindowFlag(Qt::WindowStaysOnTopHint);
+    }
+
+    connect(dialog, &QColorDialog::colorSelected, this, [](const QColor &color) {
+        if (auto document = SpectacleCore::instance()->annotationDocument()) {
+            document->setCanvasBackground(color);
+        }
+    });
+    dialog->open();
+}
+
 void SpectacleWindow::mousePressEvent(QMouseEvent *event)
 {
     m_pressedButtons = event->buttons();

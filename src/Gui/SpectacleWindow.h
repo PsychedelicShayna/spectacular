@@ -87,6 +87,7 @@ public Q_SLOTS:
     void showPreferencesDialog();
     void showFontDialog();
     void showColorDialog(int option);
+    void showCanvasColorDialog();
 
 Q_SIGNALS:
     void logicalXChanged();

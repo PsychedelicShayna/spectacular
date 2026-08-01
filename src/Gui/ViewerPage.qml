@@ -23,7 +23,7 @@ EmptyPage {
 
     id: root
 
-    property bool layersVisible: false
+    property bool layersVisible: true
     readonly property bool editorActive: !SpectacleCore.videoMode && !SpectacleCore.historyVisible && SpectacleCore.annotationDocument !== null
     // Used in ViewerWindow::setMode()
     readonly property real minimumWidth: Math.max(header.implicitWidth, annotationsToolBar.implicitWidth + separator.implicitWidth + footerLoader.implicitWidth, 480)
@@ -451,10 +451,15 @@ EmptyPage {
     header: QQC.ToolBar {
         id: header
 
-        contentItem: ButtonGrid {
-            id: mainToolBarContents
+        contentItem: Item {
+            implicitWidth: mainToolBarContents.implicitWidth
+                + (modeSwitch.visible ? Kirigami.Units.largeSpacing + modeSwitch.implicitWidth : 0)
+            implicitHeight: Math.max(mainToolBarContents.implicitHeight, modeSwitch.implicitHeight)
 
-            animationsEnabled: true
+            ButtonGrid {
+                id: mainToolBarContents
+
+                animationsEnabled: true
 
             AnimatedLoader {
                 state: root.editorActive ? "active" : "inactive"
@@ -467,21 +472,21 @@ EmptyPage {
             }
 
             TtToolButton {
-                display: TtToolButton.IconOnly
+                    display: TtToolButton.TextBesideIcon
                 text: i18nc("@action:button", "Open")
                 icon.name: "document-open"
                 onClicked: openDialog.open()
             }
 
             TtToolButton {
-                display: TtToolButton.IconOnly
+                    display: TtToolButton.TextBesideIcon
                 text: i18nc("@action:button", "New Canvas")
                 icon.name: "document-new"
                 onClicked: newCanvasDialog.open()
             }
 
             TtToolButton {
-                display: TtToolButton.IconOnly
+                    display: TtToolButton.TextBesideIcon
 
                 action: QQC.Action {
                     text: i18nc("@action:button", "Paste Image")
@@ -494,7 +499,7 @@ EmptyPage {
             }
 
             TtToolButton {
-                display: TtToolButton.IconOnly
+                    display: TtToolButton.TextBesideIcon
 
                 action: QQC.Action {
                     text: i18nc("@action:button", "Insert Image")
@@ -507,7 +512,7 @@ EmptyPage {
             }
 
             TtToolButton {
-                display: TtToolButton.IconOnly
+                    display: TtToolButton.TextBesideIcon
                 visible: root.editorActive
 
                 action: QQC.Action {
@@ -520,18 +525,6 @@ EmptyPage {
 
             }
 
-            TtToolButton {
-                display: TtToolButton.IconOnly
-                visible: !SpectacleCore.videoMode
-
-                action: QQC.Action {
-                    text: SpectacleCore.historyVisible ? i18nc("@action:button", "Editor") : i18nc("@action:button", "History")
-                    icon.name: SpectacleCore.historyVisible ? "document-edit" : "view-history"
-                    enabled: SpectacleCore.historyVisible || SpectacleCore.currentSession !== null
-                    onTriggered: SpectacleCore.historyVisible = !SpectacleCore.historyVisible
-                }
-
-            }
 
             TtToolButton {
                 display: TtToolButton.IconOnly
@@ -543,7 +536,7 @@ EmptyPage {
             }
 
             TtToolButton {
-                display: SpectacleCore.videoMode ? TtToolButton.TextBesideIcon : TtToolButton.IconOnly
+                    display: TtToolButton.TextBesideIcon
 
                 action: SaveAsAction {
                 }
@@ -596,8 +589,25 @@ EmptyPage {
             OptionsMenuButton {
             }
 
-        }
+            }
 
+            TtToolButton {
+                id: modeSwitch
+
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                display: TtToolButton.TextBesideIcon
+                visible: !SpectacleCore.videoMode
+
+                text: root.editorActive
+                    ? i18nc("@action:button", "Return to Viewer")
+                    : i18nc("@action:button", "Enter Editor")
+                icon.name: root.editorActive ? "view-history" : "document-edit"
+                enabled: root.editorActive || SpectacleCore.currentSession !== null
+                onClicked: SpectacleCore.historyVisible = root.editorActive
+            }
+
+    }
     }
 
 }

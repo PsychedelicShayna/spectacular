@@ -43,6 +43,58 @@ Row {
         display: root.displayMode
     }
 
+    Row {
+        anchors.verticalCenter: parent.verticalCenter
+        spacing: root.spacing
+
+        QQC.Label {
+            anchors.verticalCenter: parent.verticalCenter
+            text: i18nc("@label:canvas background colour", "Canvas:")
+        }
+
+        ToolButton {
+            anchors.verticalCenter: parent.verticalCenter
+            display: QQC.ToolButton.IconOnly
+            QQC.ToolTip.text: i18nc("@info:tooltip", "Canvas Color")
+
+            Rectangle {
+                id: canvasColorRect
+                anchors.centerIn: parent
+                width: Kirigami.Units.gridUnit
+                height: Kirigami.Units.gridUnit
+                radius: height / 2
+                color: root.document.canvasBackground
+                border.color: Qt.rgba(parent.palette.windowText.r,
+                                      parent.palette.windowText.g,
+                                      parent.palette.windowText.b, 0.5)
+                border.width: 1
+
+                QQC.Label {
+                    anchors.centerIn: parent
+                    visible: canvasColorRect.color.a === 0
+                    text: "∅"
+                }
+            }
+
+            onClicked: contextWindow.showCanvasColorDialog()
+
+            MouseArea {
+                anchors.fill: parent
+                acceptedButtons: Qt.RightButton
+                cursorShape: Qt.PointingHandCursor
+                onClicked: root.document.canvasBackground =
+                    Qt.rgba(canvasColorRect.color.r,
+                            canvasColorRect.color.g,
+                            canvasColorRect.color.b, 0)
+            }
+        }
+    }
+
+    QQC.ToolSeparator {
+        anchors.verticalCenter: parent.verticalCenter
+        height: QmlUtils.iconTextButtonHeight
+    }
+
     Loader { // stroke
         id: strokeLoader
         anchors.verticalCenter: parent.verticalCenter
