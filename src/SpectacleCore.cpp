@@ -1937,7 +1937,7 @@ void SpectacleCore::initCaptureWindows(CaptureWindow::Mode mode)
         const auto screenRect = Geometry::mapFromPlatformRect(screen->geometry(), screen->devicePixelRatio());
         // Don't show windows for screens that don't have an image.
         auto document = annotationDocument();
-        if (!m_videoMode && document && !document->baseImage().isNull() && !screenRect.intersects(document->canvasRect())) {
+        if (!m_videoMode && document && !document->canvasRect().isEmpty() && !screenRect.intersects(document->canvasRect())) {
             continue;
         }
         m_captureWindows.emplace_back(CaptureWindow::makeUnique(mode, screen, engine));
@@ -2005,7 +2005,7 @@ void SpectacleCore::setVideoMode(bool videoMode)
     }
     InlineMessageModel::instance()->clear();
     m_videoMode = videoMode;
-    if (!videoMode && (!annotationDocument() || annotationDocument()->baseImage().isNull())) {
+    if (!videoMode && (!annotationDocument() || annotationDocument()->canvasRect().isEmpty())) {
         // Change this if there ends up being a way to toggle video mode outside of rectangle capture mode.
         takeNewScreenshot(ImagePlatform::PerScreenImageNative, 0, Settings::includePointer(), Settings::includeDecorations(), Settings::includeShadow());
     }

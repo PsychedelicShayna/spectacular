@@ -114,6 +114,19 @@ QQC.SplitView {
                 cellHeight: Kirigami.Units.gridUnit * 8
                 onCurrentIndexChanged: SpectacleCore.history.currentIndex = currentIndex
 
+                WheelHandler {
+                    target: null
+                    onWheel: event => {
+                        if (event.angleDelta.y === 0 || SpectacleCore.history.count === 0)
+                            return;
+
+                        const direction = event.angleDelta.y < 0 ? 1 : -1;
+                        const nextIndex = Math.max(0, Math.min(SpectacleCore.history.count - 1, historyGrid.currentIndex + direction));
+                        historyGrid.currentIndex = nextIndex;
+                        historyGrid.positionViewAtIndex(nextIndex, GridView.Contain);
+                    }
+                }
+
                 delegate: Item {
                     id: delegateRoot
 

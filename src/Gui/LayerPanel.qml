@@ -18,6 +18,13 @@ QQC.Pane {
     implicitWidth: Kirigami.Units.gridUnit * 14
     padding: Kirigami.Units.smallSpacing
 
+    component LockButton: QQC.Button {
+        Layout.preferredWidth: Math.max(implicitHeight, Kirigami.Units.gridUnit * 1.4)
+        checkable: true
+        flat: true
+        QQC.ToolTip.visible: hovered
+    }
+
     Connections {
         function onAutoJoinRejected(message) {
             InlineMessageModel.push(InlineMessageModel.Warning, message);
@@ -38,13 +45,9 @@ QQC.Pane {
                 text: i18nc("@title:group", "Layers")
             }
 
-            QQC.ToolButton {
-                icon.name: "dialog-close"
-                text: i18nc("@action:button", "Close Layers")
-                display: QQC.AbstractButton.IconOnly
+            QQC.Button {
+                text: i18nc("@action:button", "Close")
                 onClicked: root.closeRequested()
-                QQC.ToolTip.text: text
-                QQC.ToolTip.visible: hovered
             }
 
         }
@@ -87,9 +90,12 @@ QQC.Pane {
                 required property int zIndex
                 required property bool selected
                 required property bool primary
+                required property bool layerLocked
+                required property bool contentLocked
+                required property bool propertyLocked
 
                 width: layerList.width
-                height: Kirigami.Units.gridUnit * 2
+                height: Kirigami.Units.gridUnit * 2.5
                 highlighted: selected
                 z: reorderHandler.active ? 2 : 0
 
@@ -128,6 +134,31 @@ QQC.Pane {
                         text: layerDelegate.zIndex + 1
                         color: palette.placeholderText
                         Accessible.name: i18nc("@info:accessibility", "Layer position %1", text)
+                    }
+
+                    LockButton {
+                        text: i18nc("@action:button single letter, locks the layer against deletion", "L")
+                        checked: layerDelegate.layerLocked
+                        enabled: layerDelegate.zIndex > 0 || !layerDelegate.layerLocked
+                        onToggled: root.document.setLayerLocked(layerDelegate.layerId, checked)
+                        QQC.ToolTip.text: i18nc("@info:tooltip", "Layer lock: protect this layer from deletion. The bottom layer is always protected.")
+                        Accessible.name: QQC.ToolTip.text
+                    }
+
+                    LockButton {
+                        text: i18nc("@action:button single letter, locks the layer contents", "C")
+                        checked: layerDelegate.contentLocked
+                        onToggled: root.document.setContentLocked(layerDelegate.layerId, checked)
+                        QQC.ToolTip.text: i18nc("@info:tooltip", "Content lock: stop drawing from being burned into this layer.")
+                        Accessible.name: QQC.ToolTip.text
+                    }
+
+                    LockButton {
+                        text: i18nc("@action:button single letter, locks the layer properties", "P")
+                        checked: layerDelegate.propertyLocked
+                        onToggled: root.document.setPropertyLocked(layerDelegate.layerId, checked)
+                        QQC.ToolTip.text: i18nc("@info:tooltip", "Property lock: freeze this layer's properties, including its position on the canvas.")
+                        Accessible.name: QQC.ToolTip.text
                     }
 
                     Kirigami.Icon {
@@ -194,36 +225,26 @@ QQC.Pane {
         RowLayout {
             Layout.fillWidth: true
 
-            QQC.ToolButton {
-                icon.name: "list-add"
-                text: i18nc("@action:button", "New Raster Layer")
-                display: QQC.AbstractButton.IconOnly
+            QQC.Button {
+                text: i18nc("@action:button", "New Layer")
                 onClicked: root.document.createRasterLayer()
-                QQC.ToolTip.text: text
-                QQC.ToolTip.visible: hovered
             }
 
-            QQC.ToolButton {
-                icon.name: "edit-delete"
-                text: i18nc("@action:button", "Delete Selected Layers")
-                display: QQC.AbstractButton.IconOnly
+            QQC.Button {
+                text: i18nc("@action:button", "Delete")
                 enabled: root.document.selectedLayerIds.length > 0
                 onClicked: root.document.deleteSelectedItem()
-                QQC.ToolTip.text: text
-                QQC.ToolTip.visible: hovered
             }
 
             Item {
                 Layout.fillWidth: true
             }
 
-            QQC.ToolButton {
-                icon.name: "object-group"
-                text: i18nc("@action:button", "Merge Selected Layers")
-                display: QQC.AbstractButton.IconOnly
+            QQC.Button {
+                text: i18nc("@action:button", "Join Selected")
                 enabled: root.document.mergeSelectionEnabled
                 onClicked: root.document.mergeSelectedItems()
-                QQC.ToolTip.text: enabled ? text : root.document.mergeSelectionError
+                QQC.ToolTip.text: enabled ? i18nc("@info:tooltip", "Burn the selected layers into one raster layer.") : root.document.mergeSelectionError
                 QQC.ToolTip.visible: hovered
             }
 

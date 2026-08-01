@@ -50,12 +50,10 @@ private:
 
     Q_SLOT void onImageChanged();
     Q_SLOT void openScreenshotsFolder();
-    Q_SLOT void rebuildExportHooks();
     Q_SLOT void buildOcrLanguageSubmenu();
     Q_SLOT void triggerExtraction(const QString &languageCode);
 
     void getKServiceItems();
-    void loadExportHooks();
     void createOcrLanguageSubmenu();
 
 #ifdef PURPOSE_FOUND
@@ -66,8 +64,6 @@ private:
     std::unique_ptr<Purpose::Menu> mPurposeMenu;
 #endif
     QMenu *m_ocrLanguageMenu = nullptr;
-    QAction *m_exportHooksSeparator = nullptr;
-    QList<QAction *> m_exportHookActions;
 };
 
 #endif // EXPORTMENU_H

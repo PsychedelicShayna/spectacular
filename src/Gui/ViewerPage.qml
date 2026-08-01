@@ -261,6 +261,21 @@ EmptyPage {
         anchors.right: layerPanel.left
         anchors.top: inlineMessageList.bottom
         anchors.bottom: parent.bottom
+
+        // Widen the hit area so the edge can be grabbed to resize the panel.
+        MouseArea {
+            anchors.fill: parent
+            anchors.leftMargin: -Kirigami.Units.smallSpacing
+            anchors.rightMargin: -Kirigami.Units.smallSpacing
+            cursorShape: Qt.SizeHorCursor
+            onPositionChanged: (mouse) => {
+                if (!pressed)
+                    return;
+
+                const proposed = layerPanel.width - mapToItem(root, mouse.x, mouse.y).x + layerSeparator.x;
+                layerPanel.panelWidth = Math.max(layerPanel.minimumWidth, Math.min(proposed, root.width * 0.6));
+            }
+        }
     }
 
     Loader {
@@ -268,7 +283,10 @@ EmptyPage {
 
         active: root.layersVisible && root.editorActive
         visible: active
-        width: item ? item.implicitWidth : 0
+        property real panelWidth: 0
+        readonly property real minimumWidth: item ? item.implicitWidth : 0
+
+        width: Math.max(minimumWidth, panelWidth)
         anchors.right: parent.right
         anchors.top: inlineMessageList.bottom
         anchors.bottom: parent.bottom
@@ -560,6 +578,9 @@ EmptyPage {
             }
 
             ExportMenuButton {
+            }
+
+            HooksMenuButton {
             }
 
             QQC.ToolSeparator {
