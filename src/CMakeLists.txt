@@ -167,6 +167,7 @@ qt_target_qml_sources(spectacular
     Gui/CaptureOptions.qml
     Gui/CaptureOverlay.qml
     Gui/CaptureSettingsColumn.qml
+    Gui/CaptureSplitButton.qml
     Gui/CopyImageAction.qml
     Gui/CopyLocationAction.qml
     Gui/DashedOutline.qml

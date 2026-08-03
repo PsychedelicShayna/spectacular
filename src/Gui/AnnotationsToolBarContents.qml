@@ -131,40 +131,6 @@ ButtonGrid {
         onClicked: root.tool.type = AnnotationTool.SelectTool
     }
     ToolButton {
-        id: freehandButton
-        QQC.ButtonGroup.group: toolGroup
-        text: i18nc("@action:intoolbar freehand line tool", "Freehand")
-        extraHelp: i18nc("@info:tooltip", "Shift: Snap to straight lines")
-        icon.name: "draw-freehand"
-        checked: root.toolType === AnnotationTool.FreehandTool
-        onClicked: root.tool.type = AnnotationTool.FreehandTool
-    }
-    ToolButton {
-        QQC.ButtonGroup.group: toolGroup
-        text: i18nc("@action:intoolbar highlighter line tool", "Highlighter")
-        extraHelp: freehandButton.extraHelp
-        icon.name: "draw-highlight"
-        checked: root.toolType === AnnotationTool.HighlighterTool
-        onClicked: root.tool.type = AnnotationTool.HighlighterTool
-    }
-    ToolButton {
-        id: lineButton
-        QQC.ButtonGroup.group: toolGroup
-        text: i18nc("@action:intoolbar straight line tool", "Line")
-        extraHelp: i18nc("@info:tooltip", "Shift: Snap to 45 degree increments")
-        icon.name: "draw-line"
-        checked: root.toolType === AnnotationTool.LineTool
-        onClicked: root.tool.type = AnnotationTool.LineTool
-    }
-    ToolButton {
-        QQC.ButtonGroup.group: toolGroup
-        text: i18nc("@action:intoolbar arrow line tool", "Arrow")
-        extraHelp: lineButton.extraHelp
-        icon.name: "draw-arrow"
-        checked: root.toolType === AnnotationTool.ArrowTool
-        onClicked: root.tool.type = AnnotationTool.ArrowTool
-    }
-    ToolButton {
         id: rectangleButton
         QQC.ButtonGroup.group: toolGroup
         text: i18nc("@action:intoolbar rectangle tool", "Rectangle")
@@ -184,6 +150,47 @@ ButtonGrid {
     }
     ToolButton {
         QQC.ButtonGroup.group: toolGroup
+        text: i18nc("@action:intoolbar arrow line tool", "Arrow")
+        extraHelp: lineButton.extraHelp
+        icon.name: "draw-arrow"
+        checked: root.toolType === AnnotationTool.ArrowTool
+        onClicked: root.tool.type = AnnotationTool.ArrowTool
+    }
+    ToolButton {
+        id: lineButton
+        QQC.ButtonGroup.group: toolGroup
+        text: i18nc("@action:intoolbar straight line tool", "Line")
+        extraHelp: i18nc("@info:tooltip", "Shift: Snap to 45 degree increments")
+        icon.name: "draw-line"
+        checked: root.toolType === AnnotationTool.LineTool
+        onClicked: root.tool.type = AnnotationTool.LineTool
+    }
+    ToolButton {
+        id: freehandButton
+        QQC.ButtonGroup.group: toolGroup
+        text: i18nc("@action:intoolbar freehand line tool", "Freehand")
+        extraHelp: i18nc("@info:tooltip", "Shift: Snap to straight lines")
+        icon.name: "draw-freehand"
+        checked: root.toolType === AnnotationTool.FreehandTool
+        onClicked: root.tool.type = AnnotationTool.FreehandTool
+    }
+    ToolButton {
+        QQC.ButtonGroup.group: toolGroup
+        text: i18nc("@action:intoolbar text tool", "Text")
+        icon.name: "draw-text"
+        checked: root.toolType === AnnotationTool.TextTool
+        onClicked: root.tool.type = AnnotationTool.TextTool
+    }
+    ToolButton {
+        QQC.ButtonGroup.group: toolGroup
+        text: i18nc("@action:intoolbar highlighter line tool", "Highlighter")
+        extraHelp: freehandButton.extraHelp
+        icon.name: "draw-highlight"
+        checked: root.toolType === AnnotationTool.HighlighterTool
+        onClicked: root.tool.type = AnnotationTool.HighlighterTool
+    }
+    ToolButton {
+        QQC.ButtonGroup.group: toolGroup
         text: i18nc("@action:intoolbar pixelate tool", "Pixelate")
         extraHelp: rectangleButton.extraHelp
         icon.name: "pixelate"
@@ -197,13 +204,6 @@ ButtonGrid {
         icon.name: "blur"
         checked: root.toolType === AnnotationTool.BlurTool
         onClicked: root.tool.type = AnnotationTool.BlurTool
-    }
-    ToolButton {
-        QQC.ButtonGroup.group: toolGroup
-        text: i18nc("@action:intoolbar text tool", "Text")
-        icon.name: "draw-text"
-        checked: root.toolType === AnnotationTool.TextTool
-        onClicked: root.tool.type = AnnotationTool.TextTool
     }
     ToolButton {
         QQC.ButtonGroup.group: toolGroup

@@ -172,28 +172,10 @@ void SelectionEditorPrivate::setScope(SelectionEditor::Scope newScope, const QRe
 
 void SelectionEditorPrivate::cycleScope()
 {
-    if (scope == SelectionEditor::AllScreens) {
-        setScope(SelectionEditor::Region, lastRegionRect);
-        return;
+    const auto result = resolveCaptureScope(static_cast<CaptureScopeKind>(scope), mousePos, selection->rectF(), screensRect, frozenCaptureState);
+    if (result.available) {
+        setScope(static_cast<SelectionEditor::Scope>(result.scope), result.rect);
     }
-
-    if (scope == SelectionEditor::Region) {
-        const auto window = resolveCaptureScope(CaptureScopeKind::Window, mousePos, lastRegionRect, screensRect, frozenCaptureState);
-        if (window.available) {
-            setScope(SelectionEditor::Window, window.rect);
-            return;
-        }
-    }
-
-    if (scope == SelectionEditor::Region || scope == SelectionEditor::Window) {
-        const auto monitor = resolveCaptureScope(CaptureScopeKind::Monitor, mousePos, lastRegionRect, screensRect, frozenCaptureState);
-        if (monitor.available) {
-            setScope(SelectionEditor::Monitor, monitor.rect);
-            return;
-        }
-    }
-
-    setScope(SelectionEditor::AllScreens, screensRect);
 }
 
 void SelectionEditorPrivate::updateHandlePositions()

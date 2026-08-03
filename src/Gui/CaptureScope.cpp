@@ -77,30 +77,46 @@ CaptureScopeResolution resolveWindow(const QPointF &pointer, const FrozenCapture
     return {CaptureScopeKind::Window, {}, false};
 }
 
-CaptureScopeResolution resolveMonitor(const QPointF &pointer, const QRectF &region, const FrozenCaptureState &state)
+CaptureScopeResolution resolveMonitor(const QPointF &pointer, const FrozenCaptureState &state)
 {
-    const auto target = region.isEmpty() ? pointer : region.center();
     for (const auto &monitor : state.monitors) {
-        if (monitor.contains(target)) {
+        if (monitor.contains(pointer)) {
             return {CaptureScopeKind::Monitor, monitor, true};
         }
     }
     return {CaptureScopeKind::Monitor, {}, false};
+}
+
+CaptureScopeResolution resolvePointer(const QPointF &pointer, const QRectF &screensRect, const FrozenCaptureState &state)
+{
+    auto result = resolveWindow(pointer, state);
+    if (result.available) {
+        return result;
+    }
+
+    result = resolveMonitor(pointer, state);
+    if (result.available) {
+        return result;
+    }
+
+    return {CaptureScopeKind::AllScreens, screensRect, !screensRect.isEmpty()};
 }
 }
 
 CaptureScopeResolution
 resolveCaptureScope(CaptureScopeKind scope, const QPointF &pointer, const QRectF &region, const QRectF &screensRect, const FrozenCaptureState &state)
 {
-    switch (scope) {
-    case CaptureScopeKind::Region:
-        return {scope, region.normalized(), !region.isEmpty()};
-    case CaptureScopeKind::Window:
-        return resolveWindow(pointer, state);
-    case CaptureScopeKind::Monitor:
-        return resolveMonitor(pointer, region, state);
-    case CaptureScopeKind::AllScreens:
-        return {scope, screensRect, !screensRect.isEmpty()};
+    const bool inside = !region.isEmpty() && region.normalized().contains(pointer);
+    if (!inside || scope == CaptureScopeKind::Region || scope == CaptureScopeKind::AllScreens) {
+        return resolvePointer(pointer, screensRect, state);
     }
-    return {};
+
+    if (scope == CaptureScopeKind::Window) {
+        const auto monitor = resolveMonitor(pointer, state);
+        if (monitor.available) {
+            return monitor;
+        }
+    }
+
+    return {CaptureScopeKind::AllScreens, screensRect, !screensRect.isEmpty()};
 }

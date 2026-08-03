@@ -72,6 +72,7 @@ MouseArea {
         sourceComponent: AnnotationEditor {
             document: SpectacleCore.annotationDocument
             viewportRect: root.viewportRect
+            captureMode: true
         }
     }
 

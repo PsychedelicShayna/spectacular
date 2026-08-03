@@ -18,7 +18,7 @@ EmptyPage {
     // compute a fit zoom of 0 and permanently scale the editor to nothing.
     readonly property bool viewportReady: flickable.width > 0 && flickable.height > 0 && SpectacleCore.annotationDocument !== null && SpectacleCore.annotationDocument.canvasRect.width > 0 && SpectacleCore.annotationDocument.canvasRect.height > 0
     readonly property real fitZoom: viewportReady ? Math.min(flickable.width / SpectacleCore.annotationDocument.canvasRect.width, flickable.height / SpectacleCore.annotationDocument.canvasRect.height) : 1
-    readonly property real minZoom: Math.min(fitZoom, 1)
+    readonly property real minZoom: Math.min(fitZoom * 0.1, 0.1)
     readonly property real maxZoom: Math.max(minZoom, 8)
     readonly property real currentZoom: annotationEditor.scale
     property bool restoringViewState: false
@@ -40,7 +40,6 @@ EmptyPage {
         annotationEditor.scale = session.zoom > 0 ? Math.max(root.minZoom, Math.min(session.zoom, root.maxZoom)) : root.fitZoom;
         flickable.contentX = session.viewportPosition.x;
         flickable.contentY = session.viewportPosition.y;
-        flickable.returnToBounds();
         Qt.callLater(() => {
             return restoringViewState = false;
         });
@@ -79,7 +78,7 @@ EmptyPage {
         }
         if (center.y !== 0) {
             const min = flickable.height - Math.max(h, flickable.contentItem.height);
-            const target = dprRound(flickable.contentItem.y + center.y + (-center.y * w / oldW));
+            const target = dprRound(flickable.contentItem.y + center.y + (-center.y * h / oldH));
             flickable.contentY = -Math.max(min, Math.min(target, 0)); // max
         }
         flickable.returnToBounds();
@@ -149,8 +148,17 @@ EmptyPage {
         clip: true
         interactive: SpectacleCore.annotationDocument.tool.type === AnnotationTool.NoTool
         boundsBehavior: Flickable.StopAtBounds
+        leftMargin: width / 2
+        rightMargin: width / 2
+        topMargin: height / 2
+        bottomMargin: height / 2
         contentWidth: Math.max(width, SpectacleCore.annotationDocument.canvasRect.width * annotationEditor.scale)
         contentHeight: Math.max(height, SpectacleCore.annotationDocument.canvasRect.height * annotationEditor.scale)
+
+        Rectangle {
+            anchors.fill: parent
+            color: annotationEditor.voidTone
+        }
         onContentXChanged: {
             if (!root.restoringViewState && SpectacleCore.currentSession)
                 SpectacleCore.currentSession.viewportPosition = Qt.point(contentX, contentY);
@@ -225,6 +233,31 @@ EmptyPage {
             document: SpectacleCore.annotationDocument
             Keys.forwardTo: cropTool
             Keys.priority: Keys.AfterItem
+        }
+
+        MouseArea {
+            property point lastPosition
+
+            anchors.fill: parent
+            acceptedButtons: Qt.MiddleButton
+            cursorShape: pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+            preventStealing: true
+            z: 3
+            onPressed: (mouse) => {
+                lastPosition = Qt.point(mouse.x, mouse.y);
+                mouse.accepted = true;
+            }
+            onPositionChanged: (mouse) => {
+                const dx = mouse.x - lastPosition.x;
+                const dy = mouse.y - lastPosition.y;
+                flickable.contentX = Math.max(-flickable.leftMargin,
+                    Math.min(flickable.contentWidth - flickable.width + flickable.rightMargin,
+                        flickable.contentX - dx));
+                flickable.contentY = Math.max(-flickable.topMargin,
+                    Math.min(flickable.contentHeight - flickable.height + flickable.bottomMargin,
+                        flickable.contentY - dy));
+                lastPosition = Qt.point(mouse.x, mouse.y);
+            }
         }
 
         DropArea {

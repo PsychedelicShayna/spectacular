@@ -24,6 +24,8 @@ EmptyPage {
     id: root
 
     property bool layersVisible: true
+    // Text labels are dropped only when the window is genuinely too narrow for them.
+    readonly property bool compactHeader: root.width < Kirigami.Units.gridUnit * 46
     readonly property bool editorActive: !SpectacleCore.videoMode && !SpectacleCore.historyVisible && SpectacleCore.annotationDocument !== null
     // Used in ViewerWindow::setMode()
     readonly property real minimumWidth: Math.max(header.implicitWidth, annotationsToolBar.implicitWidth + separator.implicitWidth + footerLoader.implicitWidth, 480)
@@ -205,6 +207,90 @@ EmptyPage {
 
     }
 
+    // Editor-only actions live in their own bar that slides down from the tab bar.
+    QQC.ToolBar {
+        id: editorToolBar
+
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: documentTabs.bottom
+        visible: opacity > 0
+        opacity: root.editorActive ? 1 : 0
+        transform: Translate {
+            y: root.editorActive ? 0 : -editorToolBar.height
+
+            Behavior on y {
+                NumberAnimation {
+                    duration: Kirigami.Units.longDuration
+                    easing.type: Easing.OutCubic
+                }
+            }
+        }
+
+        Behavior on opacity {
+            NumberAnimation {
+                duration: Kirigami.Units.longDuration
+                easing.type: Easing.OutCubic
+            }
+        }
+
+        contentItem: ButtonGrid {
+            animationsEnabled: true
+
+            TtToolButton {
+                display: root.compactHeader ? TtToolButton.IconOnly : TtToolButton.TextBesideIcon
+
+                action: QQC.Action {
+                    text: i18nc("@action:button", "Insert Image")
+                    icon.name: "document-import"
+                    shortcut: "I"
+                    enabled: root.editorActive && (SpectacleCore.annotationDocument.selectedItem.options & AnnotationTool.TextOption) === 0
+                    onTriggered: insertImageDialog.open()
+                }
+
+            }
+
+            TtToolButton {
+                display: root.compactHeader ? TtToolButton.IconOnly : TtToolButton.TextBesideIcon
+
+                action: QQC.Action {
+                    text: i18nc("@action:button", "Paste Image")
+                    icon.name: "edit-paste"
+                    shortcut: StandardKey.Paste
+                    enabled: root.editorActive && (SpectacleCore.annotationDocument.selectedItem.options & AnnotationTool.TextOption) === 0
+                    onTriggered: contentLoader.item.pasteImage()
+                }
+
+            }
+
+            TtToolButton {
+                display: root.compactHeader ? TtToolButton.IconOnly : TtToolButton.TextBesideIcon
+                text: i18nc("@action:button", "New Image Tab")
+                icon.name: "document-new"
+                onClicked: newCanvasDialog.open()
+            }
+
+            TtToolButton {
+                display: root.compactHeader ? TtToolButton.IconOnly : TtToolButton.TextBesideIcon
+
+                action: QQC.Action {
+                    text: i18nc("@action:button", "Layers")
+                    icon.name: "view-list-details"
+                    checkable: true
+                    checked: root.layersVisible
+                    onTriggered: root.layersVisible = checked
+                }
+
+            }
+
+            UndoRedoGroup {
+                buttonHeight: QmlUtils.iconTextButtonHeight
+            }
+
+        }
+
+    }
+
     InlineMessageList {
         id: inlineMessageList
 
@@ -286,7 +372,8 @@ EmptyPage {
         property real panelWidth: 0
         readonly property real minimumWidth: item ? item.implicitWidth : 0
 
-        width: Math.max(minimumWidth, panelWidth)
+        // A hidden panel must not keep reserving its column, or the viewer shows a dead gap.
+        width: active ? Math.max(minimumWidth, panelWidth) : 0
         anchors.right: parent.right
         anchors.top: inlineMessageList.bottom
         anchors.bottom: parent.bottom
@@ -453,98 +540,24 @@ EmptyPage {
 
         contentItem: Item {
             implicitWidth: mainToolBarContents.implicitWidth
-                + (modeSwitch.visible ? Kirigami.Units.largeSpacing + modeSwitch.implicitWidth : 0)
-            implicitHeight: Math.max(mainToolBarContents.implicitHeight, modeSwitch.implicitHeight)
+            implicitHeight: mainToolBarContents.implicitHeight
 
             ButtonGrid {
                 id: mainToolBarContents
 
                 animationsEnabled: true
 
-            AnimatedLoader {
-                state: root.editorActive ? "active" : "inactive"
-
-                sourceComponent: UndoRedoGroup {
-                    buttonHeight: QmlUtils.iconTextButtonHeight
-                    spacing: mainToolBarContents.spacing
+            CaptureSplitButton {
+                onCaptureRequested: (recording, recordingMode) => {
+                    if (recording)
+                        SpectacleCore.startRecording(recordingMode < 0 ? RecordingModeModel.Region : recordingMode);
+                    else
+                        SpectacleCore.takeNewScreenshot();
                 }
-
             }
 
             TtToolButton {
-                    display: TtToolButton.TextBesideIcon
-                text: i18nc("@action:button", "Open")
-                icon.name: "document-open"
-                onClicked: openDialog.open()
-            }
-
-            TtToolButton {
-                    display: TtToolButton.TextBesideIcon
-                text: i18nc("@action:button", "New Canvas")
-                icon.name: "document-new"
-                onClicked: newCanvasDialog.open()
-            }
-
-            TtToolButton {
-                    display: TtToolButton.TextBesideIcon
-
-                action: QQC.Action {
-                    text: i18nc("@action:button", "Paste Image")
-                    icon.name: "edit-paste"
-                    shortcut: StandardKey.Paste
-                    enabled: root.editorActive && (SpectacleCore.annotationDocument.selectedItem.options & AnnotationTool.TextOption) === 0
-                    onTriggered: contentLoader.item.pasteImage()
-                }
-
-            }
-
-            TtToolButton {
-                    display: TtToolButton.TextBesideIcon
-
-                action: QQC.Action {
-                    text: i18nc("@action:button", "Insert Image")
-                    icon.name: "document-import"
-                    shortcut: "I"
-                    enabled: root.editorActive && (SpectacleCore.annotationDocument.selectedItem.options & AnnotationTool.TextOption) === 0
-                    onTriggered: insertImageDialog.open()
-                }
-
-            }
-
-            TtToolButton {
-                    display: TtToolButton.TextBesideIcon
-                visible: root.editorActive
-
-                action: QQC.Action {
-                    text: i18nc("@action:button", "Layers")
-                    icon.name: "view-list-details"
-                    checkable: true
-                    checked: root.layersVisible
-                    onTriggered: root.layersVisible = checked
-                }
-
-            }
-
-
-            TtToolButton {
-                display: TtToolButton.IconOnly
-                visible: action.enabled
-
-                action: SaveAction {
-                }
-
-            }
-
-            TtToolButton {
-                    display: TtToolButton.TextBesideIcon
-
-                action: SaveAsAction {
-                }
-
-            }
-
-            TtToolButton {
-                display: TtToolButton.IconOnly
+                display: root.compactHeader ? TtToolButton.IconOnly : TtToolButton.TextBesideIcon
                 visible: action.enabled
 
                 action: CopyImageAction {
@@ -553,58 +566,69 @@ EmptyPage {
             }
 
             TtToolButton {
-                display: TtToolButton.IconOnly
-                visible: root.editorActive && SpectacleCore.ocrAvailable
+                display: root.compactHeader ? TtToolButton.IconOnly : TtToolButton.TextBesideIcon
+                text: i18nc("@action:button", "Open")
+                icon.name: "document-open"
+                onClicked: openDialog.open()
+            }
+
+            TtToolButton {
+                display: root.compactHeader ? TtToolButton.IconOnly : TtToolButton.TextBesideIcon
+                visible: action.enabled
+
+                action: SaveAction {
+                }
+
+            }
+
+            TtToolButton {
+                display: root.compactHeader ? TtToolButton.IconOnly : TtToolButton.TextBesideIcon
+
+                action: SaveAsAction {
+                }
+
+            }
+
+            ExportMenuButton {
+                display: root.compactHeader ? TtToolButton.IconOnly : TtToolButton.TextBesideIcon
+            }
+
+            HooksMenuButton {
+                display: root.compactHeader ? TtToolButton.IconOnly : TtToolButton.TextBesideIcon
+            }
+
+            TtToolButton {
+                display: root.compactHeader ? TtToolButton.IconOnly : TtToolButton.TextBesideIcon
+                visible: SpectacleCore.ocrAvailable
 
                 action: OcrAction {
                 }
 
             }
 
-            // We only show this in video mode to save space in screenshot mode
-            TtToolButton {
-                visible: SpectacleCore.videoMode
-
-                action: CopyLocationAction {
-                }
-
-            }
-
-            ExportMenuButton {
-            }
-
-            HooksMenuButton {
+            // Help and application settings are not capture parameters, so they stay out here.
+            OptionsMenuButton {
+                display: root.compactHeader ? TtToolButton.IconOnly : TtToolButton.TextBesideIcon
             }
 
             QQC.ToolSeparator {
                 height: QmlUtils.iconTextButtonHeight
             }
 
-            ScreenshotModeMenuButton {
-            }
-
-            RecordingModeMenuButton {
-            }
-
-            OptionsMenuButton {
-            }
-
-            }
-
             TtToolButton {
                 id: modeSwitch
 
-                anchors.right: parent.right
-                anchors.verticalCenter: parent.verticalCenter
+                // A mode change is not a peer of the actions beside it; it always keeps its text.
                 display: TtToolButton.TextBesideIcon
                 visible: !SpectacleCore.videoMode
-
                 text: root.editorActive
                     ? i18nc("@action:button", "Return to Viewer")
                     : i18nc("@action:button", "Enter Editor")
                 icon.name: root.editorActive ? "view-history" : "document-edit"
                 enabled: root.editorActive || SpectacleCore.currentSession !== null
                 onClicked: SpectacleCore.historyVisible = root.editorActive
+            }
+
             }
 
     }

@@ -13,8 +13,12 @@ private Q_SLOTS:
     void topmostFrozenWindowWins();
     void transientFamilyUsesFrozenUnion();
     void unavailableWindowFallsThrough();
-    void monitorUsesRegionThenPointer();
-    void allScreensUsesExplicitBounds();
+    void insidePromotesScope();
+    void outsideSnapsToWindow();
+    void movingBetweenWindowsKeepsWindowScope();
+    void allScreensLoopsBackToWindow();
+    void monitorToWindowOnAnotherMonitor();
+    void missingWindowFallsBackToMonitor();
 };
 
 void CaptureScopeTest::topmostFrozenWindowWins()
@@ -57,30 +61,88 @@ void CaptureScopeTest::unavailableWindowFallsThrough()
     QCOMPARE(result.rect, QRectF(0, 0, 100, 100));
 
     state.windows[1].available = false;
-    QVERIFY(!resolveCaptureScope(CaptureScopeKind::Window, {20, 20}, {}, {0, 0, 100, 100}, state).available);
+    const auto fallback = resolveCaptureScope(CaptureScopeKind::Window, {20, 20}, {}, {0, 0, 100, 100}, state);
+    QVERIFY(fallback.available);
+    QCOMPARE(fallback.scope, CaptureScopeKind::AllScreens);
 }
 
-void CaptureScopeTest::monitorUsesRegionThenPointer()
+void CaptureScopeTest::insidePromotesScope()
+{
+    FrozenCaptureState state;
+    state.monitors = {{0, 0, 100, 100}, {100, 0, 100, 100}};
+    const QRectF screens(0, 0, 200, 100);
+
+    auto result = resolveCaptureScope(CaptureScopeKind::Window, {20, 20}, {10, 10, 40, 40}, screens, state);
+    QVERIFY(result.available);
+    QCOMPARE(result.scope, CaptureScopeKind::Monitor);
+    QCOMPARE(result.rect, QRectF(0, 0, 100, 100));
+
+    result = resolveCaptureScope(CaptureScopeKind::Monitor, {20, 20}, result.rect, screens, state);
+    QVERIFY(result.available);
+    QCOMPARE(result.scope, CaptureScopeKind::AllScreens);
+    QCOMPARE(result.rect, screens);
+}
+
+void CaptureScopeTest::outsideSnapsToWindow()
+{
+    FrozenCaptureState state;
+    state.windows = {{1, 0, {120, 10, 40, 40}, {}, true}};
+    state.monitors = {{0, 0, 100, 100}, {100, 0, 100, 100}};
+
+    const auto result = resolveCaptureScope(CaptureScopeKind::Window, {130, 20}, {10, 10, 40, 40}, {0, 0, 200, 100}, state);
+    QVERIFY(result.available);
+    QCOMPARE(result.scope, CaptureScopeKind::Window);
+    QCOMPARE(result.rect, QRectF(120, 10, 40, 40));
+}
+
+void CaptureScopeTest::movingBetweenWindowsKeepsWindowScope()
+{
+    FrozenCaptureState state;
+    state.windows = {
+        {2, 0, {120, 10, 40, 40}, {}, true},
+        {1, 0, {10, 10, 40, 40}, {}, true},
+    };
+    state.monitors = {{0, 0, 200, 100}};
+
+    const auto result = resolveCaptureScope(CaptureScopeKind::Window, {130, 20}, {10, 10, 40, 40}, {0, 0, 200, 100}, state);
+    QVERIFY(result.available);
+    QCOMPARE(result.scope, CaptureScopeKind::Window);
+    QCOMPARE(result.rect, QRectF(120, 10, 40, 40));
+}
+
+void CaptureScopeTest::allScreensLoopsBackToWindow()
+{
+    FrozenCaptureState state;
+    state.windows = {{1, 0, {20, 10, 40, 40}, {}, true}};
+    state.monitors = {{0, 0, 100, 100}};
+
+    const auto result = resolveCaptureScope(CaptureScopeKind::AllScreens, {30, 20}, {0, 0, 100, 100}, {0, 0, 100, 100}, state);
+    QVERIFY(result.available);
+    QCOMPARE(result.scope, CaptureScopeKind::Window);
+    QCOMPARE(result.rect, QRectF(20, 10, 40, 40));
+}
+
+void CaptureScopeTest::monitorToWindowOnAnotherMonitor()
+{
+    FrozenCaptureState state;
+    state.windows = {{1, 0, {120, 10, 40, 40}, {}, true}};
+    state.monitors = {{0, 0, 100, 100}, {100, 0, 100, 100}};
+
+    const auto result = resolveCaptureScope(CaptureScopeKind::Monitor, {130, 20}, {0, 0, 100, 100}, {0, 0, 200, 100}, state);
+    QVERIFY(result.available);
+    QCOMPARE(result.scope, CaptureScopeKind::Window);
+    QCOMPARE(result.rect, QRectF(120, 10, 40, 40));
+}
+
+void CaptureScopeTest::missingWindowFallsBackToMonitor()
 {
     FrozenCaptureState state;
     state.monitors = {{0, 0, 100, 100}, {100, 0, 100, 100}};
 
-    auto result = resolveCaptureScope(CaptureScopeKind::Monitor, {150, 50}, {10, 10, 20, 20}, {0, 0, 200, 100}, state);
+    const auto result = resolveCaptureScope(CaptureScopeKind::Region, {150, 50}, {10, 10, 20, 20}, {0, 0, 200, 100}, state);
     QVERIFY(result.available);
-    QCOMPARE(result.rect, QRectF(0, 0, 100, 100));
-
-    result = resolveCaptureScope(CaptureScopeKind::Monitor, {150, 50}, {}, {0, 0, 200, 100}, state);
-    QVERIFY(result.available);
+    QCOMPARE(result.scope, CaptureScopeKind::Monitor);
     QCOMPARE(result.rect, QRectF(100, 0, 100, 100));
-}
-
-void CaptureScopeTest::allScreensUsesExplicitBounds()
-{
-    const QRectF screens(-100, 0, 300, 100);
-    const auto result = resolveCaptureScope(CaptureScopeKind::AllScreens, {}, {}, screens, {});
-    QVERIFY(result.available);
-    QCOMPARE(result.scope, CaptureScopeKind::AllScreens);
-    QCOMPARE(result.rect, screens);
 }
 
 QTEST_MAIN(CaptureScopeTest)
