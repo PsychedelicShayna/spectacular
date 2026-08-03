@@ -177,19 +177,46 @@ EmptyPage {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: parent.top
-        visible: root.editorActive && count > 0
+        // The tab bar is shared chrome: it belongs to both modes, not just the editor.
+        visible: count > 0 && !SpectacleCore.videoMode
+
+        // The stock bar is lighter than the toolbars around it and its buttons carry no
+        // affordance, so it reads as a blank strip. Sink it and outline the active tab.
+        background: Rectangle {
+            color: Qt.darker(palette.window, 1.2)
+
+            Kirigami.Separator {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+            }
+        }
 
         Repeater {
             model: SpectacleCore.documents
 
             QQC.TabButton {
+                id: tabButton
+
                 required property int index
                 required property string title
                 required property bool dirty
 
+                readonly property bool current: QQC.TabBar.tabBar.currentIndex === index
+
                 text: (dirty ? qsTr("*") : "") + title
+                // Content-sized so several tabs read as tabs instead of one stretched strip.
+                width: Math.min(implicitWidth, Kirigami.Units.gridUnit * 14)
                 onClicked: SpectacleCore.currentSessionIndex = index
 
+                background: Rectangle {
+                    color: tabButton.current ? palette.window
+                        : tabButton.hovered ? Qt.lighter(palette.window, 1.1)
+                        : "transparent"
+                    radius: Kirigami.Units.smallSpacing
+                    border.width: tabButton.current ? 1 : 0
+                    border.color: palette.highlight
+                }
                 contentItem: RowLayout {
                     QQC.Label {
                         Layout.fillWidth: true
@@ -261,6 +288,8 @@ EmptyPage {
 
             TtToolButton {
                 display: root.compactEditorBar ? TtToolButton.IconOnly : TtToolButton.TextBesideIcon
+                QQC.ToolTip.text: text
+                QQC.ToolTip.visible: hovered
 
                 action: QQC.Action {
                     text: i18nc("@action:button", "Insert Image")
@@ -274,6 +303,8 @@ EmptyPage {
 
             TtToolButton {
                 display: root.compactEditorBar ? TtToolButton.IconOnly : TtToolButton.TextBesideIcon
+                QQC.ToolTip.text: text
+                QQC.ToolTip.visible: hovered
 
                 action: QQC.Action {
                     text: i18nc("@action:button", "Paste Image")
@@ -287,6 +318,8 @@ EmptyPage {
 
             TtToolButton {
                 display: root.compactEditorBar ? TtToolButton.IconOnly : TtToolButton.TextBesideIcon
+                QQC.ToolTip.text: text
+                QQC.ToolTip.visible: hovered
 
                 action: QQC.Action {
                     text: i18nc("@action:button", "Embed Image")
@@ -298,6 +331,8 @@ EmptyPage {
 
             TtToolButton {
                 display: root.compactEditorBar ? TtToolButton.IconOnly : TtToolButton.TextBesideIcon
+                QQC.ToolTip.text: text
+                QQC.ToolTip.visible: hovered
 
                 action: QQC.Action {
                     text: i18nc("@action:button", "Paste Embedded")
@@ -310,6 +345,8 @@ EmptyPage {
 
             TtToolButton {
                 display: root.compactEditorBar ? TtToolButton.IconOnly : TtToolButton.TextBesideIcon
+                QQC.ToolTip.text: text
+                QQC.ToolTip.visible: hovered
                 text: i18nc("@action:button", "New Image Tab")
                 icon.name: "document-new"
                 onClicked: newCanvasDialog.open()

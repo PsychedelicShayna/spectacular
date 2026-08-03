@@ -18,8 +18,9 @@ RowLayout {
     // Picking a mode is a preference, not a mode switch: video mode is only entered when a
     // recording actually starts, so choosing it here cannot tear down the editor.
     property bool recording: false
-    // What the primary button captures. Picking either never starts a capture by itself.
-    property int captureMode: Settings.captureMode
+    // Rectangular selection is the capture people mean by default; a legacy full-screen
+    // preference must not turn the primary button into an instant whole-display grab.
+    property int captureMode: CaptureModeModel.RectangularRegion
     property int recordingMode: -1
 
     spacing: 0
