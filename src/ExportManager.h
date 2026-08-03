@@ -60,6 +60,7 @@ public:
         quint64 revision = 0;
         std::function<bool(const QUrl &)> destinationAllowed;
         QUrl saveUrl;
+        QUrl suggestedSaveUrl;
         bool dirty = false;
     };
 
@@ -78,6 +79,7 @@ public:
      */
     static QString
     formattedFilename(const QString &nameTemplate, const QDateTime &dateTime = {}, const QString &windowTitle = {}, const QUrl &saveLocation = {});
+    static QUrl suggestedImageSaveUrl(const QDateTime &dateTime, const QString &windowTitle, const QUrl &directory);
 
     /**
      * The URL to use for an automatically named and saved file.

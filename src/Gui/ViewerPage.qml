@@ -26,6 +26,8 @@ EmptyPage {
     property bool layersVisible: true
     // Text labels are dropped only when the window is genuinely too narrow for them.
     readonly property bool compactHeader: root.width < Kirigami.Units.gridUnit * 46
+    // The editor bar carries more labels than the header, so it sheds them sooner.
+    readonly property bool compactEditorBar: root.width < Kirigami.Units.gridUnit * 62
     readonly property bool editorActive: !SpectacleCore.videoMode && !SpectacleCore.historyVisible && SpectacleCore.annotationDocument !== null
     // Used in ViewerWindow::setMode()
     readonly property real minimumWidth: Math.max(header.implicitWidth, annotationsToolBar.implicitWidth + separator.implicitWidth + footerLoader.implicitWidth, 480)
@@ -64,6 +66,15 @@ EmptyPage {
         fileMode: Dialogs.FileDialog.OpenFile
         nameFilters: [i18nc("@item:inlistbox", "Images (*.png *.jpg *.jpeg *.webp *.bmp *.gif *.tif *.tiff)"), i18nc("@item:inlistbox", "All Files (*)")]
         onAccepted: contentLoader.item.insertImage(selectedFile)
+    }
+
+    Dialogs.FileDialog {
+        id: embedImageDialog
+
+        title: i18nc("@title:window", "Embed Image")
+        fileMode: Dialogs.FileDialog.OpenFile
+        nameFilters: [i18nc("@item:inlistbox", "Images (*.png *.jpg *.jpeg *.webp *.bmp *.gif *.tif *.tiff)"), i18nc("@item:inlistbox", "All Files (*)")]
+        onAccepted: contentLoader.item.embedImageFile(selectedFile)
     }
 
     Dialogs.ColorDialog {
@@ -211,11 +222,22 @@ EmptyPage {
     QQC.ToolBar {
         id: editorToolBar
 
-        anchors.left: parent.left
-        anchors.right: parent.right
+        // The bar belongs to the canvas column: it starts right of the tool rail and stops
+        // at the right column, so it never runs above the image history.
+        anchors.left: separator.right
+        anchors.right: rightColumnSeparator.left
         anchors.top: documentTabs.bottom
-        visible: opacity > 0
-        opacity: root.editorActive ? 1 : 0
+        // Collapsing to zero height keeps everything anchored below it in place when hidden.
+        height: root.editorActive ? implicitHeight : 0
+        clip: true
+        visible: height > 0
+
+        Behavior on height {
+            NumberAnimation {
+                duration: Kirigami.Units.longDuration
+                easing.type: Easing.OutCubic
+            }
+        }
         transform: Translate {
             y: root.editorActive ? 0 : -editorToolBar.height
 
@@ -238,7 +260,7 @@ EmptyPage {
             animationsEnabled: true
 
             TtToolButton {
-                display: root.compactHeader ? TtToolButton.IconOnly : TtToolButton.TextBesideIcon
+                display: root.compactEditorBar ? TtToolButton.IconOnly : TtToolButton.TextBesideIcon
 
                 action: QQC.Action {
                     text: i18nc("@action:button", "Insert Image")
@@ -251,7 +273,7 @@ EmptyPage {
             }
 
             TtToolButton {
-                display: root.compactHeader ? TtToolButton.IconOnly : TtToolButton.TextBesideIcon
+                display: root.compactEditorBar ? TtToolButton.IconOnly : TtToolButton.TextBesideIcon
 
                 action: QQC.Action {
                     text: i18nc("@action:button", "Paste Image")
@@ -264,25 +286,36 @@ EmptyPage {
             }
 
             TtToolButton {
-                display: root.compactHeader ? TtToolButton.IconOnly : TtToolButton.TextBesideIcon
+                display: root.compactEditorBar ? TtToolButton.IconOnly : TtToolButton.TextBesideIcon
+
+                action: QQC.Action {
+                    text: i18nc("@action:button", "Embed Image")
+                    icon.name: "insert-image"
+                    enabled: root.editorActive && (SpectacleCore.annotationDocument.selectedItem.options & AnnotationTool.TextOption) === 0
+                    onTriggered: embedImageDialog.open()
+                }
+            }
+
+            TtToolButton {
+                display: root.compactEditorBar ? TtToolButton.IconOnly : TtToolButton.TextBesideIcon
+
+                action: QQC.Action {
+                    text: i18nc("@action:button", "Paste Embedded")
+                    icon.name: "edit-paste"
+                    shortcut: "Ctrl+Shift+V"
+                    enabled: root.editorActive && (SpectacleCore.annotationDocument.selectedItem.options & AnnotationTool.TextOption) === 0
+                    onTriggered: contentLoader.item.pasteEmbedded()
+                }
+            }
+
+            TtToolButton {
+                display: root.compactEditorBar ? TtToolButton.IconOnly : TtToolButton.TextBesideIcon
                 text: i18nc("@action:button", "New Image Tab")
                 icon.name: "document-new"
                 onClicked: newCanvasDialog.open()
             }
 
-            TtToolButton {
-                display: root.compactHeader ? TtToolButton.IconOnly : TtToolButton.TextBesideIcon
-
-                action: QQC.Action {
-                    text: i18nc("@action:button", "Layers")
-                    icon.name: "view-list-details"
-                    checkable: true
-                    checked: root.layersVisible
-                    onTriggered: root.layersVisible = checked
-                }
-
-            }
-
+            
             UndoRedoGroup {
                 buttonHeight: QmlUtils.iconTextButtonHeight
             }
@@ -295,9 +328,9 @@ EmptyPage {
         id: inlineMessageList
 
         // parent is contentItem
-        anchors.left: annotationsToolBar.right
-        anchors.right: parent.right
-        anchors.top: documentTabs.bottom
+        anchors.left: separator.right
+        anchors.right: rightColumnSeparator.left
+        anchors.top: editorToolBar.bottom
     }
 
     // parent is contentItem
@@ -341,14 +374,15 @@ EmptyPage {
     }
 
     Kirigami.Separator {
-        id: layerSeparator
+        id: rightColumnSeparator
 
-        visible: layerPanel.visible
-        anchors.right: layerPanel.left
-        anchors.top: inlineMessageList.bottom
+        visible: rightColumn.visible
+        anchors.right: rightColumn.left
+        anchors.top: documentTabs.bottom
         anchors.bottom: parent.bottom
 
-        // Widen the hit area so the edge can be grabbed to resize the panel.
+        // Widen the hit area so the whole right column can be resized without
+        // changing its width when editor-only panels appear.
         MouseArea {
             anchors.fill: parent
             anchors.leftMargin: -Kirigami.Units.smallSpacing
@@ -358,42 +392,107 @@ EmptyPage {
                 if (!pressed)
                     return;
 
-                const proposed = layerPanel.width - mapToItem(root, mouse.x, mouse.y).x + layerSeparator.x;
-                layerPanel.panelWidth = Math.max(layerPanel.minimumWidth, Math.min(proposed, root.width * 0.6));
+                const proposed = rightColumn.width - mapToItem(root, mouse.x, mouse.y).x
+                    + rightColumnSeparator.x;
+                rightColumn.panelWidth = Math.max(rightColumn.minimumWidth,
+                                                  Math.min(proposed, root.width * 0.6));
             }
         }
     }
 
-    Loader {
-        id: layerPanel
+    Item {
+        id: rightColumn
 
-        active: root.layersVisible && root.editorActive
-        visible: active
-        property real panelWidth: 0
-        readonly property real minimumWidth: item ? item.implicitWidth : 0
+        property real panelWidth: Kirigami.Units.gridUnit * 22
+        readonly property real minimumWidth: Kirigami.Units.gridUnit * 14
 
-        // A hidden panel must not keep reserving its column, or the viewer shows a dead gap.
-        width: active ? Math.max(minimumWidth, panelWidth) : 0
+        visible: !SpectacleCore.videoMode
+        width: visible ? Math.max(minimumWidth, panelWidth) : 0
         anchors.right: parent.right
-        anchors.top: inlineMessageList.bottom
+        // The column is a sibling of the canvas column, so it starts at the tabs and owns
+        // the full height rather than sitting below the editor bar or message list.
+        anchors.top: documentTabs.bottom
         anchors.bottom: parent.bottom
+        clip: true
 
-        sourceComponent: LayerPanel {
-            document: SpectacleCore.annotationDocument
-            onCloseRequested: root.layersVisible = false
+        HistoryView {
+            id: historyPanel
+
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.bottom: toolPropertiesPanel.top
         }
 
+        Loader {
+            id: toolPropertiesPanel
+
+            property real reveal: root.editorActive ? 1 : 0
+            readonly property real expandedHeight: Math.min(rightColumn.height * 0.32,
+                                                            Kirigami.Units.gridUnit * 15)
+
+            active: SpectacleCore.annotationDocument !== null
+            visible: height > 0
+            height: expandedHeight * reveal
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: layerPanel.top
+
+            Behavior on reveal {
+                NumberAnimation {
+                    duration: Kirigami.Units.longDuration
+                    easing.type: Easing.OutCubic
+                }
+            }
+
+            sourceComponent: ToolPropertiesPanel {
+                document: SpectacleCore.annotationDocument
+            }
+        }
+
+        Loader {
+            id: layerPanel
+
+            property real reveal: root.editorActive && root.layersVisible ? 1 : 0
+            readonly property real expandedHeight: Math.max(Kirigami.Units.gridUnit * 13,
+                                                            rightColumn.height * 0.38)
+
+            active: SpectacleCore.annotationDocument !== null
+            visible: height > 0
+            width: parent.width
+            height: expandedHeight * reveal
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+
+            // Animate both the occupied height and an upward translation, mirroring
+            // the editor toolbar's slide down from the tab bar.
+            transform: Translate {
+                y: layerPanel.expandedHeight * (1 - layerPanel.reveal)
+            }
+
+            Behavior on reveal {
+                NumberAnimation {
+                    duration: Kirigami.Units.longDuration
+                    easing.type: Easing.OutCubic
+                }
+            }
+
+            sourceComponent: LayerPanel {
+                document: SpectacleCore.annotationDocument
+                onCloseRequested: root.layersVisible = false
+            }
+        }
     }
 
     // parent is contentItem
     Loader {
         id: contentLoader
 
-        sourceComponent: SpectacleCore.videoMode ? recordingViewComponent : SpectacleCore.historyVisible ? historyViewComponent : screenshotViewComponent
+        sourceComponent: SpectacleCore.videoMode ? recordingViewComponent : screenshotViewComponent
 
         anchors {
             left: footerLoader.left
-            right: layerSeparator.left
+            right: rightColumnSeparator.left
             top: inlineMessageList.bottom
             bottom: footerLoader.top
         }
@@ -403,15 +502,6 @@ EmptyPage {
 
             RecordingView {
             }
-
-        }
-
-        Component {
-            id: historyViewComponent
-
-            HistoryView {
-            }
-
         }
 
         Component {
@@ -419,16 +509,14 @@ EmptyPage {
 
             ScreenshotView {
             }
-
         }
-
     }
 
     Loader {
         id: footerLoader
 
         anchors.left: separator.right
-        anchors.right: layerSeparator.left
+        anchors.right: rightColumnSeparator.left
         anchors.bottom: parent.bottom
         visible: root.editorActive
         active: visible
@@ -441,25 +529,10 @@ EmptyPage {
             contentItem: RowLayout {
                 spacing: Kirigami.Units.mediumSpacing
 
-                AnimatedLoader {
-                    id: loader
-
+                Item {
                     Layout.fillWidth: true
-                    active: opacity > 0
-                    visible: true
-                    state: {
-                        if (SpectacleCore.annotationDocument.tool.options !== AnnotationTool.NoOptions || (SpectacleCore.annotationDocument.tool.type === AnnotationTool.SelectTool && SpectacleCore.annotationDocument.selectedItem.options !== AnnotationTool.NoOptions))
-                            return "active";
-                        else
-                            return "inactive";
-                    }
-                    source: "AnnotationOptionsToolBarContents.qml"
                 }
 
-                QQC.ToolSeparator {
-                    Layout.fillHeight: true
-                    visible: loader.implicitWidth + implicitWidth + zoomLabel.implicitWidth + zoomEditor.implicitWidth + parent.spacing * 3 >= parent.width
-                }
 
                 QQC.Label {
                     id: zoomLabel
@@ -548,11 +621,11 @@ EmptyPage {
                 animationsEnabled: true
 
             CaptureSplitButton {
-                onCaptureRequested: (recording, recordingMode) => {
+                onCaptureRequested: (recording, captureMode, recordingMode) => {
                     if (recording)
                         SpectacleCore.startRecording(recordingMode < 0 ? RecordingModeModel.Region : recordingMode);
                     else
-                        SpectacleCore.takeNewScreenshot();
+                        SpectacleCore.takeNewScreenshot(captureMode);
                 }
             }
 

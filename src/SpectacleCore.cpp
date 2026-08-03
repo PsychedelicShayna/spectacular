@@ -971,7 +971,7 @@ ExportManager::ExportTarget SpectacleCore::exportTarget()
         if (image.isNull()) {
             return {};
         }
-        return {image, record->timestamp, nullptr, 0, {}, record->url, false};
+        return {image, record->timestamp, nullptr, 0, {}, record->url, {}, false};
     }
 
     auto session = m_currentSession;
@@ -992,6 +992,7 @@ ExportManager::ExportTarget SpectacleCore::exportTarget()
             return core && session && core->saveDestinationAllowed(url, session);
         },
         session->saveUrl(),
+        session->suggestedSaveUrl(),
         session->dirty(),
     };
 }
@@ -1068,6 +1069,10 @@ DocumentSession *SpectacleCore::appendSession(DocumentSession::DocumentOrigin or
                                               const QDateTime &timestamp)
 {
     auto session = new DocumentSession(origin, std::move(document), sourceUrl, saveUrl, historyId, title, timestamp, m_documents.get());
+    if ((origin == DocumentSession::DocumentOrigin::Capture || origin == DocumentSession::DocumentOrigin::BlankCanvas) && saveUrl.isEmpty()) {
+        const QUrl directory = DocumentSessionModel::suggestedDirectoryForNewSession(m_currentSession, Settings::imageSaveLocation());
+        session->setSuggestedSaveUrl(ExportManager::suggestedImageSaveUrl(timestamp, {}, directory));
+    }
     m_documents->append(session);
     connect(session->document(), &AnnotationDocument::repaintNeeded, m_annotationSyncTimer.get(), qOverload<>(&QTimer::start));
     setCurrentSession(session);
@@ -1165,6 +1170,47 @@ bool SpectacleCore::insertImage(const QUrl &url, const QPointF &center, const QS
         return false;
     }
     return insertImage(image, center, visibleViewport);
+}
+
+bool SpectacleCore::pasteEmbedded(const QPointF &center, const QSizeF &visibleViewport)
+{
+    const QImage image = QApplication::clipboard()->image();
+    if (image.isNull()) {
+        showErrorMessage(i18nc("@info", "The clipboard does not contain an image."));
+        return false;
+    }
+    return embedImage(image, center, visibleViewport);
+}
+
+bool SpectacleCore::embedImageFile(const QUrl &url, const QPointF &center, const QSizeF &visibleViewport)
+{
+    QString error;
+    const QImage image = loadLocalImage(url, &error);
+    if (image.isNull()) {
+        showErrorMessage(error);
+        return false;
+    }
+    return embedImage(image, center, visibleViewport);
+}
+
+bool SpectacleCore::embedImage(const QImage &image, const QPointF &center, const QSizeF &visibleViewport)
+{
+    auto document = annotationDocument();
+    if (!document || image.isNull()) {
+        showErrorMessage(i18nc("@info", "No image document is available."));
+        return false;
+    }
+
+    QSizeF imageSize = image.deviceIndependentSize();
+    QSizeF viewportSize = visibleViewport;
+    if (viewportSize.isEmpty()) {
+        viewportSize = document->canvasRect().size();
+    }
+    const QSizeF maximumSize = viewportSize * 0.8;
+    const qreal scale = std::min({1.0, maximumSize.width() / imageSize.width(), maximumSize.height() / imageSize.height()});
+    imageSize *= scale;
+    const QRectF targetRect(center - QPointF(imageSize.width() / 2, imageSize.height() / 2), imageSize);
+    return bool(document->embedImage(image, targetRect));
 }
 
 bool SpectacleCore::insertImage(const QImage &image, const QPointF &center, const QSizeF &visibleViewport)

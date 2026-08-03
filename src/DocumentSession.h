@@ -24,6 +24,7 @@ class DocumentSession : public QObject
     Q_PROPERTY(AnnotationDocument *document READ document CONSTANT FINAL)
     Q_PROPERTY(QUrl sourceUrl READ sourceUrl CONSTANT FINAL)
     Q_PROPERTY(QUrl saveUrl READ saveUrl NOTIFY saveUrlChanged FINAL)
+    Q_PROPERTY(QUrl suggestedSaveUrl READ suggestedSaveUrl WRITE setSuggestedSaveUrl NOTIFY suggestedSaveUrlChanged FINAL)
     Q_PROPERTY(QString historyId READ historyId NOTIFY historyIdChanged FINAL)
     Q_PROPERTY(QString title READ title NOTIFY titleChanged FINAL)
     Q_PROPERTY(QDateTime timestamp READ timestamp CONSTANT FINAL)
@@ -54,6 +55,8 @@ public:
     AnnotationDocument *document() const;
     QUrl sourceUrl() const;
     QUrl saveUrl() const;
+    QUrl suggestedSaveUrl() const;
+    QUrl saveDialogUrl() const;
     QString historyId() const;
     QString title() const;
     QDateTime timestamp() const;
@@ -63,6 +66,7 @@ public:
     QPointF viewportPosition() const;
 
     void setSaveUrl(const QUrl &url);
+    void setSuggestedSaveUrl(const QUrl &url);
     void setHistoryId(const QString &id);
     void setTitle(const QString &title);
     void setZoom(qreal zoom);
@@ -71,6 +75,7 @@ public:
 
 Q_SIGNALS:
     void saveUrlChanged();
+    void suggestedSaveUrlChanged();
     void historyIdChanged();
     void titleChanged();
     void revisionChanged();
@@ -83,6 +88,7 @@ private:
     std::unique_ptr<AnnotationDocument> m_document;
     QUrl m_sourceUrl;
     QUrl m_saveUrl;
+    QUrl m_suggestedSaveUrl;
     QString m_historyId;
     QString m_title;
     QDateTime m_timestamp;
@@ -120,6 +126,7 @@ public:
     int indexOf(const DocumentSession *session) const;
     DocumentSession *findBySourceUrl(const QUrl &url) const;
     DocumentSession *findByOwnedUrl(const QUrl &url, const DocumentSession *except = nullptr) const;
+    static QUrl suggestedDirectoryForNewSession(const DocumentSession *activeSession, const QUrl &globalDefaultDirectory);
     DocumentSession *append(DocumentSession *session);
     bool remove(DocumentSession *session);
 

@@ -59,6 +59,16 @@ QUrl DocumentSession::saveUrl() const
     return m_saveUrl;
 }
 
+QUrl DocumentSession::suggestedSaveUrl() const
+{
+    return m_suggestedSaveUrl;
+}
+
+QUrl DocumentSession::saveDialogUrl() const
+{
+    return m_saveUrl.isEmpty() ? m_suggestedSaveUrl : m_saveUrl;
+}
+
 QString DocumentSession::historyId() const
 {
     return m_historyId;
@@ -105,6 +115,15 @@ void DocumentSession::setSaveUrl(const QUrl &url)
     if (!fileName.isEmpty()) {
         setTitle(fileName);
     }
+}
+
+void DocumentSession::setSuggestedSaveUrl(const QUrl &url)
+{
+    if (m_suggestedSaveUrl == url) {
+        return;
+    }
+    m_suggestedSaveUrl = url;
+    Q_EMIT suggestedSaveUrlChanged();
 }
 
 void DocumentSession::setHistoryId(const QString &id)
@@ -234,6 +253,14 @@ DocumentSession *DocumentSessionModel::findByOwnedUrl(const QUrl &url, const Doc
         }
     }
     return nullptr;
+}
+
+QUrl DocumentSessionModel::suggestedDirectoryForNewSession(const DocumentSession *activeSession, const QUrl &globalDefaultDirectory)
+{
+    if (!activeSession || activeSession->saveUrl().isEmpty()) {
+        return globalDefaultDirectory.adjusted(QUrl::StripTrailingSlash);
+    }
+    return activeSession->saveUrl().adjusted(QUrl::RemoveFilename | QUrl::StripTrailingSlash);
 }
 
 DocumentSession *DocumentSessionModel::append(DocumentSession *session)

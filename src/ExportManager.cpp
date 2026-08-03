@@ -371,6 +371,22 @@ QString ExportManager::formattedFilename(const QString &nameTemplate, const QDat
     return truncatedFilename(result);
 }
 
+QUrl ExportManager::suggestedImageSaveUrl(const QDateTime &dateTime, const QString &windowTitle, const QUrl &directory)
+{
+    const QString filename =
+        formattedFilename(Settings::imageFilenameTemplate(), dateTime, windowTitle, directory) + u'.' + Settings::preferredImageFormat().toLower();
+    if (directory.isLocalFile()) {
+        return QUrl::fromLocalFile(QDir(directory.toLocalFile()).filePath(filename));
+    }
+    QUrl result = directory;
+    QString path = result.path();
+    if (!path.endsWith(u'/')) {
+        path += u'/';
+    }
+    result.setPath(path + filename);
+    return result;
+}
+
 QString ExportManager::autoIncrementFilename(const QString &baseName, const QString &extension, FileNameAlreadyUsedCheck isFileNameUsed) const
 {
     QString result = truncatedFilename(baseName) + u'.' + extension;
@@ -659,32 +675,31 @@ void ExportManager::exportImage(const ExportTarget &target, ExportManager::Actio
     if (actions & SaveAs) {
         QStringList supportedFilters;
 
-        // construct the supported mimetype list
         const auto mimeTypes = QImageWriter::supportedMimeTypes();
         supportedFilters.reserve(mimeTypes.count());
         for (const auto &mimeType : mimeTypes) {
             supportedFilters.append(QString::fromUtf8(mimeType).trimmed());
         }
 
-        // construct the file name
-        const QString filenameExtension = Settings::self()->preferredImageFormat().toLower();
+        const QString filenameExtension = Settings::preferredImageFormat().toLower();
         const QString mimetype = QMimeDatabase().mimeTypeForFile(u"~/fakefile."_s + filenameExtension, QMimeDatabase::MatchExtension).name();
         auto dialog = new QFileDialog();
         dialog->setAcceptMode(QFileDialog::AcceptSave);
         dialog->setFileMode(QFileDialog::AnyFile);
-        QUrl dirUrl = url.adjusted(QUrl::RemoveFilename);
+        const QUrl initialUrl = url.isValid() ? url : (!target.saveUrl.isEmpty() ? target.saveUrl : target.suggestedSaveUrl);
+        QUrl dirUrl = initialUrl.adjusted(QUrl::RemoveFilename);
         if (!dirUrl.isValid()) {
-            dirUrl = Settings::self()->lastImageSaveAsLocation().adjusted(QUrl::RemoveFilename);
+            dirUrl = Settings::imageSaveLocation();
         }
         dialog->setDirectoryUrl(dirUrl);
-        const auto formattedFilename = this->formattedFilename(Settings::imageFilenameTemplate(), m_timestamp, ImageMetaData::windowTitle(m_saveImage), dirUrl);
-        dialog->selectFile(formattedFilename + u"."_s + filenameExtension);
+        const QString suggestedFilename = initialUrl.fileName().isEmpty()
+            ? formattedFilename(Settings::imageFilenameTemplate(), m_timestamp, ImageMetaData::windowTitle(m_saveImage), dirUrl) + u'.' + filenameExtension
+            : initialUrl.fileName();
+        dialog->selectFile(suggestedFilename);
         dialog->setDefaultSuffix(u"."_s + filenameExtension);
         dialog->setMimeTypeFilters(supportedFilters);
         dialog->selectMimeTypeFilter(mimetype);
 
-        // Don't use exec() like the QFileDialog docs show.
-        // It can cause a race condition that leads to a crash when the QML environment is being destroyed.
         connect(dialog, &QFileDialog::finished, this, [this, target, actions, url, dialog](int result) mutable {
             dialog->deleteLater();
             const bool accepted = result == QDialog::Accepted;
@@ -694,11 +709,9 @@ void ExportManager::exportImage(const ExportTarget &target, ExportManager::Actio
                 return;
             }
             url = selectedUrl;
-            // Replace SaveAs with Save since we will definitely be using this URL.
             actions.setFlag(SaveAs, false);
             actions.setFlag(Save, true);
             Settings::setLastImageSaveAsLocation(url);
-            // Restart with the immutable target captured before the dialog opened.
             exportImage(target, actions, url);
         });
         dialog->open();

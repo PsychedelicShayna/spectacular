@@ -89,6 +89,59 @@ private Q_SLOTS:
         QVERIFY(model.remove(session));
         QCOMPARE(model.rowCount(), 0);
     }
+
+    void suggestedPathIsIndependentUntilWritten()
+    {
+        DocumentSession session(DocumentSession::DocumentOrigin::Capture, makeDocument());
+        const QUrl suggested = QUrl::fromLocalFile(QStringLiteral("/default/Screenshot.png"));
+        session.setSuggestedSaveUrl(suggested);
+
+        QCOMPARE(session.suggestedSaveUrl(), suggested);
+        QVERIFY(session.saveUrl().isEmpty());
+    }
+
+    void saveAsPrefersWrittenThenSuggestedPath()
+    {
+        DocumentSession session(DocumentSession::DocumentOrigin::Capture, makeDocument());
+        const QUrl suggested = QUrl::fromLocalFile(QStringLiteral("/default/Screenshot.png"));
+        const QUrl written = QUrl::fromLocalFile(QStringLiteral("/chosen/renamed.png"));
+        session.setSuggestedSaveUrl(suggested);
+
+        QCOMPARE(session.saveDialogUrl(), suggested);
+        session.setSaveUrl(written);
+        QCOMPARE(session.saveDialogUrl(), written);
+    }
+
+    void savedTabPropagatesItsDirectoryToNewCapture()
+    {
+        DocumentSession session(DocumentSession::DocumentOrigin::Capture, makeDocument());
+        session.setSuggestedSaveUrl(QUrl::fromLocalFile(QStringLiteral("/default/Screenshot.png")));
+        session.setSaveUrl(QUrl::fromLocalFile(QStringLiteral("/chosen/renamed.png")));
+
+        QCOMPARE(DocumentSessionModel::suggestedDirectoryForNewSession(&session, QUrl::fromLocalFile(QStringLiteral("/default"))),
+                 QUrl::fromLocalFile(QStringLiteral("/chosen")));
+    }
+
+    void switchingTabsSwitchesInheritedDirectory()
+    {
+        DocumentSession first(DocumentSession::DocumentOrigin::Capture, makeDocument());
+        DocumentSession second(DocumentSession::DocumentOrigin::Capture, makeDocument());
+        first.setSaveUrl(QUrl::fromLocalFile(QStringLiteral("/one/a.png")));
+        second.setSaveUrl(QUrl::fromLocalFile(QStringLiteral("/two/b.png")));
+        const QUrl fallback = QUrl::fromLocalFile(QStringLiteral("/default"));
+
+        QCOMPARE(DocumentSessionModel::suggestedDirectoryForNewSession(&first, fallback), QUrl::fromLocalFile(QStringLiteral("/one")));
+        QCOMPARE(DocumentSessionModel::suggestedDirectoryForNewSession(&second, fallback), QUrl::fromLocalFile(QStringLiteral("/two")));
+    }
+
+    void unsavedTabDoesNotPropagateSuggestedDirectory()
+    {
+        DocumentSession session(DocumentSession::DocumentOrigin::Capture, makeDocument());
+        session.setSuggestedSaveUrl(QUrl::fromLocalFile(QStringLiteral("/unwritten/Screenshot.png")));
+        const QUrl fallback = QUrl::fromLocalFile(QStringLiteral("/default"));
+
+        QCOMPARE(DocumentSessionModel::suggestedDirectoryForNewSession(&session, fallback), fallback);
+    }
 };
 
 QTEST_GUILESS_MAIN(DocumentSessionTest)

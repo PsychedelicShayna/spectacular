@@ -62,6 +62,14 @@ EmptyPage {
         return SpectacleCore.insertImage(url, visibleDocumentCenter(), visibleDocumentSize());
     }
 
+    function pasteEmbedded() {
+        return SpectacleCore.pasteEmbedded(visibleDocumentCenter(), visibleDocumentSize());
+    }
+
+    function embedImageFile(url) {
+        return SpectacleCore.embedImageFile(url, visibleDocumentCenter(), visibleDocumentSize());
+    }
+
     function zoomToPercent(percent, center = flickable.mapToItem(flickable.contentItem, flickable.width / 2, flickable.height / 2)) {
         const oldW = SpectacleCore.annotationDocument.canvasRect.width * annotationEditor.scale;
         const oldH = SpectacleCore.annotationDocument.canvasRect.height * annotationEditor.scale;
@@ -235,6 +243,32 @@ EmptyPage {
             Keys.priority: Keys.AfterItem
         }
 
+
+        DragHandler {
+            id: canvasDragHandler
+
+            target: null
+            acceptedButtons: Qt.LeftButton
+            acceptedModifiers: SpectacleCore.annotationDocument.tool.type === AnnotationTool.NoTool ? Qt.NoModifier : Qt.ShiftModifier
+            onActiveChanged: {
+                if (active)
+                    contextWindow.startDrag();
+
+            }
+        }
+
+        DragHandler {
+            target: null
+            enabled: SpectacleCore.annotationDocument.tool.type !== AnnotationTool.NoTool
+            acceptedButtons: Qt.LeftButton
+            acceptedModifiers: Qt.ControlModifier | Qt.ShiftModifier
+            onActiveChanged: {
+                if (active)
+                    contextWindow.startDrag();
+
+            }
+        }
+
         MouseArea {
             property point lastPosition
 
@@ -272,7 +306,10 @@ EmptyPage {
 
                 const scenePoint = imageDropArea.mapToItem(null, drop.x, drop.y);
                 const point = Utils.sceneToDocumentPoint(scenePoint, annotationEditor);
-                if (SpectacleCore.insertImage(drop.urls[0], point, root.visibleDocumentSize()))
+                const inserted = drop.modifiers & Qt.ShiftModifier
+                    ? SpectacleCore.embedImageFile(drop.urls[0], point, root.visibleDocumentSize())
+                    : SpectacleCore.insertImage(drop.urls[0], point, root.visibleDocumentSize());
+                if (inserted)
                     drop.acceptProposedAction();
 
             }

@@ -172,13 +172,17 @@ void ViewerWindow::startDrag()
     const bool video = core->videoMode();
     const auto target = video ? ExportManager::ExportTarget{} : core->exportTarget();
     const auto &image = target.image;
-    const QUrl tempFile = video ? core->currentVideo() : core->historyVisible() && !target.saveUrl.isEmpty() ? target.saveUrl : exportManager->tempSave(target);
+    const bool hasCleanLocalFile = !target.dirty && target.saveUrl.isLocalFile();
+    const QUrl tempFile = video ? core->currentVideo() : hasCleanLocalFile ? target.saveUrl : exportManager->tempSave(target);
     if (!tempFile.isValid()) {
         return;
     }
 
     auto mimeData = new QMimeData;
     mimeData->setUrls(QList<QUrl>{tempFile});
+    if (!video && !image.isNull()) {
+        mimeData->setImageData(image);
+    }
     // "application/x-kde-suggestedfilename" is handled by KIO/PasteJob.
     // It is only used when QMimeData::formats() is empty or when the user is
     // prompted to set a filename for the content after drag & drop or paste.

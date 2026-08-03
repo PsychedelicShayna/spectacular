@@ -18,12 +18,24 @@ RowLayout {
     // Picking a mode is a preference, not a mode switch: video mode is only entered when a
     // recording actually starts, so choosing it here cannot tear down the editor.
     property bool recording: false
-    // The recording area the primary button will use; picking one never starts a capture.
+    // What the primary button captures. Picking either never starts a capture by itself.
+    property int captureMode: Settings.captureMode
     property int recordingMode: -1
 
     spacing: 0
 
-    signal captureRequested(bool recording, int recordingMode)
+    signal captureRequested(bool recording, int captureMode, int recordingMode)
+
+    // A radio that highlights on hover, so the menu reads like a menu.
+    component MenuRadio: QQC.RadioButton {
+        Layout.fillWidth: true
+        padding: Kirigami.Units.smallSpacing
+
+        background: Rectangle {
+            color: parent.hovered ? Kirigami.Theme.hoverColor : "transparent"
+            radius: Kirigami.Units.smallSpacing
+        }
+    }
 
     TtToolButton {
         id: primaryButton
@@ -33,7 +45,7 @@ RowLayout {
         text: root.recording
             ? i18nc("@action:button start a screen recording", "New Recording")
             : i18nc("@action:button take a screenshot", "New Screenshot")
-        onClicked: root.captureRequested(root.recording, root.recordingMode)
+        onClicked: root.captureRequested(root.recording, root.captureMode, root.recordingMode)
     }
 
     TtToolButton {
@@ -61,21 +73,21 @@ RowLayout {
             contentItem: ColumnLayout {
                 spacing: Kirigami.Units.smallSpacing
 
-                QQC.RadioButton {
-                    text: i18nc("@option:radio capture mode", "Screenshot")
+                MenuRadio {
+                    text: i18nc("@option:radio capture type", "Screenshot")
                     checked: !root.recording
                     onClicked: root.recording = false
                 }
 
-                QQC.RadioButton {
-                    text: i18nc("@option:radio capture mode", "Video Recording")
+                MenuRadio {
+                    text: i18nc("@option:radio capture type", "Video Recording")
                     checked: root.recording
                     onClicked: root.recording = true
                 }
 
-                QQC.RadioButton {
-                    text: i18nc("@option:radio capture mode", "GIF Recording")
-                    // Not implemented yet; listed so the capture modes read as one family.
+                MenuRadio {
+                    text: i18nc("@option:radio capture type", "GIF Recording")
+                    // Not implemented yet; listed so the capture types read as one family.
                     enabled: false
                 }
 
@@ -91,7 +103,28 @@ RowLayout {
                 Component {
                     id: screenshotSettings
 
-                    CaptureSettingsColumn {
+                    ColumnLayout {
+                        spacing: Kirigami.Units.smallSpacing
+
+                        Repeater {
+                            model: CaptureModeModel
+
+                            delegate: MenuRadio {
+                                required property var model
+
+                                text: model.display
+                                checked: root.captureMode === model.captureMode
+                                onClicked: root.captureMode = model.captureMode
+                            }
+                        }
+
+                        Kirigami.Separator {
+                            Layout.fillWidth: true
+                        }
+
+                        CaptureSettingsColumn {
+                            Layout.fillWidth: true
+                        }
                     }
                 }
 
@@ -104,7 +137,7 @@ RowLayout {
                         Repeater {
                             model: RecordingModeModel
 
-                            delegate: QQC.RadioButton {
+                            delegate: MenuRadio {
                                 required property var model
                                 required property int index
 

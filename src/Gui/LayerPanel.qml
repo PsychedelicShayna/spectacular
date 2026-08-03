@@ -7,6 +7,7 @@ import QtQuick.Controls as QQC
 import QtQuick.Layouts
 import io.github.psychedelicshayna.spectacular
 import org.kde.kirigami as Kirigami
+import org.kollage
 
 QQC.Pane {
     id: root
@@ -98,15 +99,56 @@ QQC.Pane {
                 height: Kirigami.Units.gridUnit * 2.5
                 highlighted: selected
                 z: reorderHandler.active ? 2 : 0
+                onClicked: {
+                    if (Qt.application.keyboardModifiers & (Qt.ControlModifier | Qt.ShiftModifier))
+                        root.document.toggleLayerSelection(layerDelegate.layerId);
+                    else
+                        root.document.selectLayer(layerDelegate.layerId);
+                    // A layer click is an object-editing action. Switch to the
+                    // selection tool so shared option routing targets the selected
+                    // wrapper rather than the previously active drawing tool.
+                    root.document.tool.type = AnnotationTool.SelectTool;
+                }
 
-                TapHandler {
-                    id: selectionHandler
 
-                    onTapped: {
-                        if (selectionHandler.point.modifiers & (Qt.ControlModifier | Qt.ShiftModifier))
-                            root.document.toggleLayerSelection(layerDelegate.layerId);
-                        else
-                            root.document.selectLayer(layerDelegate.layerId);
+                DragHandler {
+                    // Row 0 is the topmost layer; the store is ordered bottom-up.
+                    // The handler belongs to the delegate, rather than the decorative
+                    // handle, so a vertical drag beginning anywhere on a row reorders it.
+                    id: reorderHandler
+
+                    property real finalTranslationY: 0
+
+                    target: null
+                    xAxis.enabled: false
+                    cursorShape: Qt.ClosedHandCursor
+                    // The enclosing ListView also claims vertical drags. Take its grab
+                    // only after this row's drag threshold is crossed; dragging empty
+                    // ListView space therefore remains a normal flick.
+                    grabPermissions: PointerHandler.CanTakeOverFromAnything
+                    onTranslationChanged: {
+                        if (active)
+                            finalTranslationY = translation.y;
+                    }
+                    onActiveChanged: {
+                        layerList.interactive = !active;
+                        if (active) {
+                            finalTranslationY = 0;
+                            return;
+                        }
+                        if (layerList.count < 2)
+                            return;
+
+                        const rowStride = layerDelegate.height + layerList.spacing;
+                        const deltaRows = Math.round(finalTranslationY / rowStride);
+                        if (deltaRows === 0)
+                            return;
+
+                        const targetRow = Math.max(0, Math.min(layerList.count - 1,
+                                                               layerDelegate.index + deltaRows));
+                        if (targetRow !== layerDelegate.index)
+                            root.document.moveLayer(layerDelegate.layerId,
+                                                    layerList.count - targetRow - 1);
                     }
                 }
 
@@ -169,46 +211,6 @@ QQC.Pane {
                         Layout.preferredHeight: Kirigami.Units.iconSizes.small
                         opacity: reorderHandler.active ? 1 : 0.6
 
-                        DragHandler {
-                            // Row 0 is the topmost layer; the store is ordered bottom-up.
-
-                            id: reorderHandler
-
-                            property real finalTranslationY: 0
-
-                            target: null
-                            xAxis.enabled: false
-                            cursorShape: Qt.ClosedHandCursor
-                            // The enclosing ListView also claims vertical drags. Without
-                            // taking the grab the list just flicks and reordering never
-                            // starts, which is why dragging a row appeared to do nothing.
-                            grabPermissions: PointerHandler.CanTakeOverFromAnything
-                            onTranslationChanged: {
-                                if (active)
-                                    finalTranslationY = translation.y;
-
-                            }
-                            onActiveChanged: {
-                                // Keep the list still while a row is being dragged.
-                                layerList.interactive = !active;
-                                if (active) {
-                                    finalTranslationY = 0;
-                                    return ;
-                                }
-                                if (layerList.count < 2)
-                                    return ;
-
-                                const rowStride = layerDelegate.height + layerList.spacing;
-                                const deltaRows = Math.round(finalTranslationY / rowStride);
-                                if (deltaRows === 0)
-                                    return ;
-
-                                const targetRow = Math.max(0, Math.min(layerList.count - 1, layerDelegate.index + deltaRows));
-                                if (targetRow !== layerDelegate.index)
-                                    root.document.moveLayer(layerDelegate.layerId, layerList.count - targetRow - 1);
-
-                            }
-                        }
 
                     }
 

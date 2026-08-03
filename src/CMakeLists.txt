@@ -168,6 +168,7 @@ qt_target_qml_sources(spectacular
     Gui/CaptureOverlay.qml
     Gui/CaptureSettingsColumn.qml
     Gui/CaptureSplitButton.qml
+    Gui/ColourWheelPopup.qml
     Gui/CopyImageAction.qml
     Gui/CopyLocationAction.qml
     Gui/DashedOutline.qml
@@ -202,6 +203,7 @@ qt_target_qml_sources(spectacular
     Gui/ShortcutsTextBox.qml
     Gui/SizeLabel.qml
     Gui/TextContextMenuConnection.qml
+    Gui/ToolPropertiesPanel.qml
     Gui/TtToolButton.qml
     Gui/UndoRedoGroup.qml
     Gui/ViewerPage.qml

@@ -104,6 +104,8 @@ public:
     Q_INVOKABLE bool createBlankCanvas(int width, int height, const QColor &background);
     Q_INVOKABLE bool pasteImage(const QPointF &center, const QSizeF &visibleViewport);
     Q_INVOKABLE bool insertImage(const QUrl &url, const QPointF &center, const QSizeF &visibleViewport);
+    Q_INVOKABLE bool pasteEmbedded(const QPointF &center, const QSizeF &visibleViewport);
+    Q_INVOKABLE bool embedImageFile(const QUrl &url, const QPointF &center, const QSizeF &visibleViewport);
     Q_INVOKABLE bool closeSession(int index, bool discard = false);
     Q_INVOKABLE bool openSelectedHistory();
 
@@ -175,6 +177,7 @@ private:
     static QUrl canonicalSaveUrl(const QUrl &url);
     bool saveDestinationAllowed(const QUrl &url, const DocumentSession *session);
     bool insertImage(const QImage &image, const QPointF &center, const QSizeF &visibleViewport);
+    bool embedImage(const QImage &image, const QPointF &center, const QSizeF &visibleViewport);
     DocumentSession *appendSession(DocumentSession::DocumentOrigin origin,
                                    std::unique_ptr<AnnotationDocument> document,
                                    const QUrl &sourceUrl = {},
