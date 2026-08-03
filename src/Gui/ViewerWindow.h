@@ -32,6 +32,11 @@ public:
 
     static ViewerWindow *instance();
 
+    Mode mode() const
+    {
+        return m_mode;
+    }
+
     Q_INVOKABLE void startDrag();
 
 protected:

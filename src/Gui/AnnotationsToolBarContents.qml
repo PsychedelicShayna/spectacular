@@ -108,10 +108,8 @@ ButtonGrid {
             text: i18nc("@action:intoolbar no tool, to allow dragging", "None")
             icon.name: "transform-browse"
             onClicked: root.tool.type = AnnotationTool.NoTool
-            // Setting checked in onCompleted so clicking the crop tool doesn't check this instead.
-            Component.onCompleted: {
-                checked = root.toolType === AnnotationTool.NoTool
-            }
+            // Crop represents NoTool during fullscreen captures.
+            checked: root.toolType === AnnotationTool.NoTool && !root.isFullscreenCapture
         }
     }
     ToolButton {

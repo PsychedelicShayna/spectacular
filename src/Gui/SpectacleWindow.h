@@ -50,11 +50,24 @@ public:
     static void setVisibilityForAll(QWindow::Visibility visibility);
 
     /**
+     * Set the visibility of the capture overlay windows only, leaving any viewer window alone.
+     * Used by the capture flow so the viewer can stay put while an overlay is up.
+     */
+    static void setVisibilityForCaptureWindows(QWindow::Visibility visibility);
+
+    /**
      * For all SpectacleWindows created in SpectacleCore, set the title based on the chosen preset.
      * The `fileName` parameter is used for the Saved and Modified presets.
      * This will not work until the windows are fully initialized in SpectacleCore.
      */
     static void setTitleForAll(TitlePreset preset, const QString &fileName = {});
+
+    /**
+     * Set the title of capture overlay windows only, leaving any viewer window alone.
+     * The `fileName` parameter is used for the Saved and Modified presets.
+     * This does not affect the viewer's previous-title restoration bookkeeping.
+     */
+    static void setTitleForCaptureWindows(TitlePreset preset, const QString &fileName = {});
 
     /**
      * Close all SpectacleWindows.
@@ -112,6 +125,10 @@ protected:
     void keyReleaseEvent(QKeyEvent *event) override;
     bool event(QEvent *) override;
 
+private:
+    static void setTitleForWindows(const QList<SpectacleWindow *> &windows, TitlePreset preset, const QString &fileName, bool updateBookkeeping);
+
+protected:
     static QList<SpectacleWindow *> s_spectacleWindowInstances;
     static bool s_synchronizingVisibility;
     static bool s_synchronizingTitle;

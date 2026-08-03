@@ -197,6 +197,7 @@ private:
     QQmlEngine *getQmlEngine();
     void initCaptureWindows(CaptureWindow::Mode mode);
     void initViewerWindow(ViewerWindow::Mode mode);
+    void deleteCaptureWindows();
     void deleteWindows();
     void unityLauncherUpdate(const QVariantMap &properties) const;
     void setCurrentVideo(const QUrl &currentVideo);

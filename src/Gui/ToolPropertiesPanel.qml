@@ -31,14 +31,20 @@ QQC.Pane {
 
     function commitSelectionLater() {
         if (useSelectionOptions)
-            commitChangesTimer.restart();
+            scheduleSelectionCommit();
+    }
+
+    function scheduleSelectionCommit() {
+        commitChangesTimer.scheduledDocument = document;
+        commitChangesTimer.scheduledSelectedItem = selectedItem;
+        commitChangesTimer.restart();
     }
 
     function setStrokeWidth(value) {
         if (useSelectionOptions) {
             if (selectedItem.strokeWidth !== value) {
                 selectedItem.strokeWidth = value;
-                commitChangesTimer.restart();
+                scheduleSelectionCommit();
             }
         } else {
             tool.strokeWidth = value;
@@ -49,7 +55,7 @@ QQC.Pane {
         if (useSelectionOptions) {
             if (selectedItem.strength !== value) {
                 selectedItem.strength = value;
-                commitChangesTimer.restart();
+                scheduleSelectionCommit();
             }
         } else {
             tool.strength = value;
@@ -65,7 +71,7 @@ QQC.Pane {
         updatedFont.pointSize = value;
         if (useSelectionOptions) {
             selectedItem.font = updatedFont;
-            commitChangesTimer.restart();
+            scheduleSelectionCommit();
         } else {
             tool.font = updatedFont;
         }
@@ -75,7 +81,7 @@ QQC.Pane {
         if (useSelectionOptions) {
             if (selectedItem.number !== value) {
                 selectedItem.number = value;
-                commitChangesTimer.restart();
+                scheduleSelectionCommit();
             }
         } else {
             tool.number = value;
@@ -101,14 +107,37 @@ QQC.Pane {
 
     Timer {
         id: commitChangesTimer
+        property AnnotationDocument scheduledDocument: null
+        property SelectedItemWrapper scheduledSelectedItem: null
         interval: 250
-        onTriggered: root.selectedItem.commitChanges()
+        onTriggered: {
+            if (scheduledDocument === root.document && scheduledSelectedItem === root.selectedItem)
+                scheduledSelectedItem.commitChanges();
+            scheduledDocument = null;
+            scheduledSelectedItem = null;
+        }
     }
 
     Connections {
         target: root.document
         function onSelectedItemWrapperChanged() {
             commitChangesTimer.stop();
+        }
+    }
+
+    Connections {
+        target: root
+        function onDocumentChanged() {
+            if (commitChangesTimer.running
+                    && commitChangesTimer.scheduledDocument
+                    && commitChangesTimer.scheduledSelectedItem) {
+                commitChangesTimer.scheduledSelectedItem.commitChanges();
+            }
+            commitChangesTimer.stop();
+            commitChangesTimer.scheduledDocument = null;
+            commitChangesTimer.scheduledSelectedItem = null;
+            if (toolPropertiesScrollView.contentItem)
+                toolPropertiesScrollView.contentItem.contentY = 0;
         }
     }
 
@@ -148,6 +177,7 @@ QQC.Pane {
         }
 
         QQC.ScrollView {
+            id: toolPropertiesScrollView
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true

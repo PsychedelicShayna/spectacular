@@ -12,11 +12,16 @@
 #include "SpectacleCore.h"
 
 #include <KWaylandExtras>
+#include <KWindowSystem>
 
 #include <QApplication>
 #include <QClipboard>
 #include <QScreen>
 #include <QShortcut>
+#if WITH_X11
+#include <private/qtx11extras_p.h>
+#include <xcb/xcb.h>
+#endif
 
 using namespace Qt::StringLiterals;
 
@@ -37,12 +42,18 @@ CaptureWindow::CaptureWindow(Mode mode, QScreen *screen, QQmlEngine *engine, QWi
 
     m_context->setContextObject(this); // Must be before QML is initialized
 
-    setFlags({
+    Qt::WindowFlags windowFlags = {
         Qt::Window, // the default window flag
         Qt::FramelessWindowHint,
         Qt::NoDropShadowWindowHint,
         Qt::MaximizeUsingFullscreenGeometryHint // also use the areas where system UIs are
-    });
+    };
+#if WITH_X11
+    if (KWindowSystem::isPlatformX11()) {
+        windowFlags |= Qt::BypassWindowManagerHint;
+    }
+#endif
+    setFlags(windowFlags);
 
     setWindowStates(Qt::WindowFullScreen);
 
@@ -164,6 +175,16 @@ void CaptureWindow::copyLocation()
 void CaptureWindow::exposeEvent(QExposeEvent *event)
 {
     SpectacleWindow::exposeEvent(event);
+    if (isExposed()) {
+        syncGeometryWithScreen();
+        requestActivate();
+#if WITH_X11
+        if (KWindowSystem::isPlatformX11()) {
+            xcb_set_input_focus(QX11Info::connection(), XCB_INPUT_FOCUS_POINTER_ROOT, winId(), XCB_TIME_CURRENT_TIME);
+            xcb_flush(QX11Info::connection());
+        }
+#endif
+    }
     // Work around release events being ignored when setting WindowTransparentForInput.
     // With WindowTransparentForInput, input device events are filtered by the
     // QPlatformWindow. You can still send synthetic input events.
@@ -214,6 +235,12 @@ void CaptureWindow::showEvent(QShowEvent *event)
     SpectacleWindow::showEvent(event);
     syncGeometryWithScreen();
     requestActivate();
+#if WITH_X11
+    if (KWindowSystem::isPlatformX11()) {
+        xcb_set_input_focus(QX11Info::connection(), XCB_INPUT_FOCUS_POINTER_ROOT, winId(), XCB_TIME_CURRENT_TIME);
+        xcb_flush(QX11Info::connection());
+    }
+#endif
 }
 
 void CaptureWindow::syncGeometryWithScreen()
@@ -227,8 +254,8 @@ void CaptureWindow::syncGeometryWithScreen()
     // Set minimum size to ensure the window always covers the area it is meant to.
     setMinimumSize(screenRect.size());
     setMaximumSize(screenRect.size());
-    setGeometry(screenRect);
     setScreen(m_screenToFollow);
+    setGeometry(screenRect);
 }
 
 #include "moc_CaptureWindow.cpp"

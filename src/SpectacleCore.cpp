@@ -112,7 +112,7 @@ SpectacleCore::SpectacleCore(QObject *parent)
         unityLauncherUpdate({{u"progress"_s, value.toReal()}});
         const auto windows = SpectacleWindow::instances();
         if (m_delayAnimation->state() != State::Stopped && !windows.isEmpty()) {
-            if (captureTimeRemaining() <= 500 && windows.constFirst()->isVisible()) {
+            if (Settings::hideWindowDuringCapture() && captureTimeRemaining() <= 500 && windows.constFirst()->isVisible()) {
                 SpectacleWindow::setVisibilityForAll(QWindow::Hidden);
             }
             SpectacleWindow::setTitleForAll(SpectacleWindow::Timer);
@@ -146,7 +146,7 @@ SpectacleCore::SpectacleCore(QObject *parent)
             m_returnToViewer = m_startMode == StartMode::Gui;
             if (m_videoMode) {
                 const auto captureWindows = CaptureWindow::instances();
-                SpectacleWindow::setVisibilityForAll(QWindow::Hidden);
+                SpectacleWindow::setVisibilityForCaptureWindows(QWindow::Hidden);
                 for (auto captureWindow : captureWindows) {
                     // Destroy the QPlatformWindow so we can change the window behavior.
                     // The QPlatformWindow will be recreated when the window is shown again.
@@ -165,7 +165,7 @@ SpectacleCore::SpectacleCore(QObject *parent)
                         window->setScreen(captureWindow->screenToFollow());
                     }
                 }
-                SpectacleWindow::setVisibilityForAll(QWindow::FullScreen);
+                SpectacleWindow::setVisibilityForCaptureWindows(QWindow::FullScreen);
                 // deleteWindows();
                 // showViewerIfGuiMode(true);
                 bool includePointer = m_cliOptions[CommandLineOptions::Pointer];
@@ -179,8 +179,8 @@ SpectacleCore::SpectacleCore(QObject *parent)
                     showErrorMessage(i18nc("@info", "There is no pending screenshot to accept."));
                     return;
                 }
-                SpectacleWindow::setVisibilityForAll(QWindow::Hidden);
-                deleteWindows();
+                SpectacleWindow::setVisibilityForCaptureWindows(QWindow::Hidden);
+                deleteCaptureWindows();
                 m_pendingDocument->cropCanvas(rect);
                 auto document = std::move(m_pendingDocument);
                 const auto timestamp = QDateTime::currentDateTime();
@@ -242,8 +242,8 @@ SpectacleCore::SpectacleCore(QObject *parent)
         setExportImage(image);
         ExportManager::instance()->updateTimestamp();
         initCaptureWindows(CaptureWindow::Image);
-        SpectacleWindow::setTitleForAll(SpectacleWindow::Unsaved);
-        SpectacleWindow::setVisibilityForAll(QWindow::FullScreen);
+        SpectacleWindow::setTitleForCaptureWindows(SpectacleWindow::Unsaved);
+        SpectacleWindow::setVisibilityForCaptureWindows(QWindow::FullScreen);
         // SelectionEditor::reset has to be delayed until after all the DPRs are correct on Wayland.
         connect(m_captureWindows.front().get(),
                 &CaptureWindow::allExposed, //
@@ -294,7 +294,9 @@ SpectacleCore::SpectacleCore(QObject *parent)
             }
             qWarning().noquote() << message;
             auto viewer = ViewerWindow::instance();
-            viewer->setVisible(true);
+            SpectacleWindow::setTitleForAll(SpectacleWindow::Previous);
+            viewer->unminimize();
+            viewer->requestActivate();
             InlineMessageModel::instance()->push(InlineMessageModel::Error, uiMessage);
             return;
         }
@@ -313,17 +315,16 @@ SpectacleCore::SpectacleCore(QObject *parent)
             Q_EMIT allDone();
             return;
         }
+        deleteCaptureWindows();
         SpectacleWindow::setTitleForAll(SpectacleWindow::Previous);
-        const auto windows = SpectacleWindow::instances();
-        if (windows.empty()) {
+        auto viewer = ViewerWindow::instance();
+        if (!viewer) {
             setHistoryVisible(!m_currentSession);
             initViewerWindow(ViewerWindow::Viewer);
-            ViewerWindow::instance()->setVisible(true);
-            return;
+            viewer = ViewerWindow::instance();
         }
-        for (auto w : windows) {
-            w->setVisible(true);
-        }
+        viewer->unminimize();
+        viewer->requestActivate();
     });
 
     auto videoPlatform = m_videoPlatform.get();
@@ -487,8 +488,9 @@ SpectacleCore::SpectacleCore(QObject *parent)
     });
     connect(videoPlatform, &VideoPlatform::regionRequested, this, [this] {
         initCaptureWindows(CaptureWindow::Video);
+        // Video capture initialization deletes every window, so only capture windows exist here.
         SpectacleWindow::setTitleForAll(SpectacleWindow::Unsaved);
-        SpectacleWindow::setVisibilityForAll(QWindow::FullScreen);
+        SpectacleWindow::setVisibilityForCaptureWindows(QWindow::FullScreen);
         // SelectionEditor::reset has to be delayed until after all the DPRs are correct on Wayland.
         connect(m_captureWindows.front().get(),
                 &CaptureWindow::allExposed, //
@@ -1617,7 +1619,7 @@ void SpectacleCore::activate(const QStringList &arguments, const QString &workin
                     window = ViewerWindow::instance();
                 }
                 if (isCaptureWindow) {
-                    SpectacleWindow::setVisibilityForAll(QWindow::FullScreen);
+                    SpectacleWindow::setVisibilityForCaptureWindows(QWindow::FullScreen);
                 } else {
                     // Unminimize the window.
                     window->unminimize();
@@ -1641,6 +1643,7 @@ void SpectacleCore::activate(const QStringList &arguments, const QString &workin
 
 void SpectacleCore::takeNewScreenshot(ImagePlatform::GrabMode grabMode, int timeout, bool includePointer, bool includeDecorations, bool includeWindowShadow)
 {
+    InlineMessageModel::instance()->clear();
     if (m_cliOptions[CommandLineOptions::EditExisting]) {
         // Clear when a new screenshot is taken to avoid overwriting
         // the existing file with a completely unrelated image.
@@ -1657,7 +1660,9 @@ void SpectacleCore::takeNewScreenshot(ImagePlatform::GrabMode grabMode, int time
 
     if ((timeout < 0 || !m_imagePlatform->supportedShutterModes().testFlag(ImagePlatform::Immediate))
         && m_imagePlatform->supportedShutterModes().testFlag(ImagePlatform::OnClick)) {
-        SpectacleWindow::setVisibilityForAll(QWindow::Hidden);
+        if (Settings::hideWindowDuringCapture()) {
+            SpectacleWindow::setVisibilityForAll(QWindow::Hidden);
+        }
         m_imagePlatform->doGrab(ImagePlatform::ShutterMode::OnClick, m_lastGrabMode, m_lastIncludePointer, m_lastIncludeDecorations, m_lastIncludeShadow);
         return;
     }
@@ -1682,7 +1687,9 @@ void SpectacleCore::takeNewScreenshot(ImagePlatform::GrabMode grabMode, int time
 #endif
 
     if (noDelay) {
-        SpectacleWindow::setVisibilityForAll(QWindow::Hidden);
+        if (Settings::hideWindowDuringCapture()) {
+            SpectacleWindow::setVisibilityForAll(QWindow::Hidden);
+        }
         QTimer::singleShot(timeout, this, [this]() {
             m_imagePlatform->doGrab(ImagePlatform::ShutterMode::Immediate, m_lastGrabMode, m_lastIncludePointer, m_lastIncludeDecorations, m_lastIncludeShadow);
         });
@@ -1692,9 +1699,11 @@ void SpectacleCore::takeNewScreenshot(ImagePlatform::GrabMode grabMode, int time
     m_delayAnimation->setDuration(timeout);
     m_delayAnimation->start();
 
-    // skip minimize animation.
-    SpectacleWindow::setVisibilityForAll(QWindow::Hidden);
-    SpectacleWindow::setVisibilityForAll(QWindow::Minimized);
+    if (Settings::hideWindowDuringCapture()) {
+        // skip minimize animation.
+        SpectacleWindow::setVisibilityForAll(QWindow::Hidden);
+        SpectacleWindow::setVisibilityForAll(QWindow::Minimized);
+    }
 }
 
 void SpectacleCore::takeNewScreenshot(int captureMode, int timeout, bool includePointer, bool includeDecorations, bool includeShadow)
@@ -1717,6 +1726,10 @@ void SpectacleCore::cancelScreenshot()
     m_delayAnimation->stop();
     if (currentTime > 0) {
         SpectacleWindow::setTitleForAll(SpectacleWindow::Previous);
+        if (auto viewer = ViewerWindow::instance()) {
+            viewer->unminimize();
+            viewer->requestActivate();
+        }
         return;
     }
 
@@ -1724,13 +1737,17 @@ void SpectacleCore::cancelScreenshot()
         m_pendingDocument.reset();
         Q_EMIT currentSessionChanged();
     }
-    if (!ViewerWindow::instance()) {
+
+    auto viewer = ViewerWindow::instance();
+    if (!viewer) {
         setHistoryVisible(!m_currentSession);
         initViewerWindow(ViewerWindow::Viewer);
-        ViewerWindow::instance()->setVisible(true);
-    } else {
-        Q_EMIT allDone();
+        viewer = ViewerWindow::instance();
+    } else if (!m_captureWindows.empty()) {
+        deleteCaptureWindows();
     }
+    viewer->unminimize();
+    viewer->requestActivate();
 }
 
 void SpectacleCore::showErrorMessage(const QString &message)
@@ -1751,7 +1768,10 @@ void SpectacleCore::showViewerIfGuiMode(bool minimized)
     if (minimized) {
         ViewerWindow::instance()->showMinimized();
     } else {
-        ViewerWindow::instance()->setVisible(true);
+        // The viewer is reused across captures, so it may still carry the
+        // minimized state the opt-in hide-during-capture path left behind.
+        ViewerWindow::instance()->unminimize();
+        ViewerWindow::instance()->requestActivate();
     }
 }
 
@@ -1976,7 +1996,12 @@ QQmlEngine *SpectacleCore::getQmlEngine()
 
 void SpectacleCore::initCaptureWindows(CaptureWindow::Mode mode)
 {
-    deleteWindows();
+    if (mode == CaptureWindow::Video) {
+        // A surviving viewer window would end up inside the recording.
+        deleteWindows();
+    } else {
+        deleteCaptureWindows();
+    }
 
     // Allow the window to be transparent. Used for video recording UI.
     // It has to be set before creating the window.
@@ -2000,12 +2025,24 @@ void SpectacleCore::initViewerWindow(ViewerWindow::Mode mode)
     // always switch to gui mode when a viewer window is used.
     m_startMode = SpectacleCore::StartMode::Gui;
     m_returnToViewer = true;
-    deleteWindows();
+    deleteCaptureWindows();
+
+    // Reuse a viewer that is already up. Recreating it makes the window manager
+    // re-place the new window, which loses the position the user put it in.
+    if (m_viewerWindow && m_viewerWindow->mode() == mode) {
+        return;
+    }
+    m_viewerWindow.reset();
 
     // Transparency isn't needed for this window.
     QQuickWindow::setDefaultAlphaBuffer(false);
 
     m_viewerWindow = ViewerWindow::makeUnique(mode, getQmlEngine());
+}
+
+void SpectacleCore::deleteCaptureWindows()
+{
+    m_captureWindows.clear();
 }
 
 void SpectacleCore::deleteWindows()
@@ -2027,7 +2064,7 @@ void SpectacleCore::startRecording(VideoPlatform::RecordingMode mode, bool withP
         return;
     }
     if (!CaptureWindow::instances().empty()) {
-        SpectacleWindow::setVisibilityForAll(QWindow::Hidden);
+        SpectacleWindow::setVisibilityForCaptureWindows(QWindow::Hidden);
         if (mode != VideoPlatform::Region) {
             m_returnToViewer = true;
         }

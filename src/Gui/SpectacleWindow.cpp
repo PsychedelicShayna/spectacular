@@ -10,6 +10,7 @@
 
 #include "ExportManager.h"
 #include "Geometry.h"
+#include "Gui/CaptureWindow.h"
 #include "Gui/ExportMenu.h"
 #include "Gui/HelpMenu.h"
 #include "Gui/OptionsMenu.h"
@@ -90,9 +91,38 @@ void SpectacleWindow::setVisibilityForAll(QWindow::Visibility visibility)
     s_synchronizingVisibility = false;
 }
 
+void SpectacleWindow::setVisibilityForCaptureWindows(QWindow::Visibility visibility)
+{
+    const auto captureWindows = CaptureWindow::instances();
+    if (s_synchronizingVisibility || captureWindows.isEmpty()) {
+        return;
+    }
+    s_synchronizingVisibility = true;
+    for (auto window : captureWindows) {
+        window->setVisibility(visibility);
+    }
+    s_synchronizingVisibility = false;
+}
+
 void SpectacleWindow::setTitleForAll(TitlePreset preset, const QString &fileName)
 {
-    if (s_synchronizingTitle || s_spectacleWindowInstances.isEmpty()) {
+    setTitleForWindows(s_spectacleWindowInstances, preset, fileName, true);
+}
+
+void SpectacleWindow::setTitleForCaptureWindows(TitlePreset preset, const QString &fileName)
+{
+    const auto captureWindows = CaptureWindow::instances();
+    QList<SpectacleWindow *> windows;
+    windows.reserve(captureWindows.size());
+    for (auto window : captureWindows) {
+        windows.append(window);
+    }
+    setTitleForWindows(windows, preset, fileName, false);
+}
+
+void SpectacleWindow::setTitleForWindows(const QList<SpectacleWindow *> &windows, TitlePreset preset, const QString &fileName, bool updateBookkeeping)
+{
+    if (s_synchronizingTitle || windows.isEmpty()) {
         return;
     }
     s_synchronizingTitle = true;
@@ -100,12 +130,14 @@ void SpectacleWindow::setTitleForAll(TitlePreset preset, const QString &fileName
     QString newTitle = titlePresetString(preset, fileName);
 
     if (!newTitle.isEmpty()) {
-        if (s_lastTitlePreset != TitlePreset::Timer) {
-            s_previousTitle = s_spectacleWindowInstances.constFirst()->title();
+        if (updateBookkeeping) {
+            if (s_lastTitlePreset != TitlePreset::Timer) {
+                s_previousTitle = windows.constFirst()->title();
+            }
+            s_lastTitlePreset = preset;
         }
-        s_lastTitlePreset = preset;
 
-        for (auto window : std::as_const(s_spectacleWindowInstances)) {
+        for (auto window : windows) {
             window->setTitle(newTitle);
         }
     }

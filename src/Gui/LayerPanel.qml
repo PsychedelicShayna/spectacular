@@ -34,6 +34,13 @@ QQC.Pane {
         target: root.document
     }
 
+    Connections {
+        target: root
+        function onDocumentChanged() {
+            layerList.positionViewAtBeginning();
+        }
+    }
+
     contentItem: ColumnLayout {
         spacing: Kirigami.Units.smallSpacing
 
@@ -72,6 +79,7 @@ QQC.Pane {
             clip: true
             spacing: Kirigami.Units.smallSpacing
             model: root.document.layerModel
+            onModelChanged: positionViewAtBeginning()
 
             Kirigami.PlaceholderMessage {
                 anchors.centerIn: parent
