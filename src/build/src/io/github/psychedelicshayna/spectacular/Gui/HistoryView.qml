@@ -42,19 +42,7 @@ QQC.Pane {
             cellHeight: thumbnailHeight
             onCurrentIndexChanged: SpectacleCore.history.currentIndex = currentIndex
 
-            WheelHandler {
-                target: null
-                onWheel: event => {
-                    if (event.angleDelta.y === 0 || SpectacleCore.history.count === 0)
-                        return;
-
-                    const direction = event.angleDelta.y < 0 ? 1 : -1;
-                    const nextIndex = Math.max(0, Math.min(SpectacleCore.history.count - 1,
-                                                           historyGrid.currentIndex + direction));
-                    historyGrid.currentIndex = nextIndex;
-                    historyGrid.positionViewAtIndex(nextIndex, GridView.Contain);
-                }
-            }
+            // The wheel scrolls, as it does in every other grid. Selection is a click.
 
             delegate: Item {
                 id: delegateRoot
@@ -87,6 +75,18 @@ QQC.Pane {
                         ? delegateRoot.historyUrl.toString()
                         : i18nc("@info:tooltip", "File unavailable")
 
+
+                    // AbstractButton draws no background of its own, so selection and
+                    // hover would otherwise be completely invisible.
+                    background: Rectangle {
+                        radius: Kirigami.Units.smallSpacing
+                        color: thumbnailButton.checked ? Kirigami.Theme.highlightColor
+                             : thumbnailButton.hovered ? Kirigami.Theme.hoverColor
+                             : "transparent"
+                        opacity: thumbnailButton.checked ? 0.35 : 0.25
+                        border.width: thumbnailButton.checked ? 1 : 0
+                        border.color: Kirigami.Theme.highlightColor
+                    }
                     DragHandler {
                         target: null
                         enabled: delegateRoot.historyAvailable

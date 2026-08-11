@@ -1,10 +1,10 @@
-Start testing: Aug 11 04:22 -03
+Start testing: Aug 11 04:48 -03
 ----------------------------------------------------------
 1/5 Testing: filename_test
 1/5 Test: filename_test
 Command: "/home/shayna/source/github/PsychedelicShayna/spectacular/src/build/bin/filename_test"
 Directory: /home/shayna/source/github/PsychedelicShayna/spectacular/src/build/tests
-"filename_test" start time: Aug 11 04:22 -03
+"filename_test" start time: Aug 11 04:48 -03
 Output:
 ----------------------------------------------------------
 ********* Start testing of FilenameTest *********
@@ -26,7 +26,7 @@ Totals: 7 passed, 0 failed, 0 skipped, 0 blacklisted, 13ms
 Test time =   0.04 sec
 ----------------------------------------------------------
 Test Passed.
-"filename_test" end time: Aug 11 04:22 -03
+"filename_test" end time: Aug 11 04:48 -03
 "filename_test" time elapsed: 00:00:00
 ----------------------------------------------------------
 
@@ -34,7 +34,7 @@ Test Passed.
 2/5 Test: document_session_test
 Command: "/home/shayna/source/github/PsychedelicShayna/spectacular/src/build/bin/document_session_test"
 Directory: /home/shayna/source/github/PsychedelicShayna/spectacular/src/build/tests
-"document_session_test" start time: Aug 11 04:22 -03
+"document_session_test" start time: Aug 11 04:48 -03
 Output:
 ----------------------------------------------------------
 ********* Start testing of DocumentSessionTest *********
@@ -56,7 +56,7 @@ Totals: 11 passed, 0 failed, 0 skipped, 0 blacklisted, 1ms
 Test time =   0.02 sec
 ----------------------------------------------------------
 Test Passed.
-"document_session_test" end time: Aug 11 04:22 -03
+"document_session_test" end time: Aug 11 04:48 -03
 "document_session_test" time elapsed: 00:00:00
 ----------------------------------------------------------
 
@@ -64,7 +64,7 @@ Test Passed.
 3/5 Test: capture_scope_test
 Command: "/home/shayna/source/github/PsychedelicShayna/spectacular/src/build/bin/capture_scope_test"
 Directory: /home/shayna/source/github/PsychedelicShayna/spectacular/src/build/tests
-"capture_scope_test" start time: Aug 11 04:22 -03
+"capture_scope_test" start time: Aug 11 04:48 -03
 Output:
 ----------------------------------------------------------
 ********* Start testing of CaptureScopeTest *********
@@ -86,7 +86,7 @@ Totals: 11 passed, 0 failed, 0 skipped, 0 blacklisted, 0ms
 Test time =   0.00 sec
 ----------------------------------------------------------
 Test Passed.
-"capture_scope_test" end time: Aug 11 04:22 -03
+"capture_scope_test" end time: Aug 11 04:48 -03
 "capture_scope_test" time elapsed: 00:00:00
 ----------------------------------------------------------
 
@@ -94,7 +94,7 @@ Test Passed.
 4/5 Test: history_store_test
 Command: "/home/shayna/source/github/PsychedelicShayna/spectacular/src/build/bin/history_store_test"
 Directory: /home/shayna/source/github/PsychedelicShayna/spectacular/src/build/tests
-"history_store_test" start time: Aug 11 04:22 -03
+"history_store_test" start time: Aug 11 04:48 -03
 Output:
 ----------------------------------------------------------
 ********* Start testing of HistoryStoreTest *********
@@ -121,7 +121,7 @@ Totals: 8 passed, 0 failed, 0 skipped, 0 blacklisted, 2ms
 Test time =   0.01 sec
 ----------------------------------------------------------
 Test Passed.
-"history_store_test" end time: Aug 11 04:22 -03
+"history_store_test" end time: Aug 11 04:48 -03
 "history_store_test" time elapsed: 00:00:00
 ----------------------------------------------------------
 
@@ -129,7 +129,7 @@ Test Passed.
 5/5 Test: export_hooks_test
 Command: "/home/shayna/source/github/PsychedelicShayna/spectacular/src/build/bin/export_hooks_test"
 Directory: /home/shayna/source/github/PsychedelicShayna/spectacular/src/build/tests
-"export_hooks_test" start time: Aug 11 04:22 -03
+"export_hooks_test" start time: Aug 11 04:48 -03
 Output:
 ----------------------------------------------------------
 ********* Start testing of ExportHooksTest *********
@@ -146,14 +146,14 @@ PASS   : ExportHooksTest::missingProgramReportsStartFailure()
 QWARN  : ExportHooksTest::nonZeroExitReportsCodeAndStandardError() kf.i18n: KLocalizedString: Domain is not set for this string, translation will not work. Please see https://api.kde.org/frameworks/ki18n/html/prg_guide.html msgid: "Export hook \xE2\x80\x9C%1\xE2\x80\x9D failed with exit code %2: %3" msgid_plural: "" msgctxt: "@info"
 PASS   : ExportHooksTest::nonZeroExitReportsCodeAndStandardError()
 PASS   : ExportHooksTest::cleanupTestCase()
-Totals: 10 passed, 0 failed, 0 skipped, 0 blacklisted, 1952ms
+Totals: 10 passed, 0 failed, 0 skipped, 0 blacklisted, 2105ms
 ********* Finished testing of ExportHooksTest *********
 <end of output>
-Test time =   2.04 sec
+Test time =   2.20 sec
 ----------------------------------------------------------
 Test Passed.
-"export_hooks_test" end time: Aug 11 04:22 -03
+"export_hooks_test" end time: Aug 11 04:48 -03
 "export_hooks_test" time elapsed: 00:00:02
 ----------------------------------------------------------
 
-End testing: Aug 11 04:22 -03
+End testing: Aug 11 04:48 -03

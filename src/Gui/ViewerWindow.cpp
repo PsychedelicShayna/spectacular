@@ -212,6 +212,38 @@ void ViewerWindow::startDrag()
     dragHandler->exec(Qt::CopyAction);
 }
 
+void ViewerWindow::startHistoryDrag(const QUrl &url)
+{
+    if (m_mode == Dialog || !url.isValid() || !url.isLocalFile()) {
+        return;
+    }
+
+    const QString path = url.toLocalFile();
+    if (!QFile::exists(path)) {
+        return;
+    }
+
+    auto mimeData = new QMimeData;
+    mimeData->setUrls(QList<QUrl>{url});
+
+    // Drop targets that want pixels rather than a path still get them, matching what a
+    // drag from the canvas offers.
+    const QImage image(path);
+    if (!image.isNull()) {
+        mimeData->setImageData(image);
+    }
+    mimeData->setData(u"application/x-kde-suggestedfilename"_s, QFile::encodeName(url.fileName()));
+    KUrlMimeData::exportUrlsToPortal(mimeData);
+
+    auto dragHandler = new QDrag(this);
+    dragHandler->setMimeData(mimeData);
+    if (!image.isNull()) {
+        const QPixmap pixmap = QPixmap::fromImage(image);
+        dragHandler->setPixmap(image.width() > 256 || image.height() > 256 ? pixmap.scaled(256, 256, Qt::KeepAspectRatio, Qt::SmoothTransformation) : pixmap);
+    }
+    dragHandler->exec(Qt::CopyAction);
+}
+
 bool ViewerWindow::event(QEvent *event)
 {
     if (event->type() == QEvent::ApplicationPaletteChange) {

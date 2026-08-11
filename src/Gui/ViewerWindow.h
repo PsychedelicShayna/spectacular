@@ -39,6 +39,10 @@ public:
 
     Q_INVOKABLE void startDrag();
 
+    // Dragging a history thumbnail must carry that file, not whatever the canvas
+    // currently holds.
+    Q_INVOKABLE void startHistoryDrag(const QUrl &url);
+
 protected:
     bool event(QEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;

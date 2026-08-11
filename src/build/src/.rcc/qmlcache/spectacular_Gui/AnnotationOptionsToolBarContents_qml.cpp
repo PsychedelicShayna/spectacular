@@ -3870,6 +3870,360 @@ extern const QQmlPrivate::AOTCompiledFunction aotBuiltFunctions[] = {
          }
          return;
      }},
+    {33,
+     1,
+     [](QV4::ExecutableCompilationUnit *contextUnit, QMetaType *argTypes) {
+         struct {
+             QV4::ExecutableCompilationUnit *compilationUnit;
+         } c{contextUnit};
+         const auto *aotContext = &c;
+         Q_UNUSED(aotContext);
+         argTypes[0] = QMetaType();
+         argTypes[1] = []() {
+             static const auto t = QMetaType::fromName("QQuickMouseEvent*");
+             return t;
+         }();
+     },
+     [](const QQmlPrivate::AOTCompiledContext *aotContext, void **argv) {
+         Q_UNUSED(aotContext)
+         Q_UNUSED(argv)
+         // expression for onClicked at line 85, column 17
+         struct Storage : QQmlPrivate::AOTTrackedLocalsStorage {
+             Storage(const QQmlPrivate::AOTCompiledContext *ctxt, void **a)
+                 : aotContext(ctxt)
+                 , argv(a)
+             {
+             }
+             void markObjects(QV4::MarkStack *markStack) const final
+             {
+                 Q_UNUSED(markStack);
+                 aotContext->mark(v2_1, markStack);
+                 aotContext->mark(v2_11, markStack);
+                 aotContext->mark(v2_13, markStack);
+                 aotContext->mark(v2_19, markStack);
+                 aotContext->mark(v2_21, markStack);
+                 aotContext->mark(v2_27, markStack);
+                 aotContext->mark(v2_29, markStack);
+                 aotContext->mark(v2_3, markStack);
+                 aotContext->mark(v2_38, markStack);
+                 aotContext->mark(v2_7, markStack);
+             }
+             const QQmlPrivate::AOTCompiledContext *aotContext;
+             void **argv;
+             QObject *v2_1 = nullptr;
+             QObject *v2_11 = nullptr;
+             QObject *v2_19 = nullptr;
+             QObject *v2_27 = nullptr;
+             QObject *v2_3 = nullptr;
+             QObject *v2_7 = nullptr;
+             QVariant v2_13;
+             QVariant v2_21;
+             QVariant v2_29;
+             QVariant v2_38;
+             double v14_35;
+             double v2_15;
+             double v2_23;
+             double v2_31;
+         };
+         Storage s(aotContext, argv);
+         aotContext->setLocals(&s);
+         // generate_CreateCallContext
+         {
+             {
+             }
+// generate_LoadQmlContextPropertyLookup
+#ifndef QT_NO_DEBUG
+             aotContext->setInstructionPointer(3);
+#endif
+             while (!aotContext->loadContextIdLookup(99, &s.v2_1)) {
+#ifdef QT_NO_DEBUG
+                 aotContext->setInstructionPointer(3);
+#endif
+                 aotContext->initLoadContextIdLookup(99);
+                 if (aotContext->engine->hasError()) {
+                     aotContext->setReturnValueUndefined();
+                     return;
+                 }
+             }
+             {
+             }
+// generate_GetLookup
+#ifndef QT_NO_DEBUG
+             aotContext->setInstructionPointer(5);
+#endif
+             while (!aotContext->getObjectLookup(100, s.v2_1, &s.v2_3)) {
+#ifdef QT_NO_DEBUG
+                 aotContext->setInstructionPointer(5);
+#endif
+                 aotContext->initGetObjectLookup(100, s.v2_1);
+                 if (aotContext->engine->hasError()) {
+                     aotContext->setReturnValueUndefined();
+                     return;
+                 }
+             }
+             {
+             }
+             // generate_StoreReg
+             {
+             }
+// generate_LoadQmlContextPropertyLookup
+#ifndef QT_NO_DEBUG
+             aotContext->setInstructionPointer(9);
+#endif
+             while (!aotContext->loadSingletonLookup(101, &s.v2_7)) {
+#ifdef QT_NO_DEBUG
+                 aotContext->setInstructionPointer(9);
+#endif
+                 aotContext->initLoadSingletonLookup(101, QQmlPrivate::AOTCompiledContext::InvalidStringId);
+                 if (aotContext->engine->hasError()) {
+                     aotContext->setReturnValueUndefined();
+                     return;
+                 }
+             }
+             {
+             }
+             // generate_StoreReg
+             {
+             }
+// generate_LoadQmlContextPropertyLookup
+#ifndef QT_NO_DEBUG
+             aotContext->setInstructionPointer(13);
+#endif
+             while (!aotContext->loadContextIdLookup(102, &s.v2_11)) {
+#ifdef QT_NO_DEBUG
+                 aotContext->setInstructionPointer(13);
+#endif
+                 aotContext->initLoadContextIdLookup(102);
+                 if (aotContext->engine->hasError()) {
+                     aotContext->setReturnValueUndefined();
+                     return;
+                 }
+             }
+             {
+             }
+// generate_GetLookup
+#ifndef QT_NO_DEBUG
+             aotContext->setInstructionPointer(15);
+#endif
+             s.v2_13 = QVariant(aotContext->lookupResultMetaType(103));
+             while (!aotContext->getObjectLookup(103, s.v2_11, s.v2_13.data())) {
+#ifdef QT_NO_DEBUG
+                 aotContext->setInstructionPointer(15);
+#endif
+                 aotContext->initGetObjectLookup(103, s.v2_11);
+                 if (aotContext->engine->hasError()) {
+                     aotContext->setReturnValueUndefined();
+                     return;
+                 }
+                 s.v2_13 = QVariant(aotContext->lookupResultMetaType(103));
+             }
+             {
+             }
+// generate_GetLookup
+#ifndef QT_NO_DEBUG
+             aotContext->setInstructionPointer(17);
+#endif
+             while (!aotContext->getValueLookup(104, s.v2_13.data(), &s.v2_15)) {
+#ifdef QT_NO_DEBUG
+                 aotContext->setInstructionPointer(17);
+#endif
+                 aotContext->initGetValueLookup(104,
+                                                []() {
+                                                    static const auto t = QMetaType::fromName("QQuickColorValueType");
+                                                    return t;
+                                                }()
+                                                    .metaObject());
+                 if (aotContext->engine->hasError()) {
+                     aotContext->setReturnValueUndefined();
+                     return;
+                 }
+             }
+             {
+             }
+             // generate_StoreReg
+             {
+             }
+// generate_LoadQmlContextPropertyLookup
+#ifndef QT_NO_DEBUG
+             aotContext->setInstructionPointer(21);
+#endif
+             while (!aotContext->loadContextIdLookup(105, &s.v2_19)) {
+#ifdef QT_NO_DEBUG
+                 aotContext->setInstructionPointer(21);
+#endif
+                 aotContext->initLoadContextIdLookup(105);
+                 if (aotContext->engine->hasError()) {
+                     aotContext->setReturnValueUndefined();
+                     return;
+                 }
+             }
+             {
+             }
+// generate_GetLookup
+#ifndef QT_NO_DEBUG
+             aotContext->setInstructionPointer(23);
+#endif
+             s.v2_21 = QVariant(aotContext->lookupResultMetaType(106));
+             while (!aotContext->getObjectLookup(106, s.v2_19, s.v2_21.data())) {
+#ifdef QT_NO_DEBUG
+                 aotContext->setInstructionPointer(23);
+#endif
+                 aotContext->initGetObjectLookup(106, s.v2_19);
+                 if (aotContext->engine->hasError()) {
+                     aotContext->setReturnValueUndefined();
+                     return;
+                 }
+                 s.v2_21 = QVariant(aotContext->lookupResultMetaType(106));
+             }
+             {
+             }
+// generate_GetLookup
+#ifndef QT_NO_DEBUG
+             aotContext->setInstructionPointer(25);
+#endif
+             while (!aotContext->getValueLookup(107, s.v2_21.data(), &s.v2_23)) {
+#ifdef QT_NO_DEBUG
+                 aotContext->setInstructionPointer(25);
+#endif
+                 aotContext->initGetValueLookup(107,
+                                                []() {
+                                                    static const auto t = QMetaType::fromName("QQuickColorValueType");
+                                                    return t;
+                                                }()
+                                                    .metaObject());
+                 if (aotContext->engine->hasError()) {
+                     aotContext->setReturnValueUndefined();
+                     return;
+                 }
+             }
+             {
+             }
+             // generate_StoreReg
+             {
+             }
+// generate_LoadQmlContextPropertyLookup
+#ifndef QT_NO_DEBUG
+             aotContext->setInstructionPointer(29);
+#endif
+             while (!aotContext->loadContextIdLookup(108, &s.v2_27)) {
+#ifdef QT_NO_DEBUG
+                 aotContext->setInstructionPointer(29);
+#endif
+                 aotContext->initLoadContextIdLookup(108);
+                 if (aotContext->engine->hasError()) {
+                     aotContext->setReturnValueUndefined();
+                     return;
+                 }
+             }
+             {
+             }
+// generate_GetLookup
+#ifndef QT_NO_DEBUG
+             aotContext->setInstructionPointer(31);
+#endif
+             s.v2_29 = QVariant(aotContext->lookupResultMetaType(109));
+             while (!aotContext->getObjectLookup(109, s.v2_27, s.v2_29.data())) {
+#ifdef QT_NO_DEBUG
+                 aotContext->setInstructionPointer(31);
+#endif
+                 aotContext->initGetObjectLookup(109, s.v2_27);
+                 if (aotContext->engine->hasError()) {
+                     aotContext->setReturnValueUndefined();
+                     return;
+                 }
+                 s.v2_29 = QVariant(aotContext->lookupResultMetaType(109));
+             }
+             {
+             }
+// generate_GetLookup
+#ifndef QT_NO_DEBUG
+             aotContext->setInstructionPointer(33);
+#endif
+             while (!aotContext->getValueLookup(110, s.v2_29.data(), &s.v2_31)) {
+#ifdef QT_NO_DEBUG
+                 aotContext->setInstructionPointer(33);
+#endif
+                 aotContext->initGetValueLookup(110,
+                                                []() {
+                                                    static const auto t = QMetaType::fromName("QQuickColorValueType");
+                                                    return t;
+                                                }()
+                                                    .metaObject());
+                 if (aotContext->engine->hasError()) {
+                     aotContext->setReturnValueUndefined();
+                     return;
+                 }
+             }
+             {
+             }
+             // generate_StoreReg
+             {
+             }
+             // generate_MoveConst
+             s.v14_35 = double(0);
+             {
+             }
+             // generate_CallPropertyLookup
+             {
+                 QVariant callResult;
+                 const auto doCall = [&]() {
+                     void *args[] = {&callResult, &s.v2_15, &s.v2_23, &s.v2_31, &s.v14_35};
+                     return aotContext->callObjectPropertyLookup(111, s.v2_7, args, 4);
+                 };
+                 const auto doInit = [&]() {
+                     aotContext->initCallObjectPropertyLookup(111, s.v2_7, 5);
+                 };
+#ifndef QT_NO_DEBUG
+                 aotContext->setInstructionPointer(43);
+#endif
+                 while (!doCall()) {
+#ifdef QT_NO_DEBUG
+                     aotContext->setInstructionPointer(43);
+#endif
+                     doInit();
+                     if (aotContext->engine->hasError()) {
+                         aotContext->setReturnValueUndefined();
+                         return;
+                     }
+                 }
+                 s.v2_38 = std::move(callResult);
+                 aotContext->setImplicitDestructible(s.v2_38);
+             }
+             {
+             }
+             {
+             }
+             // generate_SetLookup
+             {
+#ifndef QT_NO_DEBUG
+                 aotContext->setInstructionPointer(48);
+#endif
+                 while (!aotContext->setObjectLookup(112, s.v2_3, &s.v2_38)) {
+#ifdef QT_NO_DEBUG
+                     aotContext->setInstructionPointer(48);
+#endif
+                     aotContext->initSetObjectLookupAsVariant(112, s.v2_3);
+                     if (aotContext->engine->hasError()) {
+                         aotContext->setReturnValueUndefined();
+                         return;
+                     }
+                 }
+             }
+             {
+             }
+             {
+             }
+             // generate_PopContext
+             {
+             }
+         }
+         {
+         }
+         {
+         }
+         // generate_Ret
+         return;
+     }},
     {34,
      0,
      [](QV4::ExecutableCompilationUnit *contextUnit, QMetaType *argTypes) {

@@ -1756,12 +1756,12 @@ Module {
         }
         Enum {
             name: "EnumPrintKeyRunningAction"
-            lineNumber: 28
+            lineNumber: 33
             values: ["TakeNewScreenshot", "StartNewInstance", "FocusWindow"]
         }
         Enum {
             name: "EnumClipboardGroup"
-            lineNumber: 30
+            lineNumber: 39
             values: [
                 "PostScreenshotDoNothing",
                 "PostScreenshotCopyImage",
@@ -1770,7 +1770,7 @@ Module {
         }
         Enum {
             name: "EnumShowMagnifier"
-            lineNumber: 32
+            lineNumber: 45
             values: [
                 "ShowMagnifierNever",
                 "ShowMagnifierAlways",
@@ -1779,7 +1779,7 @@ Module {
         }
         Enum {
             name: "EnumRememberSelectionRect"
-            lineNumber: 34
+            lineNumber: 51
             values: ["Never", "Always", "UntilClosed"]
         }
         Property {
@@ -1789,14 +1789,14 @@ Module {
             write: "setLaunchAction"
             notify: "launchActionChanged"
             index: 0
-            lineNumber: 53
+            lineNumber: 73
         }
         Property {
             name: "isLaunchActionImmutable"
             type: "bool"
             read: "isLaunchActionImmutable"
             index: 1
-            lineNumber: 54
+            lineNumber: 74
             isReadonly: true
             isPropertyConstant: true
         }
@@ -1805,7 +1805,7 @@ Module {
             type: "int"
             read: "defaultLaunchActionValue"
             index: 2
-            lineNumber: 55
+            lineNumber: 75
             isReadonly: true
             isPropertyConstant: true
         }
@@ -1816,14 +1816,14 @@ Module {
             write: "setPrintKeyRunningAction"
             notify: "printKeyRunningActionChanged"
             index: 3
-            lineNumber: 95
+            lineNumber: 111
         }
         Property {
             name: "isPrintKeyRunningActionImmutable"
             type: "bool"
             read: "isPrintKeyRunningActionImmutable"
             index: 4
-            lineNumber: 96
+            lineNumber: 112
             isReadonly: true
             isPropertyConstant: true
         }
@@ -1832,7 +1832,7 @@ Module {
             type: "int"
             read: "defaultPrintKeyRunningActionValue"
             index: 5
-            lineNumber: 97
+            lineNumber: 113
             isReadonly: true
             isPropertyConstant: true
         }
@@ -1843,14 +1843,14 @@ Module {
             write: "setAutoSaveImage"
             notify: "autoSaveImageChanged"
             index: 6
-            lineNumber: 137
+            lineNumber: 149
         }
         Property {
             name: "isAutoSaveImageImmutable"
             type: "bool"
             read: "isAutoSaveImageImmutable"
             index: 7
-            lineNumber: 138
+            lineNumber: 150
             isReadonly: true
             isPropertyConstant: true
         }
@@ -1859,7 +1859,7 @@ Module {
             type: "bool"
             read: "defaultAutoSaveImageValue"
             index: 8
-            lineNumber: 139
+            lineNumber: 151
             isReadonly: true
             isPropertyConstant: true
         }
@@ -1870,14 +1870,14 @@ Module {
             write: "setCloseAfterOcr"
             notify: "closeAfterOcrChanged"
             index: 9
-            lineNumber: 179
+            lineNumber: 187
         }
         Property {
             name: "isCloseAfterOcrImmutable"
             type: "bool"
             read: "isCloseAfterOcrImmutable"
             index: 10
-            lineNumber: 180
+            lineNumber: 188
             isReadonly: true
             isPropertyConstant: true
         }
@@ -1886,7 +1886,7 @@ Module {
             type: "bool"
             read: "defaultCloseAfterOcrValue"
             index: 11
-            lineNumber: 181
+            lineNumber: 189
             isReadonly: true
             isPropertyConstant: true
         }
@@ -1897,14 +1897,14 @@ Module {
             write: "setClipboardGroup"
             notify: "clipboardGroupChanged"
             index: 12
-            lineNumber: 221
+            lineNumber: 225
         }
         Property {
             name: "isClipboardGroupImmutable"
             type: "bool"
             read: "isClipboardGroupImmutable"
             index: 13
-            lineNumber: 222
+            lineNumber: 226
             isReadonly: true
             isPropertyConstant: true
         }
@@ -1913,7 +1913,7 @@ Module {
             type: "int"
             read: "defaultClipboardGroupValue"
             index: 14
-            lineNumber: 223
+            lineNumber: 227
             isReadonly: true
             isPropertyConstant: true
         }
@@ -1951,14 +1951,14 @@ Module {
             write: "setIncludeNonCaptureHistory"
             notify: "includeNonCaptureHistoryChanged"
             index: 18
-            lineNumber: 305
+            lineNumber: 301
         }
         Property {
             name: "isIncludeNonCaptureHistoryImmutable"
             type: "bool"
             read: "isIncludeNonCaptureHistoryImmutable"
             index: 19
-            lineNumber: 306
+            lineNumber: 302
             isReadonly: true
             isPropertyConstant: true
         }
@@ -1967,7 +1967,7 @@ Module {
             type: "bool"
             read: "defaultIncludeNonCaptureHistoryValue"
             index: 20
-            lineNumber: 307
+            lineNumber: 303
             isReadonly: true
             isPropertyConstant: true
         }
@@ -1978,14 +1978,14 @@ Module {
             write: "setUseLightMaskColor"
             notify: "useLightMaskColorChanged"
             index: 21
-            lineNumber: 347
+            lineNumber: 339
         }
         Property {
             name: "isUseLightMaskColorImmutable"
             type: "bool"
             read: "isUseLightMaskColorImmutable"
             index: 22
-            lineNumber: 348
+            lineNumber: 340
             isReadonly: true
             isPropertyConstant: true
         }
@@ -1994,7 +1994,7 @@ Module {
             type: "bool"
             read: "defaultUseLightMaskColorValue"
             index: 23
-            lineNumber: 349
+            lineNumber: 341
             isReadonly: true
             isPropertyConstant: true
         }
@@ -2005,14 +2005,14 @@ Module {
             write: "setShowMagnifier"
             notify: "showMagnifierChanged"
             index: 24
-            lineNumber: 389
+            lineNumber: 377
         }
         Property {
             name: "isShowMagnifierImmutable"
             type: "bool"
             read: "isShowMagnifierImmutable"
             index: 25
-            lineNumber: 390
+            lineNumber: 378
             isReadonly: true
             isPropertyConstant: true
         }
@@ -2021,7 +2021,7 @@ Module {
             type: "int"
             read: "defaultShowMagnifierValue"
             index: 26
-            lineNumber: 391
+            lineNumber: 379
             isReadonly: true
             isPropertyConstant: true
         }
@@ -2032,14 +2032,14 @@ Module {
             write: "setUseReleaseToCapture"
             notify: "useReleaseToCaptureChanged"
             index: 27
-            lineNumber: 431
+            lineNumber: 415
         }
         Property {
             name: "isUseReleaseToCaptureImmutable"
             type: "bool"
             read: "isUseReleaseToCaptureImmutable"
             index: 28
-            lineNumber: 432
+            lineNumber: 416
             isReadonly: true
             isPropertyConstant: true
         }
@@ -2048,7 +2048,7 @@ Module {
             type: "bool"
             read: "defaultUseReleaseToCaptureValue"
             index: 29
-            lineNumber: 433
+            lineNumber: 417
             isReadonly: true
             isPropertyConstant: true
         }
@@ -2059,14 +2059,14 @@ Module {
             write: "setRememberSelectionRect"
             notify: "rememberSelectionRectChanged"
             index: 30
-            lineNumber: 473
+            lineNumber: 453
         }
         Property {
             name: "isRememberSelectionRectImmutable"
             type: "bool"
             read: "isRememberSelectionRectImmutable"
             index: 31
-            lineNumber: 474
+            lineNumber: 454
             isReadonly: true
             isPropertyConstant: true
         }
@@ -2075,7 +2075,7 @@ Module {
             type: "int"
             read: "defaultRememberSelectionRectValue"
             index: 32
-            lineNumber: 475
+            lineNumber: 455
             isReadonly: true
             isPropertyConstant: true
         }
@@ -2086,14 +2086,14 @@ Module {
             write: "setOcrLanguages"
             notify: "ocrLanguagesChanged"
             index: 33
-            lineNumber: 515
+            lineNumber: 491
         }
         Property {
             name: "isOcrLanguagesImmutable"
             type: "bool"
             read: "isOcrLanguagesImmutable"
             index: 34
-            lineNumber: 516
+            lineNumber: 492
             isReadonly: true
             isPropertyConstant: true
         }
@@ -2102,7 +2102,7 @@ Module {
             type: "QStringList"
             read: "defaultOcrLanguagesValue"
             index: 35
-            lineNumber: 517
+            lineNumber: 493
             isReadonly: true
             isPropertyConstant: true
         }
@@ -2113,14 +2113,14 @@ Module {
             write: "setBlankCanvasWidth"
             notify: "blankCanvasWidthChanged"
             index: 36
-            lineNumber: 557
+            lineNumber: 529
         }
         Property {
             name: "isBlankCanvasWidthImmutable"
             type: "bool"
             read: "isBlankCanvasWidthImmutable"
             index: 37
-            lineNumber: 558
+            lineNumber: 530
             isReadonly: true
             isPropertyConstant: true
         }
@@ -2129,7 +2129,7 @@ Module {
             type: "int"
             read: "defaultBlankCanvasWidthValue"
             index: 38
-            lineNumber: 559
+            lineNumber: 531
             isReadonly: true
             isPropertyConstant: true
         }
@@ -2140,14 +2140,14 @@ Module {
             write: "setBlankCanvasHeight"
             notify: "blankCanvasHeightChanged"
             index: 39
-            lineNumber: 599
+            lineNumber: 567
         }
         Property {
             name: "isBlankCanvasHeightImmutable"
             type: "bool"
             read: "isBlankCanvasHeightImmutable"
             index: 40
-            lineNumber: 600
+            lineNumber: 568
             isReadonly: true
             isPropertyConstant: true
         }
@@ -2156,7 +2156,7 @@ Module {
             type: "int"
             read: "defaultBlankCanvasHeightValue"
             index: 41
-            lineNumber: 601
+            lineNumber: 569
             isReadonly: true
             isPropertyConstant: true
         }
@@ -2167,14 +2167,14 @@ Module {
             write: "setBlankCanvasColor"
             notify: "blankCanvasColorChanged"
             index: 42
-            lineNumber: 641
+            lineNumber: 605
         }
         Property {
             name: "isBlankCanvasColorImmutable"
             type: "bool"
             read: "isBlankCanvasColorImmutable"
             index: 43
-            lineNumber: 642
+            lineNumber: 606
             isReadonly: true
             isPropertyConstant: true
         }
@@ -2183,7 +2183,7 @@ Module {
             type: "QColor"
             read: "defaultBlankCanvasColorValue"
             index: 44
-            lineNumber: 643
+            lineNumber: 607
             isReadonly: true
             isPropertyConstant: true
         }
@@ -2194,14 +2194,14 @@ Module {
             write: "setSelectionRect"
             notify: "selectionRectChanged"
             index: 45
-            lineNumber: 683
+            lineNumber: 643
         }
         Property {
             name: "isSelectionRectImmutable"
             type: "bool"
             read: "isSelectionRectImmutable"
             index: 46
-            lineNumber: 684
+            lineNumber: 644
             isReadonly: true
             isPropertyConstant: true
         }
@@ -2210,7 +2210,7 @@ Module {
             type: "QRectF"
             read: "defaultSelectionRectValue"
             index: 47
-            lineNumber: 685
+            lineNumber: 645
             isReadonly: true
             isPropertyConstant: true
         }
@@ -2221,14 +2221,14 @@ Module {
             write: "setCaptureOnClick"
             notify: "captureOnClickChanged"
             index: 48
-            lineNumber: 725
+            lineNumber: 681
         }
         Property {
             name: "isCaptureOnClickImmutable"
             type: "bool"
             read: "isCaptureOnClickImmutable"
             index: 49
-            lineNumber: 726
+            lineNumber: 682
             isReadonly: true
             isPropertyConstant: true
         }
@@ -2237,7 +2237,7 @@ Module {
             type: "bool"
             read: "defaultCaptureOnClickValue"
             index: 50
-            lineNumber: 727
+            lineNumber: 683
             isReadonly: true
             isPropertyConstant: true
         }
@@ -2248,14 +2248,14 @@ Module {
             write: "setIncludePointer"
             notify: "includePointerChanged"
             index: 51
-            lineNumber: 767
+            lineNumber: 719
         }
         Property {
             name: "isIncludePointerImmutable"
             type: "bool"
             read: "isIncludePointerImmutable"
             index: 52
-            lineNumber: 768
+            lineNumber: 720
             isReadonly: true
             isPropertyConstant: true
         }
@@ -2264,7 +2264,7 @@ Module {
             type: "bool"
             read: "defaultIncludePointerValue"
             index: 53
-            lineNumber: 769
+            lineNumber: 721
             isReadonly: true
             isPropertyConstant: true
         }
@@ -2275,14 +2275,14 @@ Module {
             write: "setVideoIncludePointer"
             notify: "videoIncludePointerChanged"
             index: 54
-            lineNumber: 809
+            lineNumber: 757
         }
         Property {
             name: "isVideoIncludePointerImmutable"
             type: "bool"
             read: "isVideoIncludePointerImmutable"
             index: 55
-            lineNumber: 810
+            lineNumber: 758
             isReadonly: true
             isPropertyConstant: true
         }
@@ -2291,7 +2291,7 @@ Module {
             type: "bool"
             read: "defaultVideoIncludePointerValue"
             index: 56
-            lineNumber: 811
+            lineNumber: 759
             isReadonly: true
             isPropertyConstant: true
         }
@@ -2302,14 +2302,14 @@ Module {
             write: "setVideoRecordSystemAudio"
             notify: "videoRecordSystemAudioChanged"
             index: 57
-            lineNumber: 851
+            lineNumber: 795
         }
         Property {
             name: "isVideoRecordSystemAudioImmutable"
             type: "bool"
             read: "isVideoRecordSystemAudioImmutable"
             index: 58
-            lineNumber: 852
+            lineNumber: 796
             isReadonly: true
             isPropertyConstant: true
         }
@@ -2318,7 +2318,7 @@ Module {
             type: "bool"
             read: "defaultVideoRecordSystemAudioValue"
             index: 59
-            lineNumber: 853
+            lineNumber: 797
             isReadonly: true
             isPropertyConstant: true
         }
@@ -2329,14 +2329,14 @@ Module {
             write: "setVideoRecordMicrophone"
             notify: "videoRecordMicrophoneChanged"
             index: 60
-            lineNumber: 893
+            lineNumber: 833
         }
         Property {
             name: "isVideoRecordMicrophoneImmutable"
             type: "bool"
             read: "isVideoRecordMicrophoneImmutable"
             index: 61
-            lineNumber: 894
+            lineNumber: 834
             isReadonly: true
             isPropertyConstant: true
         }
@@ -2345,7 +2345,7 @@ Module {
             type: "bool"
             read: "defaultVideoRecordMicrophoneValue"
             index: 62
-            lineNumber: 895
+            lineNumber: 835
             isReadonly: true
             isPropertyConstant: true
         }
@@ -2356,14 +2356,14 @@ Module {
             write: "setIncludeDecorations"
             notify: "includeDecorationsChanged"
             index: 63
-            lineNumber: 935
+            lineNumber: 871
         }
         Property {
             name: "isIncludeDecorationsImmutable"
             type: "bool"
             read: "isIncludeDecorationsImmutable"
             index: 64
-            lineNumber: 936
+            lineNumber: 872
             isReadonly: true
             isPropertyConstant: true
         }
@@ -2372,7 +2372,7 @@ Module {
             type: "bool"
             read: "defaultIncludeDecorationsValue"
             index: 65
-            lineNumber: 937
+            lineNumber: 873
             isReadonly: true
             isPropertyConstant: true
         }
@@ -2383,14 +2383,14 @@ Module {
             write: "setIncludeShadow"
             notify: "includeShadowChanged"
             index: 66
-            lineNumber: 977
+            lineNumber: 909
         }
         Property {
             name: "isIncludeShadowImmutable"
             type: "bool"
             read: "isIncludeShadowImmutable"
             index: 67
-            lineNumber: 978
+            lineNumber: 910
             isReadonly: true
             isPropertyConstant: true
         }
@@ -2399,7 +2399,7 @@ Module {
             type: "bool"
             read: "defaultIncludeShadowValue"
             index: 68
-            lineNumber: 979
+            lineNumber: 911
             isReadonly: true
             isPropertyConstant: true
         }
@@ -2410,14 +2410,14 @@ Module {
             write: "setTransientOnly"
             notify: "transientOnlyChanged"
             index: 69
-            lineNumber: 1019
+            lineNumber: 947
         }
         Property {
             name: "isTransientOnlyImmutable"
             type: "bool"
             read: "isTransientOnlyImmutable"
             index: 70
-            lineNumber: 1020
+            lineNumber: 948
             isReadonly: true
             isPropertyConstant: true
         }
@@ -2426,7 +2426,7 @@ Module {
             type: "bool"
             read: "defaultTransientOnlyValue"
             index: 71
-            lineNumber: 1021
+            lineNumber: 949
             isReadonly: true
             isPropertyConstant: true
         }
@@ -2437,14 +2437,14 @@ Module {
             write: "setQuitAfterSaveCopyExport"
             notify: "quitAfterSaveCopyExportChanged"
             index: 72
-            lineNumber: 1061
+            lineNumber: 985
         }
         Property {
             name: "isQuitAfterSaveCopyExportImmutable"
             type: "bool"
             read: "isQuitAfterSaveCopyExportImmutable"
             index: 73
-            lineNumber: 1062
+            lineNumber: 986
             isReadonly: true
             isPropertyConstant: true
         }
@@ -2453,7 +2453,7 @@ Module {
             type: "bool"
             read: "defaultQuitAfterSaveCopyExportValue"
             index: 74
-            lineNumber: 1063
+            lineNumber: 987
             isReadonly: true
             isPropertyConstant: true
         }
@@ -2464,14 +2464,14 @@ Module {
             write: "setCaptureDelay"
             notify: "captureDelayChanged"
             index: 75
-            lineNumber: 1108
+            lineNumber: 1027
         }
         Property {
             name: "isCaptureDelayImmutable"
             type: "bool"
             read: "isCaptureDelayImmutable"
             index: 76
-            lineNumber: 1109
+            lineNumber: 1028
             isReadonly: true
             isPropertyConstant: true
         }
@@ -2480,7 +2480,7 @@ Module {
             type: "double"
             read: "defaultCaptureDelayValue"
             index: 77
-            lineNumber: 1110
+            lineNumber: 1029
             isReadonly: true
             isPropertyConstant: true
         }
@@ -2491,14 +2491,14 @@ Module {
             write: "setCaptureMode"
             notify: "captureModeChanged"
             index: 78
-            lineNumber: 1150
+            lineNumber: 1065
         }
         Property {
             name: "isCaptureModeImmutable"
             type: "bool"
             read: "isCaptureModeImmutable"
             index: 79
-            lineNumber: 1151
+            lineNumber: 1066
             isReadonly: true
             isPropertyConstant: true
         }
@@ -2507,7 +2507,7 @@ Module {
             type: "int"
             read: "defaultCaptureModeValue"
             index: 80
-            lineNumber: 1152
+            lineNumber: 1067
             isReadonly: true
             isPropertyConstant: true
         }
@@ -2518,14 +2518,14 @@ Module {
             write: "setImageSaveLocation"
             notify: "imageSaveLocationChanged"
             index: 81
-            lineNumber: 1192
+            lineNumber: 1103
         }
         Property {
             name: "isImageSaveLocationImmutable"
             type: "bool"
             read: "isImageSaveLocationImmutable"
             index: 82
-            lineNumber: 1193
+            lineNumber: 1104
             isReadonly: true
             isPropertyConstant: true
         }
@@ -2534,7 +2534,7 @@ Module {
             type: "QUrl"
             read: "defaultImageSaveLocationValue"
             index: 83
-            lineNumber: 1194
+            lineNumber: 1105
             isReadonly: true
             isPropertyConstant: true
         }
@@ -2545,14 +2545,14 @@ Module {
             write: "setImageCompressionQuality"
             notify: "imageCompressionQualityChanged"
             index: 84
-            lineNumber: 1241
+            lineNumber: 1146
         }
         Property {
             name: "isImageCompressionQualityImmutable"
             type: "bool"
             read: "isImageCompressionQualityImmutable"
             index: 85
-            lineNumber: 1242
+            lineNumber: 1147
             isReadonly: true
             isPropertyConstant: true
         }
@@ -2561,7 +2561,7 @@ Module {
             type: "uint"
             read: "defaultImageCompressionQualityValue"
             index: 86
-            lineNumber: 1243
+            lineNumber: 1148
             isReadonly: true
             isPropertyConstant: true
         }
@@ -2572,14 +2572,14 @@ Module {
             write: "setPreferredImageFormat"
             notify: "preferredImageFormatChanged"
             index: 87
-            lineNumber: 1283
+            lineNumber: 1184
         }
         Property {
             name: "isPreferredImageFormatImmutable"
             type: "bool"
             read: "isPreferredImageFormatImmutable"
             index: 88
-            lineNumber: 1284
+            lineNumber: 1185
             isReadonly: true
             isPropertyConstant: true
         }
@@ -2588,7 +2588,7 @@ Module {
             type: "QString"
             read: "defaultPreferredImageFormatValue"
             index: 89
-            lineNumber: 1285
+            lineNumber: 1186
             isReadonly: true
             isPropertyConstant: true
         }
@@ -2599,14 +2599,14 @@ Module {
             write: "setImageFilenameTemplate"
             notify: "imageFilenameTemplateChanged"
             index: 90
-            lineNumber: 1325
+            lineNumber: 1222
         }
         Property {
             name: "isImageFilenameTemplateImmutable"
             type: "bool"
             read: "isImageFilenameTemplateImmutable"
             index: 91
-            lineNumber: 1326
+            lineNumber: 1223
             isReadonly: true
             isPropertyConstant: true
         }
@@ -2615,7 +2615,7 @@ Module {
             type: "QString"
             read: "defaultImageFilenameTemplateValue"
             index: 92
-            lineNumber: 1327
+            lineNumber: 1224
             isReadonly: true
             isPropertyConstant: true
         }
@@ -2626,14 +2626,14 @@ Module {
             write: "setLastImageSaveLocation"
             notify: "lastImageSaveLocationChanged"
             index: 93
-            lineNumber: 1367
+            lineNumber: 1260
         }
         Property {
             name: "isLastImageSaveLocationImmutable"
             type: "bool"
             read: "isLastImageSaveLocationImmutable"
             index: 94
-            lineNumber: 1368
+            lineNumber: 1261
             isReadonly: true
             isPropertyConstant: true
         }
@@ -2642,7 +2642,7 @@ Module {
             type: "QUrl"
             read: "defaultLastImageSaveLocationValue"
             index: 95
-            lineNumber: 1369
+            lineNumber: 1262
             isReadonly: true
             isPropertyConstant: true
         }
@@ -2653,14 +2653,14 @@ Module {
             write: "setLastImageSaveAsLocation"
             notify: "lastImageSaveAsLocationChanged"
             index: 96
-            lineNumber: 1409
+            lineNumber: 1298
         }
         Property {
             name: "isLastImageSaveAsLocationImmutable"
             type: "bool"
             read: "isLastImageSaveAsLocationImmutable"
             index: 97
-            lineNumber: 1410
+            lineNumber: 1299
             isReadonly: true
             isPropertyConstant: true
         }
@@ -2669,7 +2669,7 @@ Module {
             type: "QUrl"
             read: "defaultLastImageSaveAsLocationValue"
             index: 98
-            lineNumber: 1411
+            lineNumber: 1300
             isReadonly: true
             isPropertyConstant: true
         }
@@ -2680,14 +2680,14 @@ Module {
             write: "setVideoSaveLocation"
             notify: "videoSaveLocationChanged"
             index: 99
-            lineNumber: 1451
+            lineNumber: 1336
         }
         Property {
             name: "isVideoSaveLocationImmutable"
             type: "bool"
             read: "isVideoSaveLocationImmutable"
             index: 100
-            lineNumber: 1452
+            lineNumber: 1337
             isReadonly: true
             isPropertyConstant: true
         }
@@ -2696,7 +2696,7 @@ Module {
             type: "QUrl"
             read: "defaultVideoSaveLocationValue"
             index: 101
-            lineNumber: 1453
+            lineNumber: 1338
             isReadonly: true
             isPropertyConstant: true
         }
@@ -2707,14 +2707,14 @@ Module {
             write: "setPreferredVideoFormat"
             notify: "preferredVideoFormatChanged"
             index: 102
-            lineNumber: 1493
+            lineNumber: 1374
         }
         Property {
             name: "isPreferredVideoFormatImmutable"
             type: "bool"
             read: "isPreferredVideoFormatImmutable"
             index: 103
-            lineNumber: 1494
+            lineNumber: 1375
             isReadonly: true
             isPropertyConstant: true
         }
@@ -2723,7 +2723,7 @@ Module {
             type: "int"
             read: "defaultPreferredVideoFormatValue"
             index: 104
-            lineNumber: 1495
+            lineNumber: 1376
             isReadonly: true
             isPropertyConstant: true
         }
@@ -2734,14 +2734,14 @@ Module {
             write: "setVideoFilenameTemplate"
             notify: "videoFilenameTemplateChanged"
             index: 105
-            lineNumber: 1535
+            lineNumber: 1412
         }
         Property {
             name: "isVideoFilenameTemplateImmutable"
             type: "bool"
             read: "isVideoFilenameTemplateImmutable"
             index: 106
-            lineNumber: 1536
+            lineNumber: 1413
             isReadonly: true
             isPropertyConstant: true
         }
@@ -2750,7 +2750,7 @@ Module {
             type: "QString"
             read: "defaultVideoFilenameTemplateValue"
             index: 107
-            lineNumber: 1537
+            lineNumber: 1414
             isReadonly: true
             isPropertyConstant: true
         }
@@ -2761,14 +2761,14 @@ Module {
             write: "setLastVideoSaveLocation"
             notify: "lastVideoSaveLocationChanged"
             index: 108
-            lineNumber: 1577
+            lineNumber: 1450
         }
         Property {
             name: "isLastVideoSaveLocationImmutable"
             type: "bool"
             read: "isLastVideoSaveLocationImmutable"
             index: 109
-            lineNumber: 1578
+            lineNumber: 1451
             isReadonly: true
             isPropertyConstant: true
         }
@@ -2777,7 +2777,7 @@ Module {
             type: "QUrl"
             read: "defaultLastVideoSaveLocationValue"
             index: 110
-            lineNumber: 1579
+            lineNumber: 1452
             isReadonly: true
             isPropertyConstant: true
         }
@@ -2788,14 +2788,14 @@ Module {
             write: "setLastVideoSaveAsLocation"
             notify: "lastVideoSaveAsLocationChanged"
             index: 111
-            lineNumber: 1619
+            lineNumber: 1488
         }
         Property {
             name: "isLastVideoSaveAsLocationImmutable"
             type: "bool"
             read: "isLastVideoSaveAsLocationImmutable"
             index: 112
-            lineNumber: 1620
+            lineNumber: 1489
             isReadonly: true
             isPropertyConstant: true
         }
@@ -2804,48 +2804,48 @@ Module {
             type: "QUrl"
             read: "defaultLastVideoSaveAsLocationValue"
             index: 113
-            lineNumber: 1621
+            lineNumber: 1490
             isReadonly: true
             isPropertyConstant: true
         }
-        Signal { name: "launchActionChanged"; lineNumber: 1692 }
-        Signal { name: "printKeyRunningActionChanged"; lineNumber: 1694 }
-        Signal { name: "autoSaveImageChanged"; lineNumber: 1696 }
-        Signal { name: "closeAfterOcrChanged"; lineNumber: 1698 }
-        Signal { name: "clipboardGroupChanged"; lineNumber: 1700 }
-        Signal { name: "hideWindowDuringCaptureChanged"; lineNumber: 1702 }
-        Signal { name: "includeNonCaptureHistoryChanged"; lineNumber: 1704 }
-        Signal { name: "useLightMaskColorChanged"; lineNumber: 1706 }
-        Signal { name: "showMagnifierChanged"; lineNumber: 1708 }
-        Signal { name: "useReleaseToCaptureChanged"; lineNumber: 1710 }
-        Signal { name: "rememberSelectionRectChanged"; lineNumber: 1712 }
-        Signal { name: "ocrLanguagesChanged"; lineNumber: 1714 }
-        Signal { name: "blankCanvasWidthChanged"; lineNumber: 1716 }
-        Signal { name: "blankCanvasHeightChanged"; lineNumber: 1718 }
-        Signal { name: "blankCanvasColorChanged"; lineNumber: 1720 }
-        Signal { name: "selectionRectChanged"; lineNumber: 1722 }
-        Signal { name: "captureOnClickChanged"; lineNumber: 1724 }
-        Signal { name: "includePointerChanged"; lineNumber: 1726 }
-        Signal { name: "videoIncludePointerChanged"; lineNumber: 1728 }
-        Signal { name: "videoRecordSystemAudioChanged"; lineNumber: 1730 }
-        Signal { name: "videoRecordMicrophoneChanged"; lineNumber: 1732 }
-        Signal { name: "includeDecorationsChanged"; lineNumber: 1734 }
-        Signal { name: "includeShadowChanged"; lineNumber: 1736 }
-        Signal { name: "transientOnlyChanged"; lineNumber: 1738 }
-        Signal { name: "quitAfterSaveCopyExportChanged"; lineNumber: 1740 }
-        Signal { name: "captureDelayChanged"; lineNumber: 1742 }
-        Signal { name: "captureModeChanged"; lineNumber: 1744 }
-        Signal { name: "imageSaveLocationChanged"; lineNumber: 1746 }
-        Signal { name: "imageCompressionQualityChanged"; lineNumber: 1748 }
-        Signal { name: "preferredImageFormatChanged"; lineNumber: 1750 }
-        Signal { name: "imageFilenameTemplateChanged"; lineNumber: 1752 }
-        Signal { name: "lastImageSaveLocationChanged"; lineNumber: 1754 }
-        Signal { name: "lastImageSaveAsLocationChanged"; lineNumber: 1756 }
-        Signal { name: "videoSaveLocationChanged"; lineNumber: 1758 }
-        Signal { name: "preferredVideoFormatChanged"; lineNumber: 1760 }
-        Signal { name: "videoFilenameTemplateChanged"; lineNumber: 1762 }
-        Signal { name: "lastVideoSaveLocationChanged"; lineNumber: 1764 }
-        Signal { name: "lastVideoSaveAsLocationChanged"; lineNumber: 1766 }
+        Signal { name: "launchActionChanged"; lineNumber: 1557 }
+        Signal { name: "printKeyRunningActionChanged"; lineNumber: 1559 }
+        Signal { name: "autoSaveImageChanged"; lineNumber: 1561 }
+        Signal { name: "closeAfterOcrChanged"; lineNumber: 1563 }
+        Signal { name: "clipboardGroupChanged"; lineNumber: 1565 }
+        Signal { name: "hideWindowDuringCaptureChanged"; lineNumber: 1567 }
+        Signal { name: "includeNonCaptureHistoryChanged"; lineNumber: 1569 }
+        Signal { name: "useLightMaskColorChanged"; lineNumber: 1571 }
+        Signal { name: "showMagnifierChanged"; lineNumber: 1573 }
+        Signal { name: "useReleaseToCaptureChanged"; lineNumber: 1575 }
+        Signal { name: "rememberSelectionRectChanged"; lineNumber: 1577 }
+        Signal { name: "ocrLanguagesChanged"; lineNumber: 1579 }
+        Signal { name: "blankCanvasWidthChanged"; lineNumber: 1581 }
+        Signal { name: "blankCanvasHeightChanged"; lineNumber: 1583 }
+        Signal { name: "blankCanvasColorChanged"; lineNumber: 1585 }
+        Signal { name: "selectionRectChanged"; lineNumber: 1587 }
+        Signal { name: "captureOnClickChanged"; lineNumber: 1589 }
+        Signal { name: "includePointerChanged"; lineNumber: 1591 }
+        Signal { name: "videoIncludePointerChanged"; lineNumber: 1593 }
+        Signal { name: "videoRecordSystemAudioChanged"; lineNumber: 1595 }
+        Signal { name: "videoRecordMicrophoneChanged"; lineNumber: 1597 }
+        Signal { name: "includeDecorationsChanged"; lineNumber: 1599 }
+        Signal { name: "includeShadowChanged"; lineNumber: 1601 }
+        Signal { name: "transientOnlyChanged"; lineNumber: 1603 }
+        Signal { name: "quitAfterSaveCopyExportChanged"; lineNumber: 1605 }
+        Signal { name: "captureDelayChanged"; lineNumber: 1607 }
+        Signal { name: "captureModeChanged"; lineNumber: 1609 }
+        Signal { name: "imageSaveLocationChanged"; lineNumber: 1611 }
+        Signal { name: "imageCompressionQualityChanged"; lineNumber: 1613 }
+        Signal { name: "preferredImageFormatChanged"; lineNumber: 1615 }
+        Signal { name: "imageFilenameTemplateChanged"; lineNumber: 1617 }
+        Signal { name: "lastImageSaveLocationChanged"; lineNumber: 1619 }
+        Signal { name: "lastImageSaveAsLocationChanged"; lineNumber: 1621 }
+        Signal { name: "videoSaveLocationChanged"; lineNumber: 1623 }
+        Signal { name: "preferredVideoFormatChanged"; lineNumber: 1625 }
+        Signal { name: "videoFilenameTemplateChanged"; lineNumber: 1627 }
+        Signal { name: "lastVideoSaveLocationChanged"; lineNumber: 1629 }
+        Signal { name: "lastVideoSaveAsLocationChanged"; lineNumber: 1631 }
     }
     Component {
         file: "SpectacleCore.h"

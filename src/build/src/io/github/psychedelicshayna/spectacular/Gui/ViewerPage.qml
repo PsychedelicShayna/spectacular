@@ -389,7 +389,7 @@ EmptyPage {
                 displayMode: QQC.AbstractButton.IconOnly
                 flow: Grid.TopToBottom
                 showUndoRedo: false
-                showNoneButton: true
+                showNoneButton: false
             }
 
         }
@@ -417,31 +417,100 @@ EmptyPage {
         anchors.right: rightColumn.left
         anchors.top: documentTabs.bottom
         anchors.bottom: parent.bottom
+    }
 
-        // Widen the hit area so the whole right column can be resized without
-        // changing its width when editor-only panels appear.
+    // Qt Quick never hit-tests a child outside its parent's bounds, so a wide grab area
+    // has to be its own item straddling the rule rather than an oversized child of it.
+    Item {
+        id: columnGripStrip
+
+        visible: rightColumnSeparator.visible
+        width: Kirigami.Units.gridUnit
+        anchors.horizontalCenter: rightColumnSeparator.horizontalCenter
+        anchors.top: rightColumnSeparator.top
+        anchors.bottom: rightColumnSeparator.bottom
+        z: 5
+
         MouseArea {
+            id: columnGrip
+
             anchors.fill: parent
-            anchors.leftMargin: -Kirigami.Units.smallSpacing
-            anchors.rightMargin: -Kirigami.Units.smallSpacing
             cursorShape: Qt.SizeHorCursor
+            hoverEnabled: true
             onPositionChanged: (mouse) => {
                 if (!pressed)
                     return;
 
-                const proposed = rightColumn.width - mapToItem(root, mouse.x, mouse.y).x
-                    + rightColumnSeparator.x;
+                const proposed = root.width - mapToItem(root, mouse.x, mouse.y).x;
                 rightColumn.panelWidth = Math.max(rightColumn.minimumWidth,
                                                   Math.min(proposed, root.width * 0.6));
             }
+        }
+
+        // A grip so the edge reads as draggable instead of looking like a plain rule.
+        Rectangle {
+            anchors.centerIn: parent
+            width: Kirigami.Units.smallSpacing
+            height: Kirigami.Units.gridUnit * 3
+            radius: width / 2
+            color: columnGrip.containsMouse || columnGrip.pressed ? palette.highlight
+                                                                  : palette.mid
+            opacity: columnGrip.containsMouse || columnGrip.pressed ? 1 : 0.6
         }
     }
 
     Item {
         id: rightColumn
 
+        // Panel heights are user-adjustable; they start proportional and stay wherever
+        // they are dragged. 0 means "not dragged yet, use the proportional default".
         property real panelWidth: Kirigami.Units.gridUnit * 22
+        property real propertiesHeight: 0
+        property real layersHeight: 0
         readonly property real minimumWidth: Kirigami.Units.gridUnit * 14
+        readonly property real minimumPanelHeight: Kirigami.Units.gridUnit * 6
+
+        // A grab bar that resizes the panel below it by dragging.
+        component PanelGrip: Item {
+            required property string panel
+            implicitHeight: Kirigami.Units.gridUnit
+            z: 2
+            anchors.left: parent.left
+            anchors.right: parent.right
+
+            Rectangle {
+                anchors.centerIn: parent
+                width: Kirigami.Units.gridUnit * 3
+                height: Math.max(2, Kirigami.Units.smallSpacing / 2)
+                radius: height
+                color: gripArea.pressed || gripArea.containsMouse ? palette.highlight : palette.mid
+            }
+
+            MouseArea {
+                id: gripArea
+
+                // Generous target: a two pixel rule is not something to hunt for.
+                anchors.fill: parent
+                anchors.topMargin: -Kirigami.Units.smallSpacing
+                anchors.bottomMargin: -Kirigami.Units.smallSpacing
+                cursorShape: Qt.SizeVerCursor
+                hoverEnabled: true
+                onPositionChanged: (mouse) => {
+                    if (!pressed)
+                        return;
+
+                    const delta = mouse.y - height / 2;
+                    const limit = rightColumn.height - rightColumn.minimumPanelHeight * 2;
+                    if (parent.panel === "properties") {
+                        rightColumn.propertiesHeight = Math.max(rightColumn.minimumPanelHeight,
+                            Math.min(toolPropertiesPanel.height - delta, limit));
+                    } else {
+                        rightColumn.layersHeight = Math.max(rightColumn.minimumPanelHeight,
+                            Math.min(layerPanel.height - delta, limit));
+                    }
+                }
+            }
+        }
 
         visible: !SpectacleCore.videoMode
         width: visible ? Math.max(minimumWidth, panelWidth) : 0
@@ -458,6 +527,14 @@ EmptyPage {
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.top: parent.top
+            anchors.bottom: propertiesGrip.top
+        }
+
+        PanelGrip {
+            id: propertiesGrip
+
+            panel: "properties"
+            visible: toolPropertiesPanel.visible
             anchors.bottom: toolPropertiesPanel.top
         }
 
@@ -465,15 +542,16 @@ EmptyPage {
             id: toolPropertiesPanel
 
             property real reveal: root.editorActive ? 1 : 0
-            readonly property real expandedHeight: Math.min(rightColumn.height * 0.32,
-                                                            Kirigami.Units.gridUnit * 15)
+            readonly property real expandedHeight: rightColumn.propertiesHeight > 0
+                ? rightColumn.propertiesHeight
+                : Math.min(rightColumn.height * 0.32, Kirigami.Units.gridUnit * 15)
 
             active: SpectacleCore.annotationDocument !== null
             visible: height > 0
             height: expandedHeight * reveal
             anchors.left: parent.left
             anchors.right: parent.right
-            anchors.bottom: layerPanel.top
+            anchors.bottom: layersGrip.top
 
             Behavior on reveal {
                 NumberAnimation {
@@ -487,12 +565,21 @@ EmptyPage {
             }
         }
 
+        PanelGrip {
+            id: layersGrip
+
+            panel: "layers"
+            visible: layerPanel.visible
+            anchors.bottom: layerPanel.top
+        }
+
         Loader {
             id: layerPanel
 
             property real reveal: root.editorActive && root.layersVisible ? 1 : 0
-            readonly property real expandedHeight: Math.max(Kirigami.Units.gridUnit * 13,
-                                                            rightColumn.height * 0.38)
+            readonly property real expandedHeight: rightColumn.layersHeight > 0
+                ? rightColumn.layersHeight
+                : Math.max(Kirigami.Units.gridUnit * 13, rightColumn.height * 0.38)
 
             active: SpectacleCore.annotationDocument !== null
             visible: height > 0
@@ -566,10 +653,31 @@ EmptyPage {
             contentItem: RowLayout {
                 spacing: Kirigami.Units.mediumSpacing
 
+                // Canvas facts belong where the zoom lives, not hidden in a dialog.
+                QQC.Label {
+                    readonly property rect canvas: SpectacleCore.annotationDocument
+                        ? SpectacleCore.annotationDocument.canvasRect
+                        : Qt.rect(0, 0, 0, 0)
+
+                    Layout.leftMargin: Kirigami.Units.mediumSpacing
+                    text: i18nc("@info:status canvas size in pixels", "%1 x %2",
+                                Math.round(canvas.width), Math.round(canvas.height))
+                    color: Kirigami.Theme.disabledTextColor
+                }
+
+                QQC.Label {
+                    readonly property int layers: SpectacleCore.annotationDocument
+                        ? SpectacleCore.annotationDocument.layerCount
+                        : 0
+
+                    visible: layers > 0
+                    text: i18ncp("@info:status", "%1 layer", "%1 layers", layers)
+                    color: Kirigami.Theme.disabledTextColor
+                }
+
                 Item {
                     Layout.fillWidth: true
                 }
-
 
                 QQC.Label {
                     id: zoomLabel
