@@ -17,24 +17,38 @@ QQC.Pane {
     readonly property AnnotationTool tool: document.tool
     readonly property SelectedItemWrapper selectedItem: document.selectedItem
     // Keep selection/tool routing identical to AnnotationOptionsToolBarContents.
-    readonly property bool useSelectionOptions: tool.type === AnnotationTool.SelectTool
-        || (tool.type === AnnotationTool.TextTool && selectedItem.options & AnnotationTool.TextOption)
+    readonly property bool hasObjectSelection: selectedItem && selectedItem.hasSelection
+    // Object properties are only valid while the wrapper represents a live selection.
+    readonly property bool useSelectionOptions: hasObjectSelection
+        && (tool.type === AnnotationTool.SelectTool
+            || tool.type === AnnotationTool.TextTool
+                && (selectedItem.options & AnnotationTool.TextOption) !== 0)
     readonly property int options: useSelectionOptions ? selectedItem.options : tool.options
     readonly property bool hasLayerSelection: document.selectedLayerIds.length > 0
+    readonly property int displayedOptionMask: AnnotationTool.StrokeOption
+        | AnnotationTool.FillOption
+        | AnnotationTool.StrengthOption
+        | AnnotationTool.FontOption
+        | AnnotationTool.NumberOption
+        | AnnotationTool.ShadowOption
+    readonly property bool hasDisplayedProperties: (options & displayedOptionMask) !== 0
+        || (useSelectionOptions && (options & AnnotationTool.TextOption) !== 0)
     readonly property bool transformableSelection: useSelectionOptions
         && document.selectedLayerIds.length === 1
-        && ((selectedItem.options & AnnotationTool.TransformOption) !== 0 || !selectedItem.hasSelection)
+        && (selectedItem.options & AnnotationTool.TransformOption) !== 0
 
     implicitWidth: Kirigami.Units.gridUnit * 14
     implicitHeight: Kirigami.Units.gridUnit * 15
     padding: Kirigami.Units.smallSpacing
 
     function commitSelectionLater() {
-        if (useSelectionOptions)
+        if (useSelectionOptions && hasObjectSelection)
             scheduleSelectionCommit();
     }
 
     function scheduleSelectionCommit() {
+        if (!useSelectionOptions || !hasObjectSelection)
+            return;
         commitChangesTimer.scheduledDocument = document;
         commitChangesTimer.scheduledSelectedItem = selectedItem;
         commitChangesTimer.restart();
@@ -111,7 +125,9 @@ QQC.Pane {
         property SelectedItemWrapper scheduledSelectedItem: null
         interval: 250
         onTriggered: {
-            if (scheduledDocument === root.document && scheduledSelectedItem === root.selectedItem)
+            if (scheduledDocument === root.document
+                    && scheduledSelectedItem === root.selectedItem
+                    && root.hasObjectSelection)
                 scheduledSelectedItem.commitChanges();
             scheduledDocument = null;
             scheduledSelectedItem = null;
@@ -122,6 +138,17 @@ QQC.Pane {
         target: root.document
         function onSelectedItemWrapperChanged() {
             commitChangesTimer.stop();
+            commitChangesTimer.scheduledDocument = null;
+            commitChangesTimer.scheduledSelectedItem = null;
+        }
+    }
+
+    Connections {
+        target: root.tool
+        function onTypeChanged() {
+            commitChangesTimer.stop();
+            commitChangesTimer.scheduledDocument = null;
+            commitChangesTimer.scheduledSelectedItem = null;
         }
     }
 
@@ -167,7 +194,7 @@ QQC.Pane {
         Kirigami.Heading {
             Layout.fillWidth: true
             level: 3
-            text: root.useSelectionOptions && root.hasLayerSelection
+            text: root.useSelectionOptions
                 ? i18nc("@title:group", "Object Properties")
                 : i18nc("@title:group", "Tool Properties")
         }
@@ -316,7 +343,8 @@ QQC.Pane {
 
                 RowLayout {
                     Layout.fillWidth: true
-                    visible: (root.options & AnnotationTool.TextOption) !== 0 && root.useSelectionOptions
+                    visible: root.useSelectionOptions
+                        && (root.options & AnnotationTool.TextOption) !== 0
 
                     QQC.Label {
                         text: i18nc("@label", "Text:")
@@ -355,18 +383,10 @@ QQC.Pane {
                     Layout.fillWidth: true
                     visible: (root.options & AnnotationTool.ShadowOption) !== 0
                     text: i18nc("@option:check", "Shadow")
-                    checked: {
-                        if (root.tool.type === AnnotationTool.TextTool && root.selectedItem.options & AnnotationTool.TextOption)
-                            return root.tool.shadow;
-                        return root.useSelectionOptions ? root.selectedItem.shadow : root.tool.shadow;
-                    }
+                    checked: root.useSelectionOptions ? root.selectedItem.shadow : root.tool.shadow
                     onToggled: {
                         let changed = false;
-                        if (root.tool.type === AnnotationTool.TextTool && root.selectedItem.options & AnnotationTool.TextOption) {
-                            changed = root.selectedItem.shadow !== checked;
-                            root.selectedItem.shadow = checked;
-                            root.tool.shadow = checked;
-                        } else if (root.useSelectionOptions) {
+                        if (root.useSelectionOptions) {
                             changed = root.selectedItem.shadow !== checked;
                             root.selectedItem.shadow = checked;
                         } else {
@@ -407,8 +427,15 @@ QQC.Pane {
 
                 Kirigami.PlaceholderMessage {
                     Layout.fillWidth: true
-                    visible: root.options === AnnotationTool.NoOptions && !root.transformableSelection
-                    text: i18nc("@info", "No editable properties")
+                    visible: !root.hasDisplayedProperties && !root.transformableSelection
+                    text: {
+                        if (root.tool.type === AnnotationTool.SelectTool) {
+                            return root.hasLayerSelection
+                                ? i18nc("@info", "Raster layers have no editable properties")
+                                : i18nc("@info", "Select an object to edit its properties");
+                        }
+                        return i18nc("@info", "This tool has no editable properties");
+                    }
                 }
             }
         }

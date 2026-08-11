@@ -42,6 +42,36 @@ EmptyPage {
         }
     }
 
+    function requestImageInsert(url, center) {
+        imageInsertProbe.pendingUrl = url;
+        imageInsertProbe.pendingCenter = center;
+        imageInsertProbe.source = "";
+        imageInsertProbe.source = url;
+    }
+
+    function completeImageInsert(resizeCanvas) {
+        const document = SpectacleCore.annotationDocument;
+        if (!document)
+            return;
+
+        if (resizeCanvas) {
+            const canvas = document.canvasRect;
+            const width = imageInsertProbe.sourceSize.width;
+            const height = imageInsertProbe.sourceSize.height;
+            document.resizeCanvas(Qt.rect(canvas.x, canvas.y, width, height));
+            const center = Qt.point(canvas.x + width / 2, canvas.y + height / 2);
+            SpectacleCore.insertImage(imageInsertProbe.pendingUrl, center,
+                                      Qt.size(width / 0.8, height / 0.8));
+        } else {
+            const width = imageInsertProbe.sourceSize.width;
+            const height = imageInsertProbe.sourceSize.height;
+            SpectacleCore.insertImage(imageInsertProbe.pendingUrl,
+                                      imageInsertProbe.pendingCenter,
+                                      Qt.size(width / 0.8, height / 0.8));
+        }
+        imageInsertProbe.source = "";
+    }
+
     focus: true
     LayoutMirroring.enabled: Qt.application.layoutDirection === Qt.RightToLeft
     LayoutMirroring.childrenInherit: true
@@ -66,6 +96,42 @@ EmptyPage {
         fileMode: Dialogs.FileDialog.OpenFile
         nameFilters: [i18nc("@item:inlistbox", "Images (*.png *.jpg *.jpeg *.webp *.bmp *.gif *.tif *.tiff)"), i18nc("@item:inlistbox", "All Files (*)")]
         onAccepted: contentLoader.item.insertImage(selectedFile)
+    }
+
+    Image {
+        id: imageInsertProbe
+
+        property url pendingUrl
+        property point pendingCenter
+
+        visible: false
+        asynchronous: true
+        onStatusChanged: {
+            if (status === Image.Ready)
+                imageInsertChoiceDialog.open();
+            else if (status === Image.Error) {
+                SpectacleCore.insertImage(pendingUrl, pendingCenter,
+                                          contentLoader.item.visibleDocumentSize());
+                source = "";
+            }
+        }
+    }
+
+    QQC.Dialog {
+        id: imageInsertChoiceDialog
+
+        title: i18nc("@title:window", "Insert Image")
+        modal: true
+        anchors.centerIn: parent
+        standardButtons: QQC.Dialog.Yes | QQC.Dialog.No
+        onOpened: standardButton(QQC.Dialog.Yes).forceActiveFocus()
+        onAccepted: root.completeImageInsert(true)
+        onRejected: root.completeImageInsert(false)
+
+        contentItem: QQC.Label {
+            text: i18nc("@info", "Resize the canvas to the image's own resolution?\nChoose No to place the image as-is.")
+            wrapMode: Text.Wrap
+        }
     }
 
     Dialogs.FileDialog {
@@ -140,6 +206,82 @@ EmptyPage {
 
         }
 
+    }
+
+    QQC.Dialog {
+        id: canvasSizeDialog
+
+        title: i18nc("@title:window", "Canvas Size")
+        modal: true
+        anchors.centerIn: parent
+        standardButtons: QQC.Dialog.Ok | QQC.Dialog.Cancel
+        onAboutToShow: {
+            const canvas = SpectacleCore.annotationDocument.canvasRect;
+            resizedCanvasWidth.value = Math.round(canvas.width);
+            resizedCanvasHeight.value = Math.round(canvas.height);
+        }
+        onAccepted: {
+            const document = SpectacleCore.annotationDocument;
+            const canvas = document.canvasRect;
+            document.resizeCanvas(Qt.rect(canvas.x, canvas.y,
+                                          resizedCanvasWidth.value,
+                                          resizedCanvasHeight.value));
+        }
+
+        contentItem: GridLayout {
+            columns: 2
+
+            QQC.Label {
+                text: i18nc("@label", "Width:")
+            }
+
+            QQC.SpinBox {
+                id: resizedCanvasWidth
+
+                from: 1
+                to: 32768
+                editable: true
+            }
+
+            QQC.Label {
+                text: i18nc("@label", "Height:")
+            }
+
+            QQC.SpinBox {
+                id: resizedCanvasHeight
+
+                from: 1
+                to: 32768
+                editable: true
+            }
+        }
+    }
+
+    QQC.Dialog {
+        id: rasterizeDialog
+
+        property var layerId
+
+        title: i18nc("@title:window", "Rasterize Layer")
+        modal: true
+        anchors.centerIn: parent
+        standardButtons: QQC.Dialog.Yes | QQC.Dialog.No
+        onOpened: standardButton(QQC.Dialog.Yes).forceActiveFocus()
+        onAccepted: SpectacleCore.annotationDocument.rasterizeLayer(layerId)
+
+        contentItem: QQC.Label {
+            text: i18nc("@info", "This is not a raster layer. Rasterize it?")
+            wrapMode: Text.Wrap
+        }
+    }
+
+    Connections {
+        target: SpectacleCore.annotationDocument
+
+        function onRasterizeRequired(id) {
+            rasterizeDialog.layerId = id;
+            rasterizeDialog.open();
+        }
     }
 
     QQC.Dialog {
@@ -238,11 +380,31 @@ EmptyPage {
 
         }
 
+
         Binding on currentIndex {
             value: SpectacleCore.currentSessionIndex
             restoreMode: Binding.RestoreNone
         }
 
+    }
+
+    // A sibling, not a child: TabBar folds any child Item into its tab model, which would
+    // make the button behave like a document tab.
+    QQC.ToolButton {
+        id: newTabButton
+
+        visible: documentTabs.visible
+        text: qsTr("+")
+        display: QQC.AbstractButton.TextOnly
+        // Sits immediately after the last tab, the way a browser does it, rather than
+        // drifting to the far edge of the strip.
+        anchors.left: documentTabs.left
+        anchors.leftMargin: Math.min(documentTabs.contentItem.contentWidth,
+                                     documentTabs.width - width)
+        height: documentTabs.height
+        onClicked: newCanvasDialog.open()
+        QQC.ToolTip.text: i18nc("@info:tooltip", "New Image Tab")
+        QQC.ToolTip.visible: hovered
     }
 
     // Editor-only actions live in their own bar that slides down from the tab bar.
@@ -343,19 +505,9 @@ EmptyPage {
                 }
             }
 
-            TtToolButton {
-                display: root.compactEditorBar ? TtToolButton.IconOnly : TtToolButton.TextBesideIcon
-                QQC.ToolTip.text: text
-                QQC.ToolTip.visible: hovered
-                text: i18nc("@action:button", "New Image Tab")
-                icon.name: "document-new"
-                onClicked: newCanvasDialog.open()
-            }
+            
 
             
-            UndoRedoGroup {
-                buttonHeight: QmlUtils.iconTextButtonHeight
-            }
 
         }
 
@@ -632,6 +784,7 @@ EmptyPage {
             id: screenshotViewComponent
 
             ScreenshotView {
+                onImageInsertRequested: (url, center) => root.requestImageInsert(url, center)
             }
         }
     }
@@ -653,13 +806,20 @@ EmptyPage {
             contentItem: RowLayout {
                 spacing: Kirigami.Units.mediumSpacing
 
+                QQC.Button {
+                    Layout.leftMargin: Kirigami.Units.mediumSpacing
+                    text: i18nc("@action:button", "Canvas Size")
+                    icon.name: "transform-scale"
+                    onClicked: canvasSizeDialog.open()
+                }
+
                 // Canvas facts belong where the zoom lives, not hidden in a dialog.
                 QQC.Label {
                     readonly property rect canvas: SpectacleCore.annotationDocument
                         ? SpectacleCore.annotationDocument.canvasRect
                         : Qt.rect(0, 0, 0, 0)
 
-                    Layout.leftMargin: Kirigami.Units.mediumSpacing
+                    Layout.leftMargin: 0
                     text: i18nc("@info:status canvas size in pixels", "%1 x %2",
                                 Math.round(canvas.width), Math.round(canvas.height))
                     color: Kirigami.Theme.disabledTextColor
@@ -690,7 +850,7 @@ EmptyPage {
 
                     from: contentLoader.item.minZoom * 100
                     to: contentLoader.item.maxZoom * 100
-                    stepSize: 25
+                    stepSize: 5
                     value: contentLoader.item.currentZoom * 100
                     textFromValue: (value, locale) => {
                         return Number(Math.round(value)).toLocaleString(locale, 'f', 0) + locale.percent;

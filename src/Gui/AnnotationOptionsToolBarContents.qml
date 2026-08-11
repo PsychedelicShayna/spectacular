@@ -16,7 +16,11 @@ Row {
     readonly property AnnotationTool tool: document.tool
     readonly property SelectedItemWrapper selectedItem: document.selectedItem
 
-    readonly property bool useSelectionOptions: tool.type === AnnotationTool.SelectTool || (tool.type === AnnotationTool.TextTool && selectedItem.options & AnnotationTool.TextOption)
+    readonly property bool hasObjectSelection: selectedItem && selectedItem.hasSelection
+    readonly property bool useSelectionOptions: hasObjectSelection
+        && (tool.type === AnnotationTool.SelectTool
+            || tool.type === AnnotationTool.TextTool
+                && (selectedItem.options & AnnotationTool.TextOption) !== 0)
     readonly property int options: useSelectionOptions ? selectedItem.options : tool.options
     property int displayMode: QQC.AbstractButton.TextBesideIcon
     property int focusPolicy: Qt.StrongFocus
@@ -27,14 +31,42 @@ Row {
 
     Timer {
         id: commitChangesTimer
+        property AnnotationDocument scheduledDocument: null
+        property SelectedItemWrapper scheduledSelectedItem: null
         interval: 250
-        onTriggered: root.selectedItem.commitChanges()
+        onTriggered: {
+            if (scheduledDocument === root.document
+                    && scheduledSelectedItem === root.selectedItem
+                    && root.hasObjectSelection)
+                scheduledSelectedItem.commitChanges()
+            scheduledDocument = null
+            scheduledSelectedItem = null
+        }
+    }
+
+    function scheduleSelectionCommit() {
+        if (!useSelectionOptions || !hasObjectSelection)
+            return
+        commitChangesTimer.scheduledDocument = document
+        commitChangesTimer.scheduledSelectedItem = selectedItem
+        commitChangesTimer.restart()
     }
 
     Connections {
         target: root.document
         function onSelectedItemWrapperChanged() {
             commitChangesTimer.stop()
+            commitChangesTimer.scheduledDocument = null
+            commitChangesTimer.scheduledSelectedItem = null
+        }
+    }
+
+    Connections {
+        target: root.tool
+        function onTypeChanged() {
+            commitChangesTimer.stop()
+            commitChangesTimer.scheduledDocument = null
+            commitChangesTimer.scheduledSelectedItem = null
         }
     }
 
@@ -107,10 +139,13 @@ Row {
                 anchors.verticalCenter: parent.verticalCenter
                 text: i18n("Stroke:")
                 checked: colorRect.color.a > 0
-                onToggled: if (root.useSelectionOptions) {
-                    root.selectedItem.strokeColor.a = checked
-                } else {
-                    root.tool.strokeColor.a = checked
+                onToggled: {
+                    if (root.useSelectionOptions) {
+                        root.selectedItem.strokeColor.a = checked
+                        root.scheduleSelectionCommit()
+                    } else {
+                        root.tool.strokeColor.a = checked
+                    }
                 }
             }
 
@@ -119,8 +154,8 @@ Row {
                 function setStrokeWidth() {
                     if (root.useSelectionOptions && root.selectedItem.strokeWidth !== spinBox.value) {
                         root.selectedItem.strokeWidth = spinBox.value
-                        commitChangesTimer.restart()
-                    } else {
+                        root.scheduleSelectionCommit()
+                    } else if (!root.useSelectionOptions) {
                         root.tool.strokeWidth = spinBox.value
                     }
                 }
@@ -213,10 +248,13 @@ Row {
                 anchors.verticalCenter: parent.verticalCenter
                 text: i18n("Fill:")
                 checked: colorRect.color.a > 0
-                onToggled: if (root.useSelectionOptions) {
-                    root.selectedItem.fillColor.a = checked
-                } else {
-                    root.tool.fillColor.a = checked
+                onToggled: {
+                    if (root.useSelectionOptions) {
+                        root.selectedItem.fillColor.a = checked
+                        root.scheduleSelectionCommit()
+                    } else {
+                        root.tool.fillColor.a = checked
+                    }
                 }
             }
 
@@ -272,8 +310,8 @@ Row {
                 function setStrength() {
                     if (root.useSelectionOptions && root.selectedItem.strength !== slider.value) {
                         root.selectedItem.strength = slider.value
-                        commitChangesTimer.restart()
-                    } else {
+                        root.scheduleSelectionCommit()
+                    } else if (!root.useSelectionOptions) {
                         root.tool.strength = slider.value
                     }
                 }
@@ -384,8 +422,8 @@ Row {
                 function setNumber() {
                     if (root.useSelectionOptions && root.selectedItem.number !== spinBox.value) {
                         root.selectedItem.number = spinBox.value
-                        commitChangesTimer.restart()
-                    } else {
+                        root.scheduleSelectionCommit()
+                    } else if (!root.useSelectionOptions) {
                         root.tool.number = spinBox.value
                     }
                 }
@@ -422,29 +460,15 @@ Row {
         anchors.verticalCenter: parent.verticalCenter
         visible: root.options & AnnotationTool.ShadowOption
         text: i18n("Shadow")
-        checked: {
-            if (root.tool.type === AnnotationTool.TextTool && root.selectedItem.options & AnnotationTool.TextOption) {
-                return root.tool.shadow;
-            } else if (root.useSelectionOptions) {
-                return root.selectedItem.shadow;
-            } else {
-                return root.tool.shadow;
-            }
-        }
+        checked: root.useSelectionOptions ? root.selectedItem.shadow : root.tool.shadow
         onToggled: {
-            let changed = false
-            if (root.tool.type === AnnotationTool.TextTool && root.selectedItem.options & AnnotationTool.TextOption) {
-                changed = root.selectedItem.shadow !== checked
-                root.selectedItem.shadow = checked;
-                root.tool.shadow = checked;
-            } else if (root.useSelectionOptions) {
-                changed = root.selectedItem.shadow !== checked
-                root.selectedItem.shadow = checked;
+            if (root.useSelectionOptions) {
+                if (root.selectedItem.shadow !== checked) {
+                    root.selectedItem.shadow = checked
+                    root.scheduleSelectionCommit()
+                }
             } else {
-                root.tool.shadow = checked;
-            }
-            if (changed) {
-                commitChangesTimer.restart();
+                root.tool.shadow = checked
             }
         }
     }

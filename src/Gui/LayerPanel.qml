@@ -102,6 +102,7 @@ QQC.Pane {
                 required property bool layerLocked
                 required property bool contentLocked
                 required property bool propertyLocked
+                required property bool hidden
 
                 width: layerList.width
                 height: Kirigami.Units.gridUnit * 2.5
@@ -116,6 +117,29 @@ QQC.Pane {
                     // selection tool so shared option routing targets the selected
                     // wrapper rather than the previously active drawing tool.
                     root.document.tool.type = AnnotationTool.SelectTool;
+                }
+
+                TapHandler {
+                    acceptedButtons: Qt.RightButton
+                    enabled: layerDelegate.kind !== LayerKind.Raster
+                    onTapped: layerContextMenu.popup()
+                }
+
+                QQC.Menu {
+                    id: layerContextMenu
+
+                    QQC.MenuItem {
+                        text: i18nc("@action:inmenu", "Transform")
+                        onTriggered: {
+                            root.document.selectLayer(layerDelegate.layerId);
+                            root.document.beginSelectionTransform();
+                        }
+                    }
+
+                    QQC.MenuItem {
+                        text: i18nc("@action:inmenu", "Rasterize Layer")
+                        onTriggered: SpectacleCore.annotationDocument.rasterizeLayer(layerDelegate.layerId)
+                    }
                 }
 
 
@@ -166,6 +190,19 @@ QQC.Pane {
 
                 contentItem: RowLayout {
                     spacing: Kirigami.Units.smallSpacing
+
+                    QQC.ToolButton {
+                        checkable: true
+                        checked: !layerDelegate.hidden
+                        display: QQC.AbstractButton.IconOnly
+                        icon.name: checked ? "view-visible" : "view-hidden"
+                        onToggled: root.document.setLayerHidden(layerDelegate.layerId, !checked)
+                        QQC.ToolTip.text: checked
+                            ? i18nc("@info:tooltip", "Hide layer")
+                            : i18nc("@info:tooltip", "Show layer")
+                        QQC.ToolTip.visible: hovered
+                        Accessible.name: QQC.ToolTip.text
+                    }
 
                     Kirigami.Icon {
                         source: layerDelegate.kind >= 10 ? "image-x-generic" : "draw-freehand"

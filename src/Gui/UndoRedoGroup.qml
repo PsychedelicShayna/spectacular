@@ -11,7 +11,6 @@ import org.kollage
 Grid {
     id: root
     property int focusPolicy: Qt.StrongFocus
-    property real buttonHeight: undoButton.implicitHeight
     property bool animationsEnabled: true
     spacing: Kirigami.Units.mediumSpacing
     columns: flow === Grid.LeftToRight ? visibleChildren.length : 1
@@ -25,7 +24,6 @@ Grid {
     TtToolButton {
         id: undoButton
         enabled: SpectacleCore.annotationDocument.undoStackDepth > 0
-        height: root.buttonHeight
         focusPolicy: root.focusPolicy
         display: QQC.ToolButton.IconOnly
         text: i18n("Undo")
@@ -36,7 +34,6 @@ Grid {
 
     TtToolButton {
         enabled: SpectacleCore.annotationDocument.redoStackDepth > 0
-        height: root.buttonHeight
         focusPolicy: root.focusPolicy
         display: QQC.ToolButton.IconOnly
         text: i18n("Redo")
