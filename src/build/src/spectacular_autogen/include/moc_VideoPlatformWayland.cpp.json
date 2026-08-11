@@ -1,0 +1,19 @@
+{
+    "classes": [
+        {
+            "className": "VideoPlatformWayland",
+            "final": true,
+            "lineNumber": 20,
+            "object": true,
+            "qualifiedClassName": "VideoPlatformWayland",
+            "superClasses": [
+                {
+                    "access": "public",
+                    "name": "VideoPlatform"
+                }
+            ]
+        }
+    ],
+    "inputFile": "VideoPlatformWayland.h",
+    "outputRevision": 69
+}

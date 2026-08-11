@@ -1,0 +1,6 @@
+<RCC>
+  <qresource prefix="/">
+    <file alias="/qt/qml/io/github/psychedelicshayna/spectacular">/home/shayna/source/github/PsychedelicShayna/spectacular/src/build/src/io/github/psychedelicshayna/spectacular</file>
+
+  </qresource>
+</RCC>

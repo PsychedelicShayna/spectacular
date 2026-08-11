@@ -278,19 +278,55 @@ EmptyPage {
             preventStealing: true
             z: 3
             onPressed: (mouse) => {
-                lastPosition = Qt.point(mouse.x, mouse.y);
+                // The handler rides inside the content it pans, so its local coordinates
+                // shift by exactly the amount we scroll. Track the cursor in scene space
+                // instead, or every drag feeds itself and the view jitters.
+                lastPosition = mapToItem(null, mouse.x, mouse.y);
                 mouse.accepted = true;
             }
             onPositionChanged: (mouse) => {
-                const dx = mouse.x - lastPosition.x;
-                const dy = mouse.y - lastPosition.y;
+                const scenePosition = mapToItem(null, mouse.x, mouse.y);
+                const dx = scenePosition.x - lastPosition.x;
+                const dy = scenePosition.y - lastPosition.y;
                 flickable.contentX = Math.max(-flickable.leftMargin,
                     Math.min(flickable.contentWidth - flickable.width + flickable.rightMargin,
                         flickable.contentX - dx));
                 flickable.contentY = Math.max(-flickable.topMargin,
                     Math.min(flickable.contentHeight - flickable.height + flickable.bottomMargin,
                         flickable.contentY - dy));
-                lastPosition = Qt.point(mouse.x, mouse.y);
+                lastPosition = scenePosition;
+            }
+        }
+
+        // Flameshot-style quick palette. Crop keeps right-click for capture scope cycling,
+        // so the wheel only arms itself for tools that actually carry a colour.
+        MouseArea {
+            anchors.fill: parent
+            acceptedButtons: Qt.RightButton
+            z: 3
+            enabled: colourWheel.colourCapableTool
+            onPressed: (mouse) => {
+                const point = mapToItem(root, mouse.x, mouse.y);
+                colourWheel.open(point.x, point.y);
+                mouse.accepted = true;
+            }
+        }
+
+        ColourWheelPopup {
+            id: colourWheel
+
+            parent: root
+            colourCapableTool: SpectacleCore.annotationDocument
+                && SpectacleCore.annotationDocument.tool.type !== AnnotationTool.CropTool
+                && SpectacleCore.annotationDocument.tool.type !== AnnotationTool.NoTool
+            onColourPicked: (colour) => {
+                const document = SpectacleCore.annotationDocument;
+                if (document.tool.options & AnnotationTool.StrokeOption)
+                    document.tool.strokeColor = colour;
+                if (document.tool.options & AnnotationTool.FillOption)
+                    document.tool.fillColor = colour;
+                if (document.tool.options & AnnotationTool.FontOption)
+                    document.tool.fontColor = colour;
             }
         }
 

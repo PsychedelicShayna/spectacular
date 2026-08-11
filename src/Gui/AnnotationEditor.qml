@@ -15,9 +15,21 @@ AnnotationViewport {
     // Capture mode represents cropping as NoTool; document editing uses CropTool.
     property bool captureMode: false
 
+    // Slot 1 leads with what the mode is for: cropping the capture, or selecting objects
+    // while editing. Pressing it again cycles to the other member of the pair.
     function activateSelectionSlot() {
         const cropTool = captureMode ? AnnotationTool.NoTool : AnnotationTool.CropTool;
-        document.tool.type = document.tool.type === cropTool ? AnnotationTool.SelectTool : cropTool;
+        const primary = captureMode ? cropTool : AnnotationTool.SelectTool;
+        const secondary = captureMode ? AnnotationTool.SelectTool : cropTool;
+        document.tool.type = document.tool.type === primary ? secondary : primary;
+    }
+
+    // Rectangle and ellipse are the same gesture with a different outline, so they share
+    // a slot and cycle, the way crop and select do.
+    function activateShapeSlot() {
+        document.tool.type = document.tool.type === AnnotationTool.RectangleTool
+            ? AnnotationTool.EllipseTool
+            : AnnotationTool.RectangleTool;
     }
 
     document: SpectacleCore.annotationDocument
@@ -60,14 +72,10 @@ AnnotationViewport {
         onActivated: root.activateSelectionSlot()
     }
 
-    ToolShortcut {
+    Shortcut {
+        enabled: root.enabled && !textTool.shouldShow
         sequence: "2"
-        tool: AnnotationTool.RectangleTool
-    }
-
-    ToolShortcut {
-        sequence: "4"
-        tool: AnnotationTool.EllipseTool
+        onActivated: root.activateShapeSlot()
     }
 
     ToolShortcut {

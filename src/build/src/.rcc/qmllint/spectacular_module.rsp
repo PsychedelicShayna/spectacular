@@ -1,0 +1,16 @@
+-I
+/home/shayna/source/github/PsychedelicShayna/spectacular/src/build/src
+-I
+/home/shayna/source/github/PsychedelicShayna/spectacular/src/build/src/io/github/psychedelicshayna/spectacular
+-I
+/home/shayna/source/github/PsychedelicShayna/spectacular/src/build/src
+-I
+/usr/lib/qt6/qml
+--resource
+/home/shayna/source/github/PsychedelicShayna/spectacular/src/build/src/.qt/rcc/qmake_io_github_psychedelicshayna_spectacular.qrc
+--resource
+/home/shayna/source/github/PsychedelicShayna/spectacular/src/build/src/.qt/rcc/spectacular_raw_qml_0.qrc
+--resource
+/home/shayna/source/github/PsychedelicShayna/spectacular/src/build/icons/.qt/rcc/spectacular_icons.qrc
+--module
+io.github.psychedelicshayna.spectacular

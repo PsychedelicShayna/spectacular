@@ -1,0 +1,7 @@
+appstreamtest 1 0
+filename_test 4 0.00897421
+document_session_test 4 0.00387246
+capture_scope_test 4 0.000876339
+history_store_test 4 0.00217061
+export_hooks_test 4 0.511067
+---

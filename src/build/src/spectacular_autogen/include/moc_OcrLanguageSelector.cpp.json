@@ -1,0 +1,109 @@
+{
+    "classes": [
+        {
+            "className": "OcrLanguageSelector",
+            "lineNumber": 26,
+            "object": true,
+            "properties": [
+                {
+                    "constant": false,
+                    "designable": true,
+                    "final": false,
+                    "index": 0,
+                    "lineNumber": 29,
+                    "name": "selectedLanguages",
+                    "notify": "selectedLanguagesChanged",
+                    "override": false,
+                    "read": "selectedLanguages",
+                    "required": false,
+                    "scriptable": true,
+                    "stored": true,
+                    "type": "QStringList",
+                    "user": true,
+                    "virtual": false,
+                    "write": "setSelectedLanguages"
+                },
+                {
+                    "constant": false,
+                    "designable": true,
+                    "final": false,
+                    "index": 1,
+                    "lineNumber": 30,
+                    "name": "isDefault",
+                    "notify": "selectedLanguagesChanged",
+                    "override": false,
+                    "read": "isDefault",
+                    "required": false,
+                    "scriptable": true,
+                    "stored": true,
+                    "type": "bool",
+                    "user": false,
+                    "virtual": false
+                },
+                {
+                    "constant": false,
+                    "designable": true,
+                    "final": false,
+                    "index": 2,
+                    "lineNumber": 31,
+                    "name": "hasChanges",
+                    "notify": "selectedLanguagesChanged",
+                    "override": false,
+                    "read": "hasChanges",
+                    "required": false,
+                    "scriptable": true,
+                    "stored": true,
+                    "type": "bool",
+                    "user": false,
+                    "virtual": false
+                }
+            ],
+            "qualifiedClassName": "OcrLanguageSelector",
+            "signals": [
+                {
+                    "access": "public",
+                    "arguments": [
+                        {
+                            "name": "languages",
+                            "type": "QStringList"
+                        }
+                    ],
+                    "index": 0,
+                    "lineNumber": 90,
+                    "name": "selectedLanguagesChanged",
+                    "returnType": "void"
+                }
+            ],
+            "slots": [
+                {
+                    "access": "private",
+                    "index": 1,
+                    "lineNumber": 93,
+                    "name": "onLanguageCheckboxChanged",
+                    "returnType": "void"
+                },
+                {
+                    "access": "private",
+                    "arguments": [
+                        {
+                            "name": "status",
+                            "type": "OcrManager::OcrStatus"
+                        }
+                    ],
+                    "index": 2,
+                    "lineNumber": 94,
+                    "name": "onOcrManagerStatusChanged",
+                    "returnType": "void"
+                }
+            ],
+            "superClasses": [
+                {
+                    "access": "public",
+                    "name": "QWidget"
+                }
+            ]
+        }
+    ],
+    "inputFile": "OcrLanguageSelector.h",
+    "outputRevision": 69
+}

@@ -389,7 +389,7 @@ EmptyPage {
                 displayMode: QQC.AbstractButton.IconOnly
                 flow: Grid.TopToBottom
                 showUndoRedo: false
-                showNoneButton: true
+                showNoneButton: false
             }
 
         }
@@ -421,10 +421,14 @@ EmptyPage {
         // Widen the hit area so the whole right column can be resized without
         // changing its width when editor-only panels appear.
         MouseArea {
+            id: columnGrip
+
+            // A hairline separator is a hard target, so the grab area reaches well past it.
             anchors.fill: parent
-            anchors.leftMargin: -Kirigami.Units.smallSpacing
-            anchors.rightMargin: -Kirigami.Units.smallSpacing
+            anchors.leftMargin: -Kirigami.Units.gridUnit
+            anchors.rightMargin: -Kirigami.Units.gridUnit
             cursorShape: Qt.SizeHorCursor
+            hoverEnabled: true
             onPositionChanged: (mouse) => {
                 if (!pressed)
                     return;
@@ -434,14 +438,73 @@ EmptyPage {
                 rightColumn.panelWidth = Math.max(rightColumn.minimumWidth,
                                                   Math.min(proposed, root.width * 0.6));
             }
+
+            // A grip so the edge reads as draggable instead of looking like a plain rule.
+            Rectangle {
+                anchors.centerIn: parent
+                width: parent.width
+                height: Kirigami.Units.gridUnit * 2
+                radius: width / 2
+                color: columnGrip.pressed ? palette.highlight
+                    : columnGrip.containsMouse ? palette.highlight
+                    : palette.mid
+                opacity: columnGrip.containsMouse || columnGrip.pressed ? 1 : 0.6
+            }
         }
     }
 
     Item {
         id: rightColumn
 
+        // Panel heights are user-adjustable; they start proportional and stay wherever
+        // they are dragged. 0 means "not dragged yet, use the proportional default".
         property real panelWidth: Kirigami.Units.gridUnit * 22
+        property real propertiesHeight: 0
+        property real layersHeight: 0
         readonly property real minimumWidth: Kirigami.Units.gridUnit * 14
+        readonly property real minimumPanelHeight: Kirigami.Units.gridUnit * 6
+
+        // A grab bar that resizes the panel below it by dragging.
+        component PanelGrip: Item {
+            required property string panel
+            implicitHeight: Kirigami.Units.gridUnit
+            z: 2
+            anchors.left: parent.left
+            anchors.right: parent.right
+
+            Rectangle {
+                anchors.centerIn: parent
+                width: Kirigami.Units.gridUnit * 3
+                height: Math.max(2, Kirigami.Units.smallSpacing / 2)
+                radius: height
+                color: gripArea.pressed || gripArea.containsMouse ? palette.highlight : palette.mid
+            }
+
+            MouseArea {
+                id: gripArea
+
+                // Generous target: a two pixel rule is not something to hunt for.
+                anchors.fill: parent
+                anchors.topMargin: -Kirigami.Units.smallSpacing
+                anchors.bottomMargin: -Kirigami.Units.smallSpacing
+                cursorShape: Qt.SizeVerCursor
+                hoverEnabled: true
+                onPositionChanged: (mouse) => {
+                    if (!pressed)
+                        return;
+
+                    const delta = mouse.y - height / 2;
+                    const limit = rightColumn.height - rightColumn.minimumPanelHeight * 2;
+                    if (parent.panel === "properties") {
+                        rightColumn.propertiesHeight = Math.max(rightColumn.minimumPanelHeight,
+                            Math.min(toolPropertiesPanel.height - delta, limit));
+                    } else {
+                        rightColumn.layersHeight = Math.max(rightColumn.minimumPanelHeight,
+                            Math.min(layerPanel.height - delta, limit));
+                    }
+                }
+            }
+        }
 
         visible: !SpectacleCore.videoMode
         width: visible ? Math.max(minimumWidth, panelWidth) : 0
@@ -458,6 +521,14 @@ EmptyPage {
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.top: parent.top
+            anchors.bottom: propertiesGrip.top
+        }
+
+        PanelGrip {
+            id: propertiesGrip
+
+            panel: "properties"
+            visible: toolPropertiesPanel.visible
             anchors.bottom: toolPropertiesPanel.top
         }
 
@@ -465,15 +536,16 @@ EmptyPage {
             id: toolPropertiesPanel
 
             property real reveal: root.editorActive ? 1 : 0
-            readonly property real expandedHeight: Math.min(rightColumn.height * 0.32,
-                                                            Kirigami.Units.gridUnit * 15)
+            readonly property real expandedHeight: rightColumn.propertiesHeight > 0
+                ? rightColumn.propertiesHeight
+                : Math.min(rightColumn.height * 0.32, Kirigami.Units.gridUnit * 15)
 
             active: SpectacleCore.annotationDocument !== null
             visible: height > 0
             height: expandedHeight * reveal
             anchors.left: parent.left
             anchors.right: parent.right
-            anchors.bottom: layerPanel.top
+            anchors.bottom: layersGrip.top
 
             Behavior on reveal {
                 NumberAnimation {
@@ -487,12 +559,21 @@ EmptyPage {
             }
         }
 
+        PanelGrip {
+            id: layersGrip
+
+            panel: "layers"
+            visible: layerPanel.visible
+            anchors.bottom: layerPanel.top
+        }
+
         Loader {
             id: layerPanel
 
             property real reveal: root.editorActive && root.layersVisible ? 1 : 0
-            readonly property real expandedHeight: Math.max(Kirigami.Units.gridUnit * 13,
-                                                            rightColumn.height * 0.38)
+            readonly property real expandedHeight: rightColumn.layersHeight > 0
+                ? rightColumn.layersHeight
+                : Math.max(Kirigami.Units.gridUnit * 13, rightColumn.height * 0.38)
 
             active: SpectacleCore.annotationDocument !== null
             visible: height > 0

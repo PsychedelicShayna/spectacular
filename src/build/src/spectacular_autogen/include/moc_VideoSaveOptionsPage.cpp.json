@@ -1,0 +1,18 @@
+{
+    "classes": [
+        {
+            "className": "VideoSaveOptionsPage",
+            "lineNumber": 16,
+            "object": true,
+            "qualifiedClassName": "VideoSaveOptionsPage",
+            "superClasses": [
+                {
+                    "access": "public",
+                    "name": "QWidget"
+                }
+            ]
+        }
+    ],
+    "inputFile": "VideoSaveOptionsPage.h",
+    "outputRevision": 69
+}

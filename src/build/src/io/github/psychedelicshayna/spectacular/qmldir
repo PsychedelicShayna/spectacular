@@ -1,0 +1,57 @@
+module io.github.psychedelicshayna.spectacular
+typeinfo spectacular.qmltypes
+depends QtCore
+depends QtQuick
+prefer :/qt/qml/io/github/psychedelicshayna/spectacular/
+AcceptAction 254.0 Gui/AcceptAction.qml
+AnimatedLoader 254.0 Gui/AnimatedLoader.qml
+AnnotationEditor 254.0 Gui/AnnotationEditor.qml
+AnnotationOptionsToolBarContents 254.0 Gui/AnnotationOptionsToolBarContents.qml
+AnnotationsToolBarContents 254.0 Gui/AnnotationsToolBarContents.qml
+ButtonGrid 254.0 Gui/ButtonGrid.qml
+CancelAction 254.0 Gui/CancelAction.qml
+CaptureModeButtonsColumn 254.0 Gui/CaptureModeButtonsColumn.qml
+CaptureOptions 254.0 Gui/CaptureOptions.qml
+CaptureOverlay 254.0 Gui/CaptureOverlay.qml
+CaptureSettingsColumn 254.0 Gui/CaptureSettingsColumn.qml
+CaptureSplitButton 254.0 Gui/CaptureSplitButton.qml
+ColourWheelPopup 254.0 Gui/ColourWheelPopup.qml
+CopyImageAction 254.0 Gui/CopyImageAction.qml
+CopyLocationAction 254.0 Gui/CopyLocationAction.qml
+DashedOutline 254.0 Gui/DashedOutline.qml
+DelaySpinBox 254.0 Gui/DelaySpinBox.qml
+DialogPage 254.0 Gui/DialogPage.qml
+EmptyPage 254.0 Gui/EmptyPage.qml
+ExportMenuButton 254.0 Gui/ExportMenuButton.qml
+HooksMenuButton 254.0 Gui/HooksMenuButton.qml
+FloatingBackground 254.0 Gui/FloatingBackground.qml
+FloatingToolBar 254.0 Gui/FloatingToolBar.qml
+Handle 254.0 Gui/Handle.qml
+HelpMenuButton 254.0 Gui/HelpMenuButton.qml
+HistoryView 254.0 Gui/HistoryView.qml
+InlineMessageList 254.0 Gui/InlineMessageList.qml
+Magnifier 254.0 Gui/Magnifier.qml
+NewScreenshotToolButton 254.0 Gui/NewScreenshotToolButton.qml
+OcrAction 254.0 Gui/OcrAction.qml
+OptionsMenuButton 254.0 Gui/OptionsMenuButton.qml
+LayerPanel 254.0 Gui/LayerPanel.qml
+Outline 254.0 Gui/Outline.qml
+singleton QmlUtils 254.0 Gui/QmlUtils.qml
+RecordAction 254.0 Gui/RecordAction.qml
+RecordingModeButtonsColumn 254.0 Gui/RecordingModeButtonsColumn.qml
+RecordingModeMenuButton 254.0 Gui/RecordingModeMenuButton.qml
+RecordingSettingsColumn 254.0 Gui/RecordingSettingsColumn.qml
+RecordingView 254.0 Gui/RecordingView.qml
+RecordOptions 254.0 Gui/RecordOptions.qml
+SaveAction 254.0 Gui/SaveAction.qml
+SaveAsAction 254.0 Gui/SaveAsAction.qml
+ScreenshotModeMenuButton 254.0 Gui/ScreenshotModeMenuButton.qml
+ScreenshotView 254.0 Gui/ScreenshotView.qml
+ShortcutsTextBox 254.0 Gui/ShortcutsTextBox.qml
+SizeLabel 254.0 Gui/SizeLabel.qml
+TextContextMenuConnection 254.0 Gui/TextContextMenuConnection.qml
+ToolPropertiesPanel 254.0 Gui/ToolPropertiesPanel.qml
+TtToolButton 254.0 Gui/TtToolButton.qml
+UndoRedoGroup 254.0 Gui/UndoRedoGroup.qml
+ViewerPage 254.0 Gui/ViewerPage.qml
+

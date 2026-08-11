@@ -1,0 +1,27 @@
+{
+    "classes": [
+        {
+            "className": "GeneralOptionsPage",
+            "lineNumber": 16,
+            "object": true,
+            "qualifiedClassName": "GeneralOptionsPage",
+            "signals": [
+                {
+                    "access": "public",
+                    "index": 0,
+                    "lineNumber": 36,
+                    "name": "ocrLanguageChanged",
+                    "returnType": "void"
+                }
+            ],
+            "superClasses": [
+                {
+                    "access": "public",
+                    "name": "QWidget"
+                }
+            ]
+        }
+    ],
+    "inputFile": "GeneralOptionsPage.h",
+    "outputRevision": 69
+}

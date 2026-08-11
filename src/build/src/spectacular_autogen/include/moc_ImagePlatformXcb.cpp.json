@@ -1,0 +1,107 @@
+{
+    "classes": [
+        {
+            "className": "ImagePlatformXcb",
+            "final": true,
+            "lineNumber": 16,
+            "object": true,
+            "qualifiedClassName": "ImagePlatformXcb",
+            "slots": [
+                {
+                    "access": "public",
+                    "arguments": [
+                        {
+                            "name": "shutterMode",
+                            "type": "ImagePlatform::ShutterMode"
+                        },
+                        {
+                            "name": "grabMode",
+                            "type": "ImagePlatform::GrabMode"
+                        },
+                        {
+                            "name": "includePointer",
+                            "type": "bool"
+                        },
+                        {
+                            "name": "includeDecorations",
+                            "type": "bool"
+                        },
+                        {
+                            "name": "includeShadow",
+                            "type": "bool"
+                        }
+                    ],
+                    "index": 0,
+                    "lineNumber": 29,
+                    "name": "doGrab",
+                    "returnType": "void"
+                },
+                {
+                    "access": "private",
+                    "index": 1,
+                    "lineNumber": 36,
+                    "name": "updateSupportedGrabModes",
+                    "returnType": "void"
+                },
+                {
+                    "access": "private",
+                    "arguments": [
+                        {
+                            "name": "grabMode",
+                            "type": "ImagePlatform::GrabMode"
+                        },
+                        {
+                            "name": "includePointer",
+                            "type": "bool"
+                        },
+                        {
+                            "name": "includeDecorations",
+                            "type": "bool"
+                        },
+                        {
+                            "name": "includeShadow",
+                            "type": "bool"
+                        }
+                    ],
+                    "index": 2,
+                    "lineNumber": 37,
+                    "name": "doGrabNow",
+                    "returnType": "void"
+                },
+                {
+                    "access": "private",
+                    "arguments": [
+                        {
+                            "name": "grabMode",
+                            "type": "ImagePlatform::GrabMode"
+                        },
+                        {
+                            "name": "includePointer",
+                            "type": "bool"
+                        },
+                        {
+                            "name": "includeDecorations",
+                            "type": "bool"
+                        },
+                        {
+                            "name": "includeShadow",
+                            "type": "bool"
+                        }
+                    ],
+                    "index": 3,
+                    "lineNumber": 38,
+                    "name": "doGrabOnClick",
+                    "returnType": "void"
+                }
+            ],
+            "superClasses": [
+                {
+                    "access": "public",
+                    "name": "ImagePlatform"
+                }
+            ]
+        }
+    ],
+    "inputFile": "ImagePlatformXcb.h",
+    "outputRevision": 69
+}

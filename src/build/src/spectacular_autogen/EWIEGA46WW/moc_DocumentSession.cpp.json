@@ -1,0 +1,352 @@
+{
+    "classes": [
+        {
+            "classInfos": [
+                {
+                    "name": "QML.Element",
+                    "value": "auto"
+                },
+                {
+                    "name": "QML.Creatable",
+                    "value": "false"
+                },
+                {
+                    "name": "QML.UncreatableReason",
+                    "value": "Document sessions are owned by Spectacular"
+                }
+            ],
+            "className": "DocumentSession",
+            "enums": [
+                {
+                    "isClass": true,
+                    "isFlag": false,
+                    "lineNumber": 37,
+                    "name": "DocumentOrigin",
+                    "values": [
+                        "Capture",
+                        "OpenedFile",
+                        "BlankCanvas",
+                        "HistoryFile"
+                    ]
+                }
+            ],
+            "lineNumber": 18,
+            "object": true,
+            "properties": [
+                {
+                    "constant": true,
+                    "designable": true,
+                    "final": true,
+                    "index": 0,
+                    "lineNumber": 23,
+                    "name": "origin",
+                    "override": false,
+                    "read": "origin",
+                    "required": false,
+                    "scriptable": true,
+                    "stored": true,
+                    "type": "DocumentOrigin",
+                    "user": false,
+                    "virtual": false
+                },
+                {
+                    "constant": true,
+                    "designable": true,
+                    "final": true,
+                    "index": 1,
+                    "lineNumber": 24,
+                    "name": "document",
+                    "override": false,
+                    "read": "document",
+                    "required": false,
+                    "scriptable": true,
+                    "stored": true,
+                    "type": "AnnotationDocument*",
+                    "user": false,
+                    "virtual": false
+                },
+                {
+                    "constant": true,
+                    "designable": true,
+                    "final": true,
+                    "index": 2,
+                    "lineNumber": 25,
+                    "name": "sourceUrl",
+                    "override": false,
+                    "read": "sourceUrl",
+                    "required": false,
+                    "scriptable": true,
+                    "stored": true,
+                    "type": "QUrl",
+                    "user": false,
+                    "virtual": false
+                },
+                {
+                    "constant": false,
+                    "designable": true,
+                    "final": true,
+                    "index": 3,
+                    "lineNumber": 26,
+                    "name": "saveUrl",
+                    "notify": "saveUrlChanged",
+                    "override": false,
+                    "read": "saveUrl",
+                    "required": false,
+                    "scriptable": true,
+                    "stored": true,
+                    "type": "QUrl",
+                    "user": false,
+                    "virtual": false
+                },
+                {
+                    "constant": false,
+                    "designable": true,
+                    "final": true,
+                    "index": 4,
+                    "lineNumber": 27,
+                    "name": "suggestedSaveUrl",
+                    "notify": "suggestedSaveUrlChanged",
+                    "override": false,
+                    "read": "suggestedSaveUrl",
+                    "required": false,
+                    "scriptable": true,
+                    "stored": true,
+                    "type": "QUrl",
+                    "user": false,
+                    "virtual": false,
+                    "write": "setSuggestedSaveUrl"
+                },
+                {
+                    "constant": false,
+                    "designable": true,
+                    "final": true,
+                    "index": 5,
+                    "lineNumber": 28,
+                    "name": "historyId",
+                    "notify": "historyIdChanged",
+                    "override": false,
+                    "read": "historyId",
+                    "required": false,
+                    "scriptable": true,
+                    "stored": true,
+                    "type": "QString",
+                    "user": false,
+                    "virtual": false
+                },
+                {
+                    "constant": false,
+                    "designable": true,
+                    "final": true,
+                    "index": 6,
+                    "lineNumber": 29,
+                    "name": "title",
+                    "notify": "titleChanged",
+                    "override": false,
+                    "read": "title",
+                    "required": false,
+                    "scriptable": true,
+                    "stored": true,
+                    "type": "QString",
+                    "user": false,
+                    "virtual": false
+                },
+                {
+                    "constant": true,
+                    "designable": true,
+                    "final": true,
+                    "index": 7,
+                    "lineNumber": 30,
+                    "name": "timestamp",
+                    "override": false,
+                    "read": "timestamp",
+                    "required": false,
+                    "scriptable": true,
+                    "stored": true,
+                    "type": "QDateTime",
+                    "user": false,
+                    "virtual": false
+                },
+                {
+                    "constant": false,
+                    "designable": true,
+                    "final": true,
+                    "index": 8,
+                    "lineNumber": 31,
+                    "name": "revision",
+                    "notify": "revisionChanged",
+                    "override": false,
+                    "read": "revision",
+                    "required": false,
+                    "scriptable": true,
+                    "stored": true,
+                    "type": "quint64",
+                    "user": false,
+                    "virtual": false
+                },
+                {
+                    "constant": false,
+                    "designable": true,
+                    "final": true,
+                    "index": 9,
+                    "lineNumber": 32,
+                    "name": "dirty",
+                    "notify": "dirtyChanged",
+                    "override": false,
+                    "read": "dirty",
+                    "required": false,
+                    "scriptable": true,
+                    "stored": true,
+                    "type": "bool",
+                    "user": false,
+                    "virtual": false
+                },
+                {
+                    "constant": false,
+                    "designable": true,
+                    "final": true,
+                    "index": 10,
+                    "lineNumber": 33,
+                    "name": "zoom",
+                    "notify": "zoomChanged",
+                    "override": false,
+                    "read": "zoom",
+                    "required": false,
+                    "scriptable": true,
+                    "stored": true,
+                    "type": "qreal",
+                    "user": false,
+                    "virtual": false,
+                    "write": "setZoom"
+                },
+                {
+                    "constant": false,
+                    "designable": true,
+                    "final": true,
+                    "index": 11,
+                    "lineNumber": 34,
+                    "name": "viewportPosition",
+                    "notify": "viewportPositionChanged",
+                    "override": false,
+                    "read": "viewportPosition",
+                    "required": false,
+                    "scriptable": true,
+                    "stored": true,
+                    "type": "QPointF",
+                    "user": false,
+                    "virtual": false,
+                    "write": "setViewportPosition"
+                }
+            ],
+            "qualifiedClassName": "DocumentSession",
+            "signals": [
+                {
+                    "access": "public",
+                    "index": 0,
+                    "lineNumber": 77,
+                    "name": "saveUrlChanged",
+                    "returnType": "void"
+                },
+                {
+                    "access": "public",
+                    "index": 1,
+                    "lineNumber": 78,
+                    "name": "suggestedSaveUrlChanged",
+                    "returnType": "void"
+                },
+                {
+                    "access": "public",
+                    "index": 2,
+                    "lineNumber": 79,
+                    "name": "historyIdChanged",
+                    "returnType": "void"
+                },
+                {
+                    "access": "public",
+                    "index": 3,
+                    "lineNumber": 80,
+                    "name": "titleChanged",
+                    "returnType": "void"
+                },
+                {
+                    "access": "public",
+                    "index": 4,
+                    "lineNumber": 81,
+                    "name": "revisionChanged",
+                    "returnType": "void"
+                },
+                {
+                    "access": "public",
+                    "index": 5,
+                    "lineNumber": 82,
+                    "name": "dirtyChanged",
+                    "returnType": "void"
+                },
+                {
+                    "access": "public",
+                    "index": 6,
+                    "lineNumber": 83,
+                    "name": "zoomChanged",
+                    "returnType": "void"
+                },
+                {
+                    "access": "public",
+                    "index": 7,
+                    "lineNumber": 84,
+                    "name": "viewportPositionChanged",
+                    "returnType": "void"
+                }
+            ],
+            "superClasses": [
+                {
+                    "access": "public",
+                    "name": "QObject"
+                }
+            ]
+        },
+        {
+            "classInfos": [
+                {
+                    "name": "QML.Element",
+                    "value": "auto"
+                },
+                {
+                    "name": "QML.Creatable",
+                    "value": "false"
+                },
+                {
+                    "name": "QML.UncreatableReason",
+                    "value": "The document model is owned by Spectacular"
+                }
+            ],
+            "className": "DocumentSessionModel",
+            "enums": [
+                {
+                    "isClass": false,
+                    "isFlag": false,
+                    "lineNumber": 108,
+                    "name": "Role",
+                    "values": [
+                        "SessionRole",
+                        "TitleRole",
+                        "DirtyRole",
+                        "OriginRole",
+                        "SourceUrlRole",
+                        "SaveUrlRole",
+                        "TimestampRole"
+                    ]
+                }
+            ],
+            "lineNumber": 101,
+            "object": true,
+            "qualifiedClassName": "DocumentSessionModel",
+            "superClasses": [
+                {
+                    "access": "public",
+                    "name": "QAbstractListModel"
+                }
+            ]
+        }
+    ],
+    "inputFile": "DocumentSession.h",
+    "outputRevision": 69
+}

@@ -1,0 +1,747 @@
+/* SPDX-FileCopyrightText: 2022 Noah Davis <noahadvs@gmail.com>
+ * SPDX-License-Identifier: LGPL-2.0-or-later
+ */
+
+import QtQuick
+import QtQuick.Controls as QQC
+import QtQuick.Dialogs as Dialogs
+import QtQuick.Layouts
+import QtQuick.Window
+import io.github.psychedelicshayna.spectacular
+import org.kde.kirigami as Kirigami
+import org.kollage
+
+/**
+ * This page is shown when a screenshot has been taken
+ * or accepted from the rectangular region capture mode.
+ *
+ * - There is a `contextWindow` context property that can be used to
+ * access the instance of the ViewerWindow.
+ */
+EmptyPage {
+    // leave some room for content if necessary
+
+    id: root
+
+    property bool layersVisible: true
+    // Text labels are dropped only when the window is genuinely too narrow for them.
+    readonly property bool compactHeader: root.width < Kirigami.Units.gridUnit * 46
+    // The editor bar carries more labels than the header, so it sheds them sooner.
+    readonly property bool compactEditorBar: root.width < Kirigami.Units.gridUnit * 62
+    readonly property bool editorActive: !SpectacleCore.videoMode && !SpectacleCore.historyVisible && SpectacleCore.annotationDocument !== null
+    // Used in ViewerWindow::setMode()
+    readonly property real minimumWidth: Math.max(header.implicitWidth, annotationsToolBar.implicitWidth + separator.implicitWidth + footerLoader.implicitWidth, 480)
+    readonly property real minimumHeight: header.implicitHeight + Math.max(annotationsToolBar.implicitHeight, footerLoader.implicitHeight)
+
+    function requestClose(index, dirty) {
+        if (dirty) {
+            closeDialog.sessionIndex = index;
+            closeDialog.open();
+        } else {
+            SpectacleCore.closeSession(index);
+        }
+    }
+
+    focus: true
+    LayoutMirroring.enabled: Qt.application.layoutDirection === Qt.RightToLeft
+    LayoutMirroring.childrenInherit: true
+    // Needed for scrolling via keyboard input
+    Keys.priority: Keys.AfterItem
+    Keys.enabled: root.editorActive
+    Keys.forwardTo: contentLoader.item
+
+    Dialogs.FileDialog {
+        id: openDialog
+
+        title: i18nc("@title:window", "Open Image")
+        fileMode: Dialogs.FileDialog.OpenFile
+        nameFilters: [i18nc("@item:inlistbox", "Images (*.png *.jpg *.jpeg *.webp *.bmp *.gif *.tif *.tiff)"), i18nc("@item:inlistbox", "All Files (*)")]
+        onAccepted: SpectacleCore.openImage(selectedFile)
+    }
+
+    Dialogs.FileDialog {
+        id: insertImageDialog
+
+        title: i18nc("@title:window", "Insert Image")
+        fileMode: Dialogs.FileDialog.OpenFile
+        nameFilters: [i18nc("@item:inlistbox", "Images (*.png *.jpg *.jpeg *.webp *.bmp *.gif *.tif *.tiff)"), i18nc("@item:inlistbox", "All Files (*)")]
+        onAccepted: contentLoader.item.insertImage(selectedFile)
+    }
+
+    Dialogs.FileDialog {
+        id: embedImageDialog
+
+        title: i18nc("@title:window", "Embed Image")
+        fileMode: Dialogs.FileDialog.OpenFile
+        nameFilters: [i18nc("@item:inlistbox", "Images (*.png *.jpg *.jpeg *.webp *.bmp *.gif *.tif *.tiff)"), i18nc("@item:inlistbox", "All Files (*)")]
+        onAccepted: contentLoader.item.embedImageFile(selectedFile)
+    }
+
+    Dialogs.ColorDialog {
+        id: canvasColorDialog
+
+        title: i18nc("@title:window", "Canvas Background")
+        selectedColor: Settings.blankCanvasColor
+    }
+
+    QQC.Dialog {
+        id: newCanvasDialog
+
+        title: i18nc("@title:window", "New Canvas")
+        modal: true
+        anchors.centerIn: parent
+        standardButtons: QQC.Dialog.Ok | QQC.Dialog.Cancel
+        onAccepted: SpectacleCore.createBlankCanvas(canvasWidth.value, canvasHeight.value, canvasColorDialog.selectedColor)
+
+        contentItem: GridLayout {
+            columns: 2
+
+            QQC.Label {
+                text: i18nc("@label", "Width:")
+            }
+
+            QQC.SpinBox {
+                id: canvasWidth
+
+                from: 1
+                to: 32768
+                value: Settings.blankCanvasWidth
+                editable: true
+            }
+
+            QQC.Label {
+                text: i18nc("@label", "Height:")
+            }
+
+            QQC.SpinBox {
+                id: canvasHeight
+
+                from: 1
+                to: 32768
+                value: Settings.blankCanvasHeight
+                editable: true
+            }
+
+            QQC.Label {
+                text: i18nc("@label", "Background:")
+            }
+
+            QQC.Button {
+                text: canvasColorDialog.selectedColor
+                onClicked: canvasColorDialog.open()
+
+                background: Rectangle {
+                    color: canvasColorDialog.selectedColor
+                    border.color: parent.palette.mid
+                    radius: Kirigami.Units.smallSpacing
+                }
+
+            }
+
+        }
+
+    }
+
+    QQC.Dialog {
+        id: closeDialog
+
+        property int sessionIndex: -1
+
+        title: i18nc("@title:window", "Save Changes?")
+        modal: true
+        anchors.centerIn: parent
+        width: Math.min(parent.width - Kirigami.Units.largeSpacing * 2, Kirigami.Units.gridUnit * 24)
+
+        contentItem: QQC.Label {
+            text: i18nc("@info", "This document has unsaved changes.")
+            wrapMode: Text.Wrap
+        }
+
+        footer: QQC.DialogButtonBox {
+            standardButtons: QQC.DialogButtonBox.Save | QQC.DialogButtonBox.Discard | QQC.DialogButtonBox.Cancel
+            onClicked: (button) => {
+                const standard = standardButton(button);
+                if (standard === QQC.DialogButtonBox.Save)
+                    SpectacleCore.saveAndCloseSession(closeDialog.sessionIndex);
+                else if (standard === QQC.DialogButtonBox.Discard)
+                    SpectacleCore.closeSession(closeDialog.sessionIndex, true);
+                closeDialog.close();
+            }
+        }
+
+    }
+
+    QQC.TabBar {
+        id: documentTabs
+
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        // The tab bar is shared chrome: it belongs to both modes, not just the editor.
+        visible: count > 0 && !SpectacleCore.videoMode
+
+        // The stock bar is lighter than the toolbars around it and its buttons carry no
+        // affordance, so it reads as a blank strip. Sink it and outline the active tab.
+        background: Rectangle {
+            color: Qt.darker(palette.window, 1.2)
+
+            Kirigami.Separator {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+            }
+        }
+
+        Repeater {
+            model: SpectacleCore.documents
+
+            QQC.TabButton {
+                id: tabButton
+
+                required property int index
+                required property string title
+                required property bool dirty
+
+                readonly property bool current: QQC.TabBar.tabBar.currentIndex === index
+
+                text: (dirty ? qsTr("*") : "") + title
+                // Content-sized so several tabs read as tabs instead of one stretched strip.
+                width: Math.min(implicitWidth, Kirigami.Units.gridUnit * 14)
+                onClicked: SpectacleCore.currentSessionIndex = index
+
+                background: Rectangle {
+                    color: tabButton.current ? palette.window
+                        : tabButton.hovered ? Qt.lighter(palette.window, 1.1)
+                        : "transparent"
+                    radius: Kirigami.Units.smallSpacing
+                    border.width: tabButton.current ? 1 : 0
+                    border.color: palette.highlight
+                }
+                contentItem: RowLayout {
+                    QQC.Label {
+                        Layout.fillWidth: true
+                        text: parent.parent.text
+                        elide: Text.ElideMiddle
+                    }
+
+                    QQC.ToolButton {
+                        text: qsTr("×")
+                        display: QQC.AbstractButton.TextOnly
+                        onClicked: root.requestClose(index, dirty)
+                        QQC.ToolTip.text: i18nc("@info:tooltip", "Close")
+                        QQC.ToolTip.visible: hovered
+                    }
+
+                }
+
+            }
+
+        }
+
+        Binding on currentIndex {
+            value: SpectacleCore.currentSessionIndex
+            restoreMode: Binding.RestoreNone
+        }
+
+    }
+
+    // Editor-only actions live in their own bar that slides down from the tab bar.
+    QQC.ToolBar {
+        id: editorToolBar
+
+        // The bar belongs to the canvas column: it starts right of the tool rail and stops
+        // at the right column, so it never runs above the image history.
+        anchors.left: separator.right
+        anchors.right: rightColumnSeparator.left
+        anchors.top: documentTabs.bottom
+        // Collapsing to zero height keeps everything anchored below it in place when hidden.
+        height: root.editorActive ? implicitHeight : 0
+        clip: true
+        visible: height > 0
+
+        Behavior on height {
+            NumberAnimation {
+                duration: Kirigami.Units.longDuration
+                easing.type: Easing.OutCubic
+            }
+        }
+        transform: Translate {
+            y: root.editorActive ? 0 : -editorToolBar.height
+
+            Behavior on y {
+                NumberAnimation {
+                    duration: Kirigami.Units.longDuration
+                    easing.type: Easing.OutCubic
+                }
+            }
+        }
+
+        Behavior on opacity {
+            NumberAnimation {
+                duration: Kirigami.Units.longDuration
+                easing.type: Easing.OutCubic
+            }
+        }
+
+        contentItem: ButtonGrid {
+            animationsEnabled: true
+
+            TtToolButton {
+                display: root.compactEditorBar ? TtToolButton.IconOnly : TtToolButton.TextBesideIcon
+                QQC.ToolTip.text: text
+                QQC.ToolTip.visible: hovered
+
+                action: QQC.Action {
+                    text: i18nc("@action:button", "Insert Image")
+                    icon.name: "document-import"
+                    shortcut: "I"
+                    enabled: root.editorActive && (SpectacleCore.annotationDocument.selectedItem.options & AnnotationTool.TextOption) === 0
+                    onTriggered: insertImageDialog.open()
+                }
+
+            }
+
+            TtToolButton {
+                display: root.compactEditorBar ? TtToolButton.IconOnly : TtToolButton.TextBesideIcon
+                QQC.ToolTip.text: text
+                QQC.ToolTip.visible: hovered
+
+                action: QQC.Action {
+                    text: i18nc("@action:button", "Paste Image")
+                    icon.name: "edit-paste"
+                    shortcut: StandardKey.Paste
+                    enabled: root.editorActive && (SpectacleCore.annotationDocument.selectedItem.options & AnnotationTool.TextOption) === 0
+                    onTriggered: contentLoader.item.pasteImage()
+                }
+
+            }
+
+            TtToolButton {
+                display: root.compactEditorBar ? TtToolButton.IconOnly : TtToolButton.TextBesideIcon
+                QQC.ToolTip.text: text
+                QQC.ToolTip.visible: hovered
+
+                action: QQC.Action {
+                    text: i18nc("@action:button", "Embed Image")
+                    icon.name: "insert-image"
+                    enabled: root.editorActive && (SpectacleCore.annotationDocument.selectedItem.options & AnnotationTool.TextOption) === 0
+                    onTriggered: embedImageDialog.open()
+                }
+            }
+
+            TtToolButton {
+                display: root.compactEditorBar ? TtToolButton.IconOnly : TtToolButton.TextBesideIcon
+                QQC.ToolTip.text: text
+                QQC.ToolTip.visible: hovered
+
+                action: QQC.Action {
+                    text: i18nc("@action:button", "Paste Embedded")
+                    icon.name: "edit-paste"
+                    shortcut: "Ctrl+Shift+V"
+                    enabled: root.editorActive && (SpectacleCore.annotationDocument.selectedItem.options & AnnotationTool.TextOption) === 0
+                    onTriggered: contentLoader.item.pasteEmbedded()
+                }
+            }
+
+            TtToolButton {
+                display: root.compactEditorBar ? TtToolButton.IconOnly : TtToolButton.TextBesideIcon
+                QQC.ToolTip.text: text
+                QQC.ToolTip.visible: hovered
+                text: i18nc("@action:button", "New Image Tab")
+                icon.name: "document-new"
+                onClicked: newCanvasDialog.open()
+            }
+
+            
+            UndoRedoGroup {
+                buttonHeight: QmlUtils.iconTextButtonHeight
+            }
+
+        }
+
+    }
+
+    InlineMessageList {
+        id: inlineMessageList
+
+        // parent is contentItem
+        anchors.left: separator.right
+        anchors.right: rightColumnSeparator.left
+        anchors.top: editorToolBar.bottom
+    }
+
+    // parent is contentItem
+    QQC.Pane {
+        id: annotationsToolBar
+
+        anchors.left: parent.left
+        anchors.top: documentTabs.bottom
+        visible: root.editorActive
+        leftPadding: header.leftPadding
+        rightPadding: header.rightPadding
+        topPadding: header.topPadding
+        bottomPadding: header.bottomPadding
+
+        contentItem: Loader {
+            active: root.editorActive
+
+            sourceComponent: AnnotationsToolBarContents {
+                displayMode: QQC.AbstractButton.IconOnly
+                flow: Grid.TopToBottom
+                showUndoRedo: false
+                showNoneButton: true
+            }
+
+        }
+
+        background: Rectangle {
+            color: parent.palette.window
+        }
+
+    }
+
+    // parent is contentItem
+    Kirigami.Separator {
+        id: separator
+
+        visible: root.editorActive
+        anchors.left: annotationsToolBar.right
+        anchors.top: documentTabs.bottom
+        anchors.bottom: parent.bottom
+    }
+
+    Kirigami.Separator {
+        id: rightColumnSeparator
+
+        visible: rightColumn.visible
+        anchors.right: rightColumn.left
+        anchors.top: documentTabs.bottom
+        anchors.bottom: parent.bottom
+
+        // Widen the hit area so the whole right column can be resized without
+        // changing its width when editor-only panels appear.
+        MouseArea {
+            anchors.fill: parent
+            anchors.leftMargin: -Kirigami.Units.smallSpacing
+            anchors.rightMargin: -Kirigami.Units.smallSpacing
+            cursorShape: Qt.SizeHorCursor
+            onPositionChanged: (mouse) => {
+                if (!pressed)
+                    return;
+
+                const proposed = rightColumn.width - mapToItem(root, mouse.x, mouse.y).x
+                    + rightColumnSeparator.x;
+                rightColumn.panelWidth = Math.max(rightColumn.minimumWidth,
+                                                  Math.min(proposed, root.width * 0.6));
+            }
+        }
+    }
+
+    Item {
+        id: rightColumn
+
+        property real panelWidth: Kirigami.Units.gridUnit * 22
+        readonly property real minimumWidth: Kirigami.Units.gridUnit * 14
+
+        visible: !SpectacleCore.videoMode
+        width: visible ? Math.max(minimumWidth, panelWidth) : 0
+        anchors.right: parent.right
+        // The column is a sibling of the canvas column, so it starts at the tabs and owns
+        // the full height rather than sitting below the editor bar or message list.
+        anchors.top: documentTabs.bottom
+        anchors.bottom: parent.bottom
+        clip: true
+
+        HistoryView {
+            id: historyPanel
+
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.bottom: toolPropertiesPanel.top
+        }
+
+        Loader {
+            id: toolPropertiesPanel
+
+            property real reveal: root.editorActive ? 1 : 0
+            readonly property real expandedHeight: Math.min(rightColumn.height * 0.32,
+                                                            Kirigami.Units.gridUnit * 15)
+
+            active: SpectacleCore.annotationDocument !== null
+            visible: height > 0
+            height: expandedHeight * reveal
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: layerPanel.top
+
+            Behavior on reveal {
+                NumberAnimation {
+                    duration: Kirigami.Units.longDuration
+                    easing.type: Easing.OutCubic
+                }
+            }
+
+            sourceComponent: ToolPropertiesPanel {
+                document: SpectacleCore.annotationDocument
+            }
+        }
+
+        Loader {
+            id: layerPanel
+
+            property real reveal: root.editorActive && root.layersVisible ? 1 : 0
+            readonly property real expandedHeight: Math.max(Kirigami.Units.gridUnit * 13,
+                                                            rightColumn.height * 0.38)
+
+            active: SpectacleCore.annotationDocument !== null
+            visible: height > 0
+            width: parent.width
+            height: expandedHeight * reveal
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+
+            // Animate both the occupied height and an upward translation, mirroring
+            // the editor toolbar's slide down from the tab bar.
+            transform: Translate {
+                y: layerPanel.expandedHeight * (1 - layerPanel.reveal)
+            }
+
+            Behavior on reveal {
+                NumberAnimation {
+                    duration: Kirigami.Units.longDuration
+                    easing.type: Easing.OutCubic
+                }
+            }
+
+            sourceComponent: LayerPanel {
+                document: SpectacleCore.annotationDocument
+                onCloseRequested: root.layersVisible = false
+            }
+        }
+    }
+
+    // parent is contentItem
+    Loader {
+        id: contentLoader
+
+        sourceComponent: SpectacleCore.videoMode ? recordingViewComponent : screenshotViewComponent
+
+        anchors {
+            left: footerLoader.left
+            right: rightColumnSeparator.left
+            top: inlineMessageList.bottom
+            bottom: footerLoader.top
+        }
+
+        Component {
+            id: recordingViewComponent
+
+            RecordingView {
+            }
+        }
+
+        Component {
+            id: screenshotViewComponent
+
+            ScreenshotView {
+            }
+        }
+    }
+
+    Loader {
+        id: footerLoader
+
+        anchors.left: separator.right
+        anchors.right: rightColumnSeparator.left
+        anchors.bottom: parent.bottom
+        visible: root.editorActive
+        active: visible
+
+        // parent is contentItem
+        sourceComponent: QQC.ToolBar {
+            position: QQC.ToolBar.Footer
+            contentHeight: QmlUtils.iconTextButtonHeight
+
+            contentItem: RowLayout {
+                spacing: Kirigami.Units.mediumSpacing
+
+                Item {
+                    Layout.fillWidth: true
+                }
+
+
+                QQC.Label {
+                    id: zoomLabel
+
+                    text: i18n("Zoom:")
+                }
+
+                QQC.SpinBox {
+                    id: zoomEditor
+
+                    from: contentLoader.item.minZoom * 100
+                    to: contentLoader.item.maxZoom * 100
+                    stepSize: 25
+                    value: contentLoader.item.currentZoom * 100
+                    textFromValue: (value, locale) => {
+                        return Number(Math.round(value)).toLocaleString(locale, 'f', 0) + locale.percent;
+                    }
+                    valueFromText: (text, locale) => {
+                        return Number.fromLocaleString(locale, text.replace(/\D/g, ''));
+                    }
+                    QQC.ToolTip.text: i18n("Image Zoom")
+                    QQC.ToolTip.visible: hovered
+                    QQC.ToolTip.delay: Kirigami.Units.toolTipDelay
+                    onValueModified: contentLoader.item.zoomToPercent(Math.round(value) / 100)
+
+                    Binding {
+                        target: zoomEditor.contentItem
+                        property: "horizontalAlignment"
+                        value: Text.AlignRight
+                        restoreMode: Binding.RestoreNone
+                    }
+
+                    TextContextMenuConnection {
+                        target: zoomEditor.contentItem
+                    }
+
+                }
+
+            }
+
+        }
+
+    }
+
+    Shortcut {
+        enabled: !SpectacleCore.videoMode && contentLoader.item !== null
+        sequences: [StandardKey.ZoomIn]
+        onActivated: contentLoader.item.zoomIn()
+    }
+
+    Shortcut {
+        enabled: !SpectacleCore.videoMode && contentLoader.item !== null
+        sequences: [StandardKey.ZoomOut]
+        onActivated: contentLoader.item.zoomOut()
+    }
+
+    Shortcut {
+        enabled: documentTabs.count > 1
+        sequences: ["Ctrl+Tab"]
+        onActivated: SpectacleCore.currentSessionIndex = (SpectacleCore.currentSessionIndex + 1) % documentTabs.count
+    }
+
+    Shortcut {
+        enabled: documentTabs.count > 1
+        sequences: ["Ctrl+Shift+Tab"]
+        onActivated: SpectacleCore.currentSessionIndex = (SpectacleCore.currentSessionIndex - 1 + documentTabs.count) % documentTabs.count
+    }
+    // FIXME: This shortcut only exists here because spectacle interprets "Ctrl+Shift+,"
+
+    // as "Ctrl+Shift+<" for some reason unless we use a QML Shortcut.
+    Shortcut {
+        sequences: [StandardKey.Preferences]
+        onActivated: contextWindow.showPreferencesDialog()
+    }
+
+    header: QQC.ToolBar {
+        id: header
+
+        contentItem: Item {
+            implicitWidth: mainToolBarContents.implicitWidth
+            implicitHeight: mainToolBarContents.implicitHeight
+
+            ButtonGrid {
+                id: mainToolBarContents
+
+                animationsEnabled: true
+
+            CaptureSplitButton {
+                onCaptureRequested: (recording, captureMode, recordingMode) => {
+                    if (recording)
+                        SpectacleCore.startRecording(recordingMode < 0 ? RecordingModeModel.Region : recordingMode);
+                    else
+                        SpectacleCore.takeNewScreenshot(captureMode);
+                }
+            }
+
+            TtToolButton {
+                display: root.compactHeader ? TtToolButton.IconOnly : TtToolButton.TextBesideIcon
+                visible: action.enabled
+
+                action: CopyImageAction {
+                }
+
+            }
+
+            TtToolButton {
+                display: root.compactHeader ? TtToolButton.IconOnly : TtToolButton.TextBesideIcon
+                text: i18nc("@action:button", "Open")
+                icon.name: "document-open"
+                onClicked: openDialog.open()
+            }
+
+            TtToolButton {
+                display: root.compactHeader ? TtToolButton.IconOnly : TtToolButton.TextBesideIcon
+                visible: action.enabled
+
+                action: SaveAction {
+                }
+
+            }
+
+            TtToolButton {
+                display: root.compactHeader ? TtToolButton.IconOnly : TtToolButton.TextBesideIcon
+
+                action: SaveAsAction {
+                }
+
+            }
+
+            ExportMenuButton {
+                display: root.compactHeader ? TtToolButton.IconOnly : TtToolButton.TextBesideIcon
+            }
+
+            HooksMenuButton {
+                display: root.compactHeader ? TtToolButton.IconOnly : TtToolButton.TextBesideIcon
+            }
+
+            TtToolButton {
+                display: root.compactHeader ? TtToolButton.IconOnly : TtToolButton.TextBesideIcon
+                visible: SpectacleCore.ocrAvailable
+
+                action: OcrAction {
+                }
+
+            }
+
+            // Help and application settings are not capture parameters, so they stay out here.
+            OptionsMenuButton {
+                display: root.compactHeader ? TtToolButton.IconOnly : TtToolButton.TextBesideIcon
+            }
+
+            QQC.ToolSeparator {
+                height: QmlUtils.iconTextButtonHeight
+            }
+
+            TtToolButton {
+                id: modeSwitch
+
+                // A mode change is not a peer of the actions beside it; it always keeps its text.
+                display: TtToolButton.TextBesideIcon
+                visible: !SpectacleCore.videoMode
+                text: root.editorActive
+                    ? i18nc("@action:button", "Return to Viewer")
+                    : i18nc("@action:button", "Enter Editor")
+                icon.name: root.editorActive ? "view-history" : "document-edit"
+                enabled: root.editorActive || SpectacleCore.currentSession !== null
+                onClicked: SpectacleCore.historyVisible = root.editorActive
+            }
+
+            }
+
+    }
+    }
+
+}

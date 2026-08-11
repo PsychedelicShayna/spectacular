@@ -1,0 +1,43 @@
+{
+    "classes": [
+        {
+            "className": "ViewerWindow",
+            "lineNumber": 20,
+            "methods": [
+                {
+                    "access": "public",
+                    "index": 2,
+                    "lineNumber": 40,
+                    "name": "startDrag",
+                    "returnType": "void"
+                }
+            ],
+            "object": true,
+            "qualifiedClassName": "ViewerWindow",
+            "slots": [
+                {
+                    "access": "private",
+                    "index": 0,
+                    "lineNumber": 51,
+                    "name": "updateColor",
+                    "returnType": "void"
+                },
+                {
+                    "access": "private",
+                    "index": 1,
+                    "lineNumber": 52,
+                    "name": "updateMinimumSize",
+                    "returnType": "void"
+                }
+            ],
+            "superClasses": [
+                {
+                    "access": "public",
+                    "name": "SpectacleWindow"
+                }
+            ]
+        }
+    ],
+    "inputFile": "ViewerWindow.h",
+    "outputRevision": 69
+}

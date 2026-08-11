@@ -1,0 +1,6 @@
+<RCC>
+  <qresource prefix="/qt/qml/io/github/psychedelicshayna/spectacular">
+    <file alias="qmldir">/home/shayna/source/github/PsychedelicShayna/spectacular/src/build/src/io/github/psychedelicshayna/spectacular/qmldir</file>
+  </qresource>
+</RCC>
+

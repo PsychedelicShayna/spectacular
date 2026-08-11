@@ -1,0 +1,166 @@
+{
+    "classes": [
+        {
+            "className": "OcrWorker",
+            "lineNumber": 26,
+            "object": true,
+            "qualifiedClassName": "OcrWorker",
+            "signals": [
+                {
+                    "access": "public",
+                    "arguments": [
+                        {
+                            "name": "text",
+                            "type": "QString"
+                        },
+                        {
+                            "name": "success",
+                            "type": "bool"
+                        }
+                    ],
+                    "index": 0,
+                    "lineNumber": 37,
+                    "name": "imageProcessed",
+                    "returnType": "void"
+                }
+            ],
+            "slots": [
+                {
+                    "access": "public",
+                    "arguments": [
+                        {
+                            "name": "image",
+                            "type": "QImage"
+                        },
+                        {
+                            "name": "tesseract",
+                            "type": "TessBaseAPI*"
+                        }
+                    ],
+                    "index": 1,
+                    "lineNumber": 34,
+                    "name": "processImage",
+                    "returnType": "void"
+                }
+            ],
+            "superClasses": [
+                {
+                    "access": "public",
+                    "name": "QObject"
+                }
+            ]
+        },
+        {
+            "className": "OcrManager",
+            "enums": [
+                {
+                    "isClass": true,
+                    "isFlag": false,
+                    "lineNumber": 54,
+                    "name": "OcrStatus",
+                    "values": [
+                        "Ready",
+                        "Processing",
+                        "Error"
+                    ]
+                }
+            ],
+            "lineNumber": 47,
+            "object": true,
+            "qualifiedClassName": "OcrManager",
+            "signals": [
+                {
+                    "access": "public",
+                    "arguments": [
+                        {
+                            "name": "text",
+                            "type": "QString"
+                        },
+                        {
+                            "name": "languageCodes",
+                            "type": "QStringList"
+                        },
+                        {
+                            "name": "success",
+                            "type": "bool"
+                        }
+                    ],
+                    "index": 0,
+                    "lineNumber": 125,
+                    "name": "textRecognized",
+                    "returnType": "void"
+                },
+                {
+                    "access": "public",
+                    "arguments": [
+                        {
+                            "name": "status",
+                            "type": "OcrStatus"
+                        }
+                    ],
+                    "index": 1,
+                    "lineNumber": 131,
+                    "name": "statusChanged",
+                    "returnType": "void"
+                }
+            ],
+            "slots": [
+                {
+                    "access": "public",
+                    "arguments": [
+                        {
+                            "name": "image",
+                            "type": "QImage"
+                        }
+                    ],
+                    "index": 2,
+                    "lineNumber": 106,
+                    "name": "recognizeText",
+                    "returnType": "void"
+                },
+                {
+                    "access": "public",
+                    "arguments": [
+                        {
+                            "name": "image",
+                            "type": "QImage"
+                        },
+                        {
+                            "name": "languageCode",
+                            "type": "QString"
+                        }
+                    ],
+                    "index": 3,
+                    "lineNumber": 116,
+                    "name": "recognizeTextWithLanguage",
+                    "returnType": "void"
+                },
+                {
+                    "access": "private",
+                    "arguments": [
+                        {
+                            "name": "text",
+                            "type": "QString"
+                        },
+                        {
+                            "name": "success",
+                            "type": "bool"
+                        }
+                    ],
+                    "index": 4,
+                    "lineNumber": 134,
+                    "name": "handleRecognitionComplete",
+                    "returnType": "void"
+                }
+            ],
+            "superClasses": [
+                {
+                    "access": "public",
+                    "name": "QObject"
+                }
+            ]
+        }
+    ],
+    "inputFile": "OcrManager.h",
+    "outputRevision": 69
+}

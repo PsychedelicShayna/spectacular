@@ -1,0 +1,811 @@
+{
+    "classes": [
+        {
+            "classInfos": [
+                {
+                    "name": "QML.Element",
+                    "value": "auto"
+                },
+                {
+                    "name": "QML.Singleton",
+                    "value": "true"
+                }
+            ],
+            "className": "SpectacleCore",
+            "lineNumber": 34,
+            "methods": [
+                {
+                    "access": "public",
+                    "arguments": [
+                        {
+                            "name": "index",
+                            "type": "int"
+                        }
+                    ],
+                    "index": 21,
+                    "lineNumber": 89,
+                    "name": "saveAndCloseSession",
+                    "returnType": "void"
+                },
+                {
+                    "access": "public",
+                    "index": 22,
+                    "isConst": true,
+                    "lineNumber": 101,
+                    "name": "ocrAvailableLanguages",
+                    "returnType": "QVariantMap"
+                },
+                {
+                    "access": "public",
+                    "arguments": [
+                        {
+                            "name": "languageCode",
+                            "type": "QString"
+                        }
+                    ],
+                    "index": 23,
+                    "lineNumber": 102,
+                    "name": "startOcrExtraction",
+                    "returnType": "bool"
+                },
+                {
+                    "access": "public",
+                    "index": 24,
+                    "isCloned": true,
+                    "lineNumber": 102,
+                    "name": "startOcrExtraction",
+                    "returnType": "bool"
+                },
+                {
+                    "access": "public",
+                    "arguments": [
+                        {
+                            "name": "url",
+                            "type": "QUrl"
+                        }
+                    ],
+                    "index": 25,
+                    "lineNumber": 103,
+                    "name": "openImage",
+                    "returnType": "bool"
+                },
+                {
+                    "access": "public",
+                    "arguments": [
+                        {
+                            "name": "width",
+                            "type": "int"
+                        },
+                        {
+                            "name": "height",
+                            "type": "int"
+                        },
+                        {
+                            "name": "background",
+                            "type": "QColor"
+                        }
+                    ],
+                    "index": 26,
+                    "lineNumber": 104,
+                    "name": "createBlankCanvas",
+                    "returnType": "bool"
+                },
+                {
+                    "access": "public",
+                    "arguments": [
+                        {
+                            "name": "center",
+                            "type": "QPointF"
+                        },
+                        {
+                            "name": "visibleViewport",
+                            "type": "QSizeF"
+                        }
+                    ],
+                    "index": 27,
+                    "lineNumber": 105,
+                    "name": "pasteImage",
+                    "returnType": "bool"
+                },
+                {
+                    "access": "public",
+                    "arguments": [
+                        {
+                            "name": "url",
+                            "type": "QUrl"
+                        },
+                        {
+                            "name": "center",
+                            "type": "QPointF"
+                        },
+                        {
+                            "name": "visibleViewport",
+                            "type": "QSizeF"
+                        }
+                    ],
+                    "index": 28,
+                    "lineNumber": 106,
+                    "name": "insertImage",
+                    "returnType": "bool"
+                },
+                {
+                    "access": "public",
+                    "arguments": [
+                        {
+                            "name": "center",
+                            "type": "QPointF"
+                        },
+                        {
+                            "name": "visibleViewport",
+                            "type": "QSizeF"
+                        }
+                    ],
+                    "index": 29,
+                    "lineNumber": 107,
+                    "name": "pasteEmbedded",
+                    "returnType": "bool"
+                },
+                {
+                    "access": "public",
+                    "arguments": [
+                        {
+                            "name": "url",
+                            "type": "QUrl"
+                        },
+                        {
+                            "name": "center",
+                            "type": "QPointF"
+                        },
+                        {
+                            "name": "visibleViewport",
+                            "type": "QSizeF"
+                        }
+                    ],
+                    "index": 30,
+                    "lineNumber": 108,
+                    "name": "embedImageFile",
+                    "returnType": "bool"
+                },
+                {
+                    "access": "public",
+                    "arguments": [
+                        {
+                            "name": "index",
+                            "type": "int"
+                        },
+                        {
+                            "name": "discard",
+                            "type": "bool"
+                        }
+                    ],
+                    "index": 31,
+                    "lineNumber": 109,
+                    "name": "closeSession",
+                    "returnType": "bool"
+                },
+                {
+                    "access": "public",
+                    "arguments": [
+                        {
+                            "name": "index",
+                            "type": "int"
+                        }
+                    ],
+                    "index": 32,
+                    "isCloned": true,
+                    "lineNumber": 109,
+                    "name": "closeSession",
+                    "returnType": "bool"
+                },
+                {
+                    "access": "public",
+                    "index": 33,
+                    "lineNumber": 110,
+                    "name": "openSelectedHistory",
+                    "returnType": "bool"
+                },
+                {
+                    "access": "public",
+                    "arguments": [
+                        {
+                            "name": "mode",
+                            "type": "VideoPlatform::RecordingMode"
+                        },
+                        {
+                            "name": "withPointer",
+                            "type": "bool"
+                        }
+                    ],
+                    "index": 34,
+                    "lineNumber": 116,
+                    "name": "startRecording",
+                    "returnType": "void"
+                },
+                {
+                    "access": "public",
+                    "arguments": [
+                        {
+                            "name": "mode",
+                            "type": "VideoPlatform::RecordingMode"
+                        }
+                    ],
+                    "index": 35,
+                    "isCloned": true,
+                    "lineNumber": 116,
+                    "name": "startRecording",
+                    "returnType": "void"
+                },
+                {
+                    "access": "public",
+                    "index": 36,
+                    "lineNumber": 117,
+                    "name": "finishRecording",
+                    "returnType": "void"
+                },
+                {
+                    "access": "public",
+                    "arguments": [
+                        {
+                            "name": "milliseconds",
+                            "type": "qint64"
+                        }
+                    ],
+                    "index": 37,
+                    "isConst": true,
+                    "lineNumber": 119,
+                    "name": "timeFromMilliseconds",
+                    "returnType": "QString"
+                }
+            ],
+            "object": true,
+            "properties": [
+                {
+                    "constant": true,
+                    "designable": true,
+                    "final": true,
+                    "index": 0,
+                    "lineNumber": 40,
+                    "name": "imagePlatform",
+                    "override": false,
+                    "read": "imagePlatform",
+                    "required": false,
+                    "scriptable": true,
+                    "stored": true,
+                    "type": "ImagePlatform*",
+                    "user": false,
+                    "virtual": false
+                },
+                {
+                    "constant": true,
+                    "designable": true,
+                    "final": true,
+                    "index": 1,
+                    "lineNumber": 41,
+                    "name": "videoPlatform",
+                    "override": false,
+                    "read": "videoPlatform",
+                    "required": false,
+                    "scriptable": true,
+                    "stored": true,
+                    "type": "VideoPlatform*",
+                    "user": false,
+                    "virtual": false
+                },
+                {
+                    "constant": false,
+                    "designable": true,
+                    "final": true,
+                    "index": 2,
+                    "lineNumber": 42,
+                    "name": "screenCaptureUrl",
+                    "notify": "screenCaptureUrlChanged",
+                    "override": false,
+                    "read": "screenCaptureUrl",
+                    "required": false,
+                    "scriptable": true,
+                    "stored": true,
+                    "type": "QUrl",
+                    "user": false,
+                    "virtual": false
+                },
+                {
+                    "constant": false,
+                    "designable": true,
+                    "final": true,
+                    "index": 3,
+                    "lineNumber": 43,
+                    "name": "captureTimeRemaining",
+                    "notify": "captureTimeRemainingChanged",
+                    "override": false,
+                    "read": "captureTimeRemaining",
+                    "required": false,
+                    "scriptable": true,
+                    "stored": true,
+                    "type": "int",
+                    "user": false,
+                    "virtual": false
+                },
+                {
+                    "constant": false,
+                    "designable": true,
+                    "final": true,
+                    "index": 4,
+                    "lineNumber": 44,
+                    "name": "captureProgress",
+                    "notify": "captureProgressChanged",
+                    "override": false,
+                    "read": "captureProgress",
+                    "required": false,
+                    "scriptable": true,
+                    "stored": true,
+                    "type": "qreal",
+                    "user": false,
+                    "virtual": false
+                },
+                {
+                    "constant": false,
+                    "designable": true,
+                    "final": false,
+                    "index": 5,
+                    "lineNumber": 45,
+                    "name": "recordedTime",
+                    "notify": "recordedTimeChanged",
+                    "override": false,
+                    "read": "recordedTime",
+                    "required": false,
+                    "scriptable": true,
+                    "stored": true,
+                    "type": "QString",
+                    "user": false,
+                    "virtual": false
+                },
+                {
+                    "constant": false,
+                    "designable": true,
+                    "final": false,
+                    "index": 6,
+                    "lineNumber": 46,
+                    "name": "videoMode",
+                    "notify": "videoModeChanged",
+                    "override": false,
+                    "read": "videoMode",
+                    "required": false,
+                    "scriptable": true,
+                    "stored": true,
+                    "type": "bool",
+                    "user": false,
+                    "virtual": false,
+                    "write": "setVideoMode"
+                },
+                {
+                    "constant": false,
+                    "designable": true,
+                    "final": false,
+                    "index": 7,
+                    "lineNumber": 47,
+                    "name": "currentVideo",
+                    "notify": "currentVideoChanged",
+                    "override": false,
+                    "read": "currentVideo",
+                    "required": false,
+                    "scriptable": true,
+                    "stored": true,
+                    "type": "QUrl",
+                    "user": false,
+                    "virtual": false
+                },
+                {
+                    "constant": true,
+                    "designable": true,
+                    "final": true,
+                    "index": 8,
+                    "lineNumber": 48,
+                    "name": "documents",
+                    "override": false,
+                    "read": "documents",
+                    "required": false,
+                    "scriptable": true,
+                    "stored": true,
+                    "type": "DocumentSessionModel*",
+                    "user": false,
+                    "virtual": false
+                },
+                {
+                    "constant": false,
+                    "designable": true,
+                    "final": true,
+                    "index": 9,
+                    "lineNumber": 49,
+                    "name": "currentSession",
+                    "notify": "currentSessionChanged",
+                    "override": false,
+                    "read": "currentSession",
+                    "required": false,
+                    "scriptable": true,
+                    "stored": true,
+                    "type": "DocumentSession*",
+                    "user": false,
+                    "virtual": false
+                },
+                {
+                    "constant": false,
+                    "designable": true,
+                    "final": true,
+                    "index": 10,
+                    "lineNumber": 50,
+                    "name": "currentSessionIndex",
+                    "notify": "currentSessionChanged",
+                    "override": false,
+                    "read": "currentSessionIndex",
+                    "required": false,
+                    "scriptable": true,
+                    "stored": true,
+                    "type": "int",
+                    "user": false,
+                    "virtual": false,
+                    "write": "setCurrentSessionIndex"
+                },
+                {
+                    "constant": false,
+                    "designable": true,
+                    "final": true,
+                    "index": 11,
+                    "lineNumber": 51,
+                    "name": "annotationDocument",
+                    "notify": "currentSessionChanged",
+                    "override": false,
+                    "read": "annotationDocument",
+                    "required": false,
+                    "scriptable": true,
+                    "stored": true,
+                    "type": "AnnotationDocument*",
+                    "user": false,
+                    "virtual": false
+                },
+                {
+                    "constant": true,
+                    "designable": true,
+                    "final": true,
+                    "index": 12,
+                    "lineNumber": 52,
+                    "name": "history",
+                    "override": false,
+                    "read": "history",
+                    "required": false,
+                    "scriptable": true,
+                    "stored": true,
+                    "type": "HistoryModel*",
+                    "user": false,
+                    "virtual": false
+                },
+                {
+                    "constant": false,
+                    "designable": true,
+                    "final": true,
+                    "index": 13,
+                    "lineNumber": 53,
+                    "name": "historyVisible",
+                    "notify": "historyVisibleChanged",
+                    "override": false,
+                    "read": "historyVisible",
+                    "required": false,
+                    "scriptable": true,
+                    "stored": true,
+                    "type": "bool",
+                    "user": false,
+                    "virtual": false,
+                    "write": "setHistoryVisible"
+                },
+                {
+                    "constant": false,
+                    "designable": true,
+                    "final": true,
+                    "index": 14,
+                    "lineNumber": 54,
+                    "name": "ocrAvailable",
+                    "notify": "ocrStatusChanged",
+                    "override": false,
+                    "read": "ocrAvailable",
+                    "required": false,
+                    "scriptable": true,
+                    "stored": true,
+                    "type": "bool",
+                    "user": false,
+                    "virtual": false
+                },
+                {
+                    "constant": false,
+                    "designable": true,
+                    "final": true,
+                    "index": 15,
+                    "lineNumber": 55,
+                    "name": "ocrStatus",
+                    "notify": "ocrStatusChanged",
+                    "override": false,
+                    "read": "ocrStatus",
+                    "required": false,
+                    "scriptable": true,
+                    "stored": true,
+                    "type": "OcrManager::OcrStatus",
+                    "user": false,
+                    "virtual": false
+                }
+            ],
+            "qualifiedClassName": "SpectacleCore",
+            "signals": [
+                {
+                    "access": "public",
+                    "index": 0,
+                    "lineNumber": 152,
+                    "name": "currentSessionChanged",
+                    "returnType": "void"
+                },
+                {
+                    "access": "public",
+                    "index": 1,
+                    "lineNumber": 153,
+                    "name": "historyVisibleChanged",
+                    "returnType": "void"
+                },
+                {
+                    "access": "public",
+                    "index": 2,
+                    "lineNumber": 154,
+                    "name": "screenCaptureUrlChanged",
+                    "returnType": "void"
+                },
+                {
+                    "access": "public",
+                    "index": 3,
+                    "lineNumber": 155,
+                    "name": "captureTimeRemainingChanged",
+                    "returnType": "void"
+                },
+                {
+                    "access": "public",
+                    "index": 4,
+                    "lineNumber": 156,
+                    "name": "captureProgressChanged",
+                    "returnType": "void"
+                },
+                {
+                    "access": "public",
+                    "index": 5,
+                    "lineNumber": 158,
+                    "name": "allDone",
+                    "returnType": "void"
+                },
+                {
+                    "access": "public",
+                    "arguments": [
+                        {
+                            "name": "message",
+                            "type": "QString"
+                        }
+                    ],
+                    "index": 6,
+                    "lineNumber": 159,
+                    "name": "dbusScreenshotFailed",
+                    "returnType": "void"
+                },
+                {
+                    "access": "public",
+                    "arguments": [
+                        {
+                            "name": "message",
+                            "type": "QString"
+                        }
+                    ],
+                    "index": 7,
+                    "lineNumber": 160,
+                    "name": "dbusRecordingFailed",
+                    "returnType": "void"
+                },
+                {
+                    "access": "public",
+                    "arguments": [
+                        {
+                            "name": "videoMode",
+                            "type": "bool"
+                        }
+                    ],
+                    "index": 8,
+                    "lineNumber": 161,
+                    "name": "videoModeChanged",
+                    "returnType": "void"
+                },
+                {
+                    "access": "public",
+                    "arguments": [
+                        {
+                            "name": "currentVideo",
+                            "type": "QUrl"
+                        }
+                    ],
+                    "index": 9,
+                    "lineNumber": 162,
+                    "name": "currentVideoChanged",
+                    "returnType": "void"
+                },
+                {
+                    "access": "public",
+                    "index": 10,
+                    "lineNumber": 163,
+                    "name": "recordedTimeChanged",
+                    "returnType": "void"
+                },
+                {
+                    "access": "public",
+                    "index": 11,
+                    "lineNumber": 164,
+                    "name": "ocrStatusChanged",
+                    "returnType": "void"
+                }
+            ],
+            "slots": [
+                {
+                    "access": "public",
+                    "arguments": [
+                        {
+                            "name": "arguments",
+                            "type": "QStringList"
+                        },
+                        {
+                            "name": "workingDirectory",
+                            "type": "QString"
+                        }
+                    ],
+                    "index": 12,
+                    "lineNumber": 142,
+                    "name": "activate",
+                    "returnType": "void"
+                },
+                {
+                    "access": "public",
+                    "arguments": [
+                        {
+                            "name": "captureMode",
+                            "type": "int"
+                        },
+                        {
+                            "name": "timeout",
+                            "type": "int"
+                        },
+                        {
+                            "name": "includePointer",
+                            "type": "bool"
+                        },
+                        {
+                            "name": "includeDecorations",
+                            "type": "bool"
+                        },
+                        {
+                            "name": "includeShadow",
+                            "type": "bool"
+                        }
+                    ],
+                    "index": 13,
+                    "lineNumber": 143,
+                    "name": "takeNewScreenshot",
+                    "returnType": "void"
+                },
+                {
+                    "access": "public",
+                    "arguments": [
+                        {
+                            "name": "captureMode",
+                            "type": "int"
+                        },
+                        {
+                            "name": "timeout",
+                            "type": "int"
+                        },
+                        {
+                            "name": "includePointer",
+                            "type": "bool"
+                        },
+                        {
+                            "name": "includeDecorations",
+                            "type": "bool"
+                        }
+                    ],
+                    "index": 14,
+                    "isCloned": true,
+                    "lineNumber": 143,
+                    "name": "takeNewScreenshot",
+                    "returnType": "void"
+                },
+                {
+                    "access": "public",
+                    "arguments": [
+                        {
+                            "name": "captureMode",
+                            "type": "int"
+                        },
+                        {
+                            "name": "timeout",
+                            "type": "int"
+                        },
+                        {
+                            "name": "includePointer",
+                            "type": "bool"
+                        }
+                    ],
+                    "index": 15,
+                    "isCloned": true,
+                    "lineNumber": 143,
+                    "name": "takeNewScreenshot",
+                    "returnType": "void"
+                },
+                {
+                    "access": "public",
+                    "arguments": [
+                        {
+                            "name": "captureMode",
+                            "type": "int"
+                        },
+                        {
+                            "name": "timeout",
+                            "type": "int"
+                        }
+                    ],
+                    "index": 16,
+                    "isCloned": true,
+                    "lineNumber": 143,
+                    "name": "takeNewScreenshot",
+                    "returnType": "void"
+                },
+                {
+                    "access": "public",
+                    "arguments": [
+                        {
+                            "name": "captureMode",
+                            "type": "int"
+                        }
+                    ],
+                    "index": 17,
+                    "isCloned": true,
+                    "lineNumber": 143,
+                    "name": "takeNewScreenshot",
+                    "returnType": "void"
+                },
+                {
+                    "access": "public",
+                    "index": 18,
+                    "isCloned": true,
+                    "lineNumber": 143,
+                    "name": "takeNewScreenshot",
+                    "returnType": "void"
+                },
+                {
+                    "access": "public",
+                    "index": 19,
+                    "lineNumber": 148,
+                    "name": "cancelScreenshot",
+                    "returnType": "void"
+                },
+                {
+                    "access": "public",
+                    "arguments": [
+                        {
+                            "name": "message",
+                            "type": "QString"
+                        }
+                    ],
+                    "index": 20,
+                    "lineNumber": 149,
+                    "name": "showErrorMessage",
+                    "returnType": "void"
+                }
+            ],
+            "superClasses": [
+                {
+                    "access": "public",
+                    "name": "QObject"
+                }
+            ]
+        }
+    ],
+    "inputFile": "SpectacleCore.h",
+    "outputRevision": 69
+}

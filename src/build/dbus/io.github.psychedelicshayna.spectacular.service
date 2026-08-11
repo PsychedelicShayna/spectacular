@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=io.github.psychedelicshayna.spectacular
+Exec=/usr/bin/spectacular --dbus
+SystemdService=app-io.github.psychedelicshayna.spectacular.service

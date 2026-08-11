@@ -1,0 +1,28 @@
+{
+    "classes": [
+        {
+            "classInfos": [
+                {
+                    "name": "QML.Element",
+                    "value": "auto"
+                },
+                {
+                    "name": "QML.Singleton",
+                    "value": "true"
+                }
+            ],
+            "className": "TextContextMenu",
+            "lineNumber": 10,
+            "object": true,
+            "qualifiedClassName": "TextContextMenu",
+            "superClasses": [
+                {
+                    "access": "public",
+                    "name": "SpectacleMenu"
+                }
+            ]
+        }
+    ],
+    "inputFile": "TextContextMenu.h",
+    "outputRevision": 69
+}

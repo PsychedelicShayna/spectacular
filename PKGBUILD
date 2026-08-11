@@ -1,0 +1,51 @@
+# Maintainer: Alexandra Shayna Kömmerling
+#
+# Packages the working tree as it stands, not a released tarball: this fork is developed
+# and installed locally, so the version is derived from the committed git state.
+
+pkgname=spectacular-local
+pkgver=6.7.80.r3321.g11c8f75543d4
+pkgrel=1
+pkgdesc='Spectacular screenshot and annotation utility (local committed fork)'
+arch=('x86_64')
+url='https://github.com/PsychedelicShayna/spectacular'
+license=('LGPL-2.0-or-later')
+depends=('kollage-local' 'kconfig' 'kcoreaddons' 'kcrash' 'kdbusaddons' 'kglobalaccel'
+         'kguiaddons' 'ki18n' 'kio' 'kirigami' 'knotifications' 'kpipewire' 'prison'
+         'kstatusnotifieritem' 'kwidgetsaddons' 'kwindowsystem' 'kxmlgui' 'layer-shell-qt'
+         'libxcb' 'purpose' 'qt6-base' 'qt6-declarative' 'qt6-multimedia' 'qt6-wayland'
+         'tesseract')
+makedepends=('cmake' 'ninja' 'extra-cmake-modules' 'git' 'plasma-wayland-protocols')
+# Deliberately coinstallable with the system spectacle: this fork uses its own binary
+# name, application id and config file, so neither package clobbers the other.
+options=('!strip')
+source=()
+
+pkgver() {
+    cd "$startdir"
+    # The declared project version is authoritative; a bare tag can lag behind it and would
+    # make a newer build look like a downgrade to pacman.
+    local base
+    base=$(sed -n 's/^set(PROJECT_VERSION "\([^"]*\)").*/\1/p' CMakeLists.txt | head -n1)
+    printf '%s.r%s.g%s' "${base:-6.7.80}" "$(git rev-list --count HEAD)" "$(git rev-parse --short=12 HEAD)"
+}
+
+build() {
+    cmake -S "$startdir" -B "$srcdir/build" -G Ninja \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_INSTALL_PREFIX=/usr \
+        -DBUILD_TESTING=ON
+    cmake --build "$srcdir/build"
+}
+
+check() {
+    # ECM's appstreamtest validates whatever is already installed on the system, which says
+    # nothing about this build and cannot pass until it is installed. Validate the metadata
+    # this package actually ships, then run the real test suite.
+    appstreamcli validate --no-net "$startdir/desktop/io.github.psychedelicshayna.spectacular.appdata.xml"
+    ctest --test-dir "$srcdir/build" --output-on-failure -E appstreamtest
+}
+
+package() {
+    DESTDIR="$pkgdir" cmake --install "$srcdir/build"
+}

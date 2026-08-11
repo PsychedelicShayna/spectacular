@@ -1,0 +1,175 @@
+{
+    "classes": [
+        {
+            "className": "ExportManager",
+            "enums": [
+                {
+                    "isClass": false,
+                    "isFlag": true,
+                    "lineNumber": 43,
+                    "name": "Action",
+                    "values": [
+                        "NoActions",
+                        "Save",
+                        "SaveAs",
+                        "CopyImage",
+                        "CopyPath",
+                        "UserAction",
+                        "AnySave",
+                        "AnyAction"
+                    ]
+                }
+            ],
+            "lineNumber": 24,
+            "object": true,
+            "qualifiedClassName": "ExportManager",
+            "signals": [
+                {
+                    "access": "public",
+                    "index": 0,
+                    "lineNumber": 161,
+                    "name": "imageChanged",
+                    "returnType": "void"
+                },
+                {
+                    "access": "public",
+                    "arguments": [
+                        {
+                            "name": "str",
+                            "type": "QString"
+                        }
+                    ],
+                    "index": 1,
+                    "lineNumber": 163,
+                    "name": "errorMessage",
+                    "returnType": "void"
+                },
+                {
+                    "access": "public",
+                    "arguments": [
+                        {
+                            "name": "actions",
+                            "type": "ExportManager::Actions"
+                        },
+                        {
+                            "name": "url",
+                            "type": "QUrl"
+                        }
+                    ],
+                    "index": 2,
+                    "lineNumber": 164,
+                    "name": "imageExported",
+                    "returnType": "void"
+                },
+                {
+                    "access": "public",
+                    "arguments": [
+                        {
+                            "name": "actions",
+                            "type": "ExportManager::Actions"
+                        }
+                    ],
+                    "index": 3,
+                    "isCloned": true,
+                    "lineNumber": 164,
+                    "name": "imageExported",
+                    "returnType": "void"
+                },
+                {
+                    "access": "public",
+                    "arguments": [
+                        {
+                            "name": "actions",
+                            "type": "ExportManager::Actions"
+                        },
+                        {
+                            "name": "url",
+                            "type": "QUrl"
+                        },
+                        {
+                            "name": "sessionObject",
+                            "type": "QObject*"
+                        },
+                        {
+                            "name": "revision",
+                            "type": "quint64"
+                        }
+                    ],
+                    "index": 4,
+                    "lineNumber": 165,
+                    "name": "imageTargetExported",
+                    "returnType": "void"
+                },
+                {
+                    "access": "public",
+                    "arguments": [
+                        {
+                            "name": "actions",
+                            "type": "ExportManager::Actions"
+                        },
+                        {
+                            "name": "url",
+                            "type": "QUrl"
+                        }
+                    ],
+                    "index": 5,
+                    "lineNumber": 166,
+                    "name": "videoExported",
+                    "returnType": "void"
+                },
+                {
+                    "access": "public",
+                    "arguments": [
+                        {
+                            "name": "actions",
+                            "type": "ExportManager::Actions"
+                        }
+                    ],
+                    "index": 6,
+                    "isCloned": true,
+                    "lineNumber": 166,
+                    "name": "videoExported",
+                    "returnType": "void"
+                },
+                {
+                    "access": "public",
+                    "arguments": [
+                        {
+                            "name": "sessionObject",
+                            "type": "QObject*"
+                        },
+                        {
+                            "name": "revision",
+                            "type": "quint64"
+                        }
+                    ],
+                    "index": 7,
+                    "lineNumber": 167,
+                    "name": "imageTargetExportFailed",
+                    "returnType": "void"
+                },
+                {
+                    "access": "public",
+                    "arguments": [
+                        {
+                            "name": "content",
+                            "type": "QVariant"
+                        }
+                    ],
+                    "index": 8,
+                    "lineNumber": 168,
+                    "name": "qrCodeScanned",
+                    "returnType": "void"
+                }
+            ],
+            "superClasses": [
+                {
+                    "access": "public",
+                    "name": "QObject"
+                }
+            ]
+        }
+    ],
+    "inputFile": "ExportManager.h",
+    "outputRevision": 69
+}

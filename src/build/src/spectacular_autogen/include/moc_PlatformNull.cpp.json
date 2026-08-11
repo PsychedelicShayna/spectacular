@@ -1,0 +1,63 @@
+{
+    "classes": [
+        {
+            "className": "ImagePlatformNull",
+            "final": true,
+            "lineNumber": 11,
+            "object": true,
+            "qualifiedClassName": "ImagePlatformNull",
+            "slots": [
+                {
+                    "access": "public",
+                    "arguments": [
+                        {
+                            "name": "shutterMode",
+                            "type": "ImagePlatform::ShutterMode"
+                        },
+                        {
+                            "name": "grabMode",
+                            "type": "ImagePlatform::GrabMode"
+                        },
+                        {
+                            "name": "includePointer",
+                            "type": "bool"
+                        },
+                        {
+                            "name": "includeDecorations",
+                            "type": "bool"
+                        },
+                        {
+                            "name": "includeShadow",
+                            "type": "bool"
+                        }
+                    ],
+                    "index": 0,
+                    "lineNumber": 24,
+                    "name": "doGrab",
+                    "returnType": "void"
+                }
+            ],
+            "superClasses": [
+                {
+                    "access": "public",
+                    "name": "ImagePlatform"
+                }
+            ]
+        },
+        {
+            "className": "VideoPlatformNull",
+            "final": true,
+            "lineNumber": 32,
+            "object": true,
+            "qualifiedClassName": "VideoPlatformNull",
+            "superClasses": [
+                {
+                    "access": "public",
+                    "name": "VideoPlatform"
+                }
+            ]
+        }
+    ],
+    "inputFile": "PlatformNull.h",
+    "outputRevision": 69
+}

@@ -1,0 +1,50 @@
+{
+    "classes": [
+        {
+            "classInfos": [
+                {
+                    "name": "QML.Element",
+                    "value": "auto"
+                },
+                {
+                    "name": "QML.Singleton",
+                    "value": "true"
+                }
+            ],
+            "className": "HelpMenu",
+            "lineNumber": 15,
+            "object": true,
+            "qualifiedClassName": "HelpMenu",
+            "slots": [
+                {
+                    "access": "public",
+                    "index": 0,
+                    "lineNumber": 24,
+                    "name": "showAppHelp",
+                    "returnType": "void"
+                },
+                {
+                    "access": "private",
+                    "arguments": [
+                        {
+                            "name": "action",
+                            "type": "QAction*"
+                        }
+                    ],
+                    "index": 1,
+                    "lineNumber": 38,
+                    "name": "onTriggered",
+                    "returnType": "void"
+                }
+            ],
+            "superClasses": [
+                {
+                    "access": "public",
+                    "name": "SpectacleMenu"
+                }
+            ]
+        }
+    ],
+    "inputFile": "HelpMenu.h",
+    "outputRevision": 69
+}

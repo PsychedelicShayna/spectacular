@@ -1,0 +1,12 @@
+{
+	"InstallScripts" : 
+	[
+		"/home/shayna/source/github/PsychedelicShayna/spectacular/src/build/cmake_install.cmake",
+		"/home/shayna/source/github/PsychedelicShayna/spectacular/src/build/src/cmake_install.cmake",
+		"/home/shayna/source/github/PsychedelicShayna/spectacular/src/build/dbus/cmake_install.cmake",
+		"/home/shayna/source/github/PsychedelicShayna/spectacular/src/build/desktop/cmake_install.cmake",
+		"/home/shayna/source/github/PsychedelicShayna/spectacular/src/build/icons/cmake_install.cmake",
+		"/home/shayna/source/github/PsychedelicShayna/spectacular/src/build/tests/cmake_install.cmake"
+	],
+	"Parallel" : false
+}

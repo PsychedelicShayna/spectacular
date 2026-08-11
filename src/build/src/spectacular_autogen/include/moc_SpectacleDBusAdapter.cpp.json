@@ -1,0 +1,216 @@
+{
+    "classes": [
+        {
+            "classInfos": [
+                {
+                    "name": "D-Bus Interface",
+                    "value": "io.github.psychedelicshayna.spectacular"
+                }
+            ],
+            "className": "SpectacleDBusAdapter",
+            "lineNumber": 11,
+            "object": true,
+            "qualifiedClassName": "SpectacleDBusAdapter",
+            "signals": [
+                {
+                    "access": "public",
+                    "arguments": [
+                        {
+                            "name": "fileName",
+                            "type": "QString"
+                        }
+                    ],
+                    "index": 0,
+                    "lineNumber": 35,
+                    "name": "ScreenshotTaken",
+                    "returnType": "void"
+                },
+                {
+                    "access": "public",
+                    "arguments": [
+                        {
+                            "name": "message",
+                            "type": "QString"
+                        }
+                    ],
+                    "index": 1,
+                    "lineNumber": 36,
+                    "name": "ScreenshotFailed",
+                    "returnType": "void"
+                },
+                {
+                    "access": "public",
+                    "arguments": [
+                        {
+                            "name": "fileName",
+                            "type": "QString"
+                        }
+                    ],
+                    "index": 2,
+                    "lineNumber": 37,
+                    "name": "RecordingTaken",
+                    "returnType": "void"
+                },
+                {
+                    "access": "public",
+                    "arguments": [
+                        {
+                            "name": "message",
+                            "type": "QString"
+                        }
+                    ],
+                    "index": 3,
+                    "lineNumber": 38,
+                    "name": "RecordingFailed",
+                    "returnType": "void"
+                }
+            ],
+            "slots": [
+                {
+                    "access": "public",
+                    "arguments": [
+                        {
+                            "name": "includeMousePointer",
+                            "type": "int"
+                        }
+                    ],
+                    "index": 4,
+                    "lineNumber": 23,
+                    "name": "FullScreen",
+                    "returnType": "void",
+                    "tag": "Q_NOREPLY"
+                },
+                {
+                    "access": "public",
+                    "arguments": [
+                        {
+                            "name": "includeMousePointer",
+                            "type": "int"
+                        }
+                    ],
+                    "index": 5,
+                    "lineNumber": 24,
+                    "name": "CurrentScreen",
+                    "returnType": "void",
+                    "tag": "Q_NOREPLY"
+                },
+                {
+                    "access": "public",
+                    "arguments": [
+                        {
+                            "name": "includeWindowDecorations",
+                            "type": "int"
+                        },
+                        {
+                            "name": "includeMousePointer",
+                            "type": "int"
+                        },
+                        {
+                            "name": "includeWindowShadow",
+                            "type": "int"
+                        }
+                    ],
+                    "index": 6,
+                    "lineNumber": 25,
+                    "name": "ActiveWindow",
+                    "returnType": "void",
+                    "tag": "Q_NOREPLY"
+                },
+                {
+                    "access": "public",
+                    "arguments": [
+                        {
+                            "name": "includeWindowDecorations",
+                            "type": "int"
+                        },
+                        {
+                            "name": "includeMousePointer",
+                            "type": "int"
+                        },
+                        {
+                            "name": "includeWindowShadow",
+                            "type": "int"
+                        }
+                    ],
+                    "index": 7,
+                    "lineNumber": 26,
+                    "name": "WindowUnderCursor",
+                    "returnType": "void",
+                    "tag": "Q_NOREPLY"
+                },
+                {
+                    "access": "public",
+                    "arguments": [
+                        {
+                            "name": "includeMousePointer",
+                            "type": "int"
+                        }
+                    ],
+                    "index": 8,
+                    "lineNumber": 27,
+                    "name": "RectangularRegion",
+                    "returnType": "void",
+                    "tag": "Q_NOREPLY"
+                },
+                {
+                    "access": "public",
+                    "arguments": [
+                        {
+                            "name": "includeMousePointer",
+                            "type": "int"
+                        }
+                    ],
+                    "index": 9,
+                    "lineNumber": 28,
+                    "name": "RecordRegion",
+                    "returnType": "void",
+                    "tag": "Q_NOREPLY"
+                },
+                {
+                    "access": "public",
+                    "arguments": [
+                        {
+                            "name": "includeMousePointer",
+                            "type": "int"
+                        }
+                    ],
+                    "index": 10,
+                    "lineNumber": 29,
+                    "name": "RecordScreen",
+                    "returnType": "void",
+                    "tag": "Q_NOREPLY"
+                },
+                {
+                    "access": "public",
+                    "arguments": [
+                        {
+                            "name": "includeMousePointer",
+                            "type": "int"
+                        }
+                    ],
+                    "index": 11,
+                    "lineNumber": 30,
+                    "name": "RecordWindow",
+                    "returnType": "void",
+                    "tag": "Q_NOREPLY"
+                },
+                {
+                    "access": "public",
+                    "index": 12,
+                    "lineNumber": 31,
+                    "name": "OpenWithoutScreenshot",
+                    "returnType": "void",
+                    "tag": "Q_NOREPLY"
+                }
+            ],
+            "superClasses": [
+                {
+                    "access": "public",
+                    "name": "QDBusAbstractAdaptor"
+                }
+            ]
+        }
+    ],
+    "inputFile": "SpectacleDBusAdapter.h",
+    "outputRevision": 69
+}
