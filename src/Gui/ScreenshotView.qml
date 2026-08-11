@@ -24,6 +24,10 @@ EmptyPage {
     property bool restoringViewState: false
     property bool viewStateRestorePending: false
 
+    background: Rectangle {
+        color: annotationEditor.voidTone
+    }
+
     function restoreViewState() {
         const session = SpectacleCore.currentSession;
         if (!session) {
@@ -163,10 +167,9 @@ EmptyPage {
         contentWidth: Math.max(width, SpectacleCore.annotationDocument.canvasRect.width * annotationEditor.scale)
         contentHeight: Math.max(height, SpectacleCore.annotationDocument.canvasRect.height * annotationEditor.scale)
 
-        Rectangle {
-            anchors.fill: parent
-            color: annotationEditor.voidTone
-        }
+        // The void belongs behind the whole viewport, not just the content item; the
+        // content excludes the Flickable's margins, so panning into them showed the bare
+        // page underneath and the canvas appeared to sit in two different voids.
         onContentXChanged: {
             if (!root.restoringViewState && SpectacleCore.currentSession)
                 SpectacleCore.currentSession.viewportPosition = Qt.point(contentX, contentY);

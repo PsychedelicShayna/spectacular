@@ -417,39 +417,45 @@ EmptyPage {
         anchors.right: rightColumn.left
         anchors.top: documentTabs.bottom
         anchors.bottom: parent.bottom
+    }
 
-        // Widen the hit area so the whole right column can be resized without
-        // changing its width when editor-only panels appear.
+    // Qt Quick never hit-tests a child outside its parent's bounds, so a wide grab area
+    // has to be its own item straddling the rule rather than an oversized child of it.
+    Item {
+        id: columnGripStrip
+
+        visible: rightColumnSeparator.visible
+        width: Kirigami.Units.gridUnit
+        anchors.horizontalCenter: rightColumnSeparator.horizontalCenter
+        anchors.top: rightColumnSeparator.top
+        anchors.bottom: rightColumnSeparator.bottom
+        z: 5
+
         MouseArea {
             id: columnGrip
 
-            // A hairline separator is a hard target, so the grab area reaches well past it.
             anchors.fill: parent
-            anchors.leftMargin: -Kirigami.Units.gridUnit
-            anchors.rightMargin: -Kirigami.Units.gridUnit
             cursorShape: Qt.SizeHorCursor
             hoverEnabled: true
             onPositionChanged: (mouse) => {
                 if (!pressed)
                     return;
 
-                const proposed = rightColumn.width - mapToItem(root, mouse.x, mouse.y).x
-                    + rightColumnSeparator.x;
+                const proposed = root.width - mapToItem(root, mouse.x, mouse.y).x;
                 rightColumn.panelWidth = Math.max(rightColumn.minimumWidth,
                                                   Math.min(proposed, root.width * 0.6));
             }
+        }
 
-            // A grip so the edge reads as draggable instead of looking like a plain rule.
-            Rectangle {
-                anchors.centerIn: parent
-                width: parent.width
-                height: Kirigami.Units.gridUnit * 2
-                radius: width / 2
-                color: columnGrip.pressed ? palette.highlight
-                    : columnGrip.containsMouse ? palette.highlight
-                    : palette.mid
-                opacity: columnGrip.containsMouse || columnGrip.pressed ? 1 : 0.6
-            }
+        // A grip so the edge reads as draggable instead of looking like a plain rule.
+        Rectangle {
+            anchors.centerIn: parent
+            width: Kirigami.Units.smallSpacing
+            height: Kirigami.Units.gridUnit * 3
+            radius: width / 2
+            color: columnGrip.containsMouse || columnGrip.pressed ? palette.highlight
+                                                                  : palette.mid
+            opacity: columnGrip.containsMouse || columnGrip.pressed ? 1 : 0.6
         }
     }
 
@@ -647,10 +653,31 @@ EmptyPage {
             contentItem: RowLayout {
                 spacing: Kirigami.Units.mediumSpacing
 
+                // Canvas facts belong where the zoom lives, not hidden in a dialog.
+                QQC.Label {
+                    readonly property rect canvas: SpectacleCore.annotationDocument
+                        ? SpectacleCore.annotationDocument.canvasRect
+                        : Qt.rect(0, 0, 0, 0)
+
+                    Layout.leftMargin: Kirigami.Units.mediumSpacing
+                    text: i18nc("@info:status canvas size in pixels", "%1 x %2",
+                                Math.round(canvas.width), Math.round(canvas.height))
+                    color: Kirigami.Theme.disabledTextColor
+                }
+
+                QQC.Label {
+                    readonly property int layers: SpectacleCore.annotationDocument
+                        ? SpectacleCore.annotationDocument.layerCount
+                        : 0
+
+                    visible: layers > 0
+                    text: i18ncp("@info:status", "%1 layer", "%1 layers", layers)
+                    color: Kirigami.Theme.disabledTextColor
+                }
+
                 Item {
                     Layout.fillWidth: true
                 }
-
 
                 QQC.Label {
                     id: zoomLabel
