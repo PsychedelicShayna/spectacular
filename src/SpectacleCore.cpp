@@ -235,7 +235,6 @@ SpectacleCore::SpectacleCore(QObject *parent)
         InlineMessageModel::instance()->clear();
         setVideoMode(false);
         m_pendingDocument = std::make_unique<AnnotationDocument>();
-        m_pendingDocument->setAutoJoinEnabled(true);
         m_pendingDocument->setCanvasBackground(QColor(Qt::black));
         m_pendingDocument->setBaseImage(image);
         Q_EMIT currentSessionChanged();

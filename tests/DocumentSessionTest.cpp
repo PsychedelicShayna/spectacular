@@ -24,13 +24,13 @@ private:
     }
 
 private Q_SLOTS:
-    void enablesAutoJoinForNewDocuments()
+    void preservesAutoJoinDefaultForNewDocuments()
     {
         auto document = makeDocument();
         QVERIFY(!document->autoJoinEnabled());
 
         DocumentSession session(DocumentSession::DocumentOrigin::OpenedFile, std::move(document));
-        QVERIFY(session.document()->autoJoinEnabled());
+        QVERIFY(!session.document()->autoJoinEnabled());
     }
 
     void originDefinesInitialDirtyState()

@@ -121,7 +121,6 @@ QQC.Pane {
 
                 TapHandler {
                     acceptedButtons: Qt.RightButton
-                    enabled: layerDelegate.kind !== LayerKind.Raster
                     onTapped: layerContextMenu.popup()
                 }
 
@@ -132,12 +131,14 @@ QQC.Pane {
                         text: i18nc("@action:inmenu", "Transform")
                         onTriggered: {
                             root.document.selectLayer(layerDelegate.layerId);
+                            root.document.tool.type = AnnotationTool.SelectTool;
                             root.document.beginSelectionTransform();
                         }
                     }
 
                     QQC.MenuItem {
                         text: i18nc("@action:inmenu", "Rasterize Layer")
+                        enabled: layerDelegate.kind !== LayerKind.Raster
                         onTriggered: SpectacleCore.annotationDocument.rasterizeLayer(layerDelegate.layerId)
                     }
                 }

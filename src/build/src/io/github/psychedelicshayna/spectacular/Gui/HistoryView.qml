@@ -93,7 +93,7 @@ QQC.Pane {
                         onActiveChanged: {
                             if (active) {
                                 historyGrid.currentIndex = delegateRoot.index;
-                                contextWindow.startDrag();
+                                contextWindow.startHistoryDrag(delegateRoot.historyUrl);
                             }
                         }
                     }

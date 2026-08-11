@@ -63,8 +63,10 @@ EmptyPage {
     }
 
     function insertImage(url) {
-        return SpectacleCore.insertImage(url, visibleDocumentCenter(), visibleDocumentSize());
+        imageInsertRequested(url, visibleDocumentCenter());
     }
+
+    signal imageInsertRequested(url url, point center)
 
     function pasteEmbedded() {
         return SpectacleCore.pasteEmbedded(visibleDocumentCenter(), visibleDocumentSize());
@@ -97,22 +99,11 @@ EmptyPage {
     }
 
     function zoomIn(centerPos = flickable.mapToItem(flickable.contentItem, flickable.width / 2, flickable.height / 2)) {
-        let stepSize = 1;
-        if (currentZoom < 1)
-            stepSize = 0.25;
-        else if (currentZoom < 2)
-            stepSize = 0.5;
-        zoomToPercent(currentZoom - (currentZoom % stepSize) + stepSize, centerPos);
+        zoomToPercent(currentZoom * 1.1, centerPos);
     }
 
     function zoomOut(centerPos = flickable.mapToItem(flickable.contentItem, flickable.width / 2, flickable.height / 2)) {
-        let inverseRemainder = 1 - (currentZoom % 1);
-        let stepSize = 1;
-        if (currentZoom <= 1)
-            stepSize = 0.25;
-        else if (currentZoom <= 2)
-            stepSize = 0.5;
-        zoomToPercent(currentZoom + (inverseRemainder % stepSize) - stepSize, centerPos);
+        zoomToPercent(currentZoom / 1.1, centerPos);
     }
 
     onViewportReadyChanged: {
@@ -345,11 +336,13 @@ EmptyPage {
 
                 const scenePoint = imageDropArea.mapToItem(null, drop.x, drop.y);
                 const point = Utils.sceneToDocumentPoint(scenePoint, annotationEditor);
-                const inserted = drop.modifiers & Qt.ShiftModifier
-                    ? SpectacleCore.embedImageFile(drop.urls[0], point, root.visibleDocumentSize())
-                    : SpectacleCore.insertImage(drop.urls[0], point, root.visibleDocumentSize());
-                if (inserted)
+                if (drop.modifiers & Qt.ShiftModifier) {
+                    if (SpectacleCore.embedImageFile(drop.urls[0], point, root.visibleDocumentSize()))
+                        drop.acceptProposedAction();
+                } else {
+                    root.imageInsertRequested(drop.urls[0], point);
                     drop.acceptProposedAction();
+                }
 
             }
         }

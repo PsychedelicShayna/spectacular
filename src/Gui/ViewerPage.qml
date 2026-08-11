@@ -321,6 +321,8 @@ EmptyPage {
         anchors.top: parent.top
         // The tab bar is shared chrome: it belongs to both modes, not just the editor.
         visible: count > 0 && !SpectacleCore.videoMode
+        height: visible ? implicitHeight : 0
+        clip: true
 
         // The stock bar is lighter than the toolbars around it and its buttons carry no
         // affordance, so it reads as a blank strip. Sink it and outline the active tab.

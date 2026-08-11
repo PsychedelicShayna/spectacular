@@ -41,7 +41,7 @@ EmptyPage {
         }
         viewStateRestorePending = false;
         restoringViewState = true;
-        annotationEditor.scale = session.zoom > 0 ? Math.max(root.minZoom, Math.min(session.zoom, root.maxZoom)) : root.fitZoom;
+        annotationEditor.scale = session.zoom > 0 ? Math.max(root.minZoom, Math.min(session.zoom, root.maxZoom)) : Qt.binding(() => root.fitZoom);
         flickable.contentX = session.viewportPosition.x;
         flickable.contentY = session.viewportPosition.y;
         Qt.callLater(() => {

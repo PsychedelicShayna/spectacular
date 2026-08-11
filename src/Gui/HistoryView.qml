@@ -65,7 +65,7 @@ QQC.Pane {
                     anchors.margins: Kirigami.Units.smallSpacing
                     checkable: true
                     checked: delegateRoot.index === historyGrid.currentIndex
-                    onClicked: historyGrid.currentIndex = delegateRoot.index
+                    onClicked: SpectacleCore.history.currentIndex = delegateRoot.index
                     onDoubleClicked: {
                         if (delegateRoot.historyAvailable)
                             SpectacleCore.openSelectedHistory();
@@ -92,7 +92,7 @@ QQC.Pane {
                         enabled: delegateRoot.historyAvailable
                         onActiveChanged: {
                             if (active) {
-                                historyGrid.currentIndex = delegateRoot.index;
+                                SpectacleCore.history.currentIndex = delegateRoot.index;
                                 contextWindow.startHistoryDrag(delegateRoot.historyUrl);
                             }
                         }

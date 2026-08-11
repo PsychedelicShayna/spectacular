@@ -8076,6 +8076,19 @@
                         "lineNumber": 40,
                         "name": "startDrag",
                         "returnType": "void"
+                    },
+                    {
+                        "access": "public",
+                        "arguments": [
+                            {
+                                "name": "url",
+                                "type": "QUrl"
+                            }
+                        ],
+                        "index": 3,
+                        "lineNumber": 44,
+                        "name": "startHistoryDrag",
+                        "returnType": "void"
                     }
                 ],
                 "object": true,
@@ -8084,14 +8097,14 @@
                     {
                         "access": "private",
                         "index": 0,
-                        "lineNumber": 51,
+                        "lineNumber": 55,
                         "name": "updateColor",
                         "returnType": "void"
                     },
                     {
                         "access": "private",
                         "index": 1,
-                        "lineNumber": 52,
+                        "lineNumber": 56,
                         "name": "updateMinimumSize",
                         "returnType": "void"
                     }

@@ -67,6 +67,18 @@ AnnotationViewport {
     }
 
     Shortcut {
+        enabled: root.enabled && !textTool.shouldShow && document.selectedItem.hasSelection
+        sequence: "Ctrl+T"
+        onActivated: {
+            document.tool.type = AnnotationTool.SelectTool;
+            if (document.transformActive)
+                document.commitSelectionTransform();
+            else
+                document.beginSelectionTransform();
+        }
+    }
+
+    Shortcut {
         enabled: root.enabled && !textTool.shouldShow
         sequence: "1"
         onActivated: root.activateSelectionSlot()
@@ -79,28 +91,33 @@ AnnotationViewport {
     }
 
     ToolShortcut {
-        sequence: "5"
+        sequence: "3"
         tool: AnnotationTool.ArrowTool
     }
 
     ToolShortcut {
-        sequence: "6"
+        sequence: "4"
         tool: AnnotationTool.LineTool
     }
 
     ToolShortcut {
-        sequence: "7"
+        sequence: "5"
         tool: AnnotationTool.FreehandTool
     }
 
     ToolShortcut {
-        sequence: "8"
+        sequence: "6"
         tool: AnnotationTool.TextTool
     }
 
     ToolShortcut {
-        sequence: "9"
+        sequence: "7"
         tool: AnnotationTool.ImageTool
+    }
+
+    ToolShortcut {
+        sequence: "8"
+        tool: AnnotationTool.NumberTool
     }
 
     ToolShortcut {

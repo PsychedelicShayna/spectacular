@@ -54,6 +54,13 @@ QQC.Pane {
         commitChangesTimer.restart();
     }
 
+    function flushScheduledSelectionCommit() {
+        if (commitChangesTimer.scheduledDocument === document
+                && commitChangesTimer.scheduledSelectedItem === selectedItem
+                && hasObjectSelection)
+            commitChangesTimer.scheduledSelectedItem.commitChanges();
+    }
+
     function setStrokeWidth(value) {
         if (useSelectionOptions) {
             if (selectedItem.strokeWidth !== value) {
@@ -125,10 +132,7 @@ QQC.Pane {
         property SelectedItemWrapper scheduledSelectedItem: null
         interval: 250
         onTriggered: {
-            if (scheduledDocument === root.document
-                    && scheduledSelectedItem === root.selectedItem
-                    && root.hasObjectSelection)
-                scheduledSelectedItem.commitChanges();
+            root.flushScheduledSelectionCommit();
             scheduledDocument = null;
             scheduledSelectedItem = null;
         }
@@ -146,6 +150,7 @@ QQC.Pane {
     Connections {
         target: root.tool
         function onTypeChanged() {
+            root.flushScheduledSelectionCommit();
             commitChangesTimer.stop();
             commitChangesTimer.scheduledDocument = null;
             commitChangesTimer.scheduledSelectedItem = null;

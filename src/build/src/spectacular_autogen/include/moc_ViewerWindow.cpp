@@ -39,7 +39,7 @@ template<>
 constexpr inline auto ViewerWindow::qt_create_metaobjectdata<qt_meta_tag_ZN12ViewerWindowE_t>()
 {
     namespace QMC = QtMocConstants;
-    QtMocHelpers::StringRefStorage qt_stringData{"ViewerWindow", "updateColor", "", "updateMinimumSize", "startDrag"};
+    QtMocHelpers::StringRefStorage qt_stringData{"ViewerWindow", "updateColor", "", "updateMinimumSize", "startDrag", "startHistoryDrag", "QUrl", "url"};
 
     QtMocHelpers::UintData qt_methods{
         // Slot 'updateColor'
@@ -48,6 +48,14 @@ constexpr inline auto ViewerWindow::qt_create_metaobjectdata<qt_meta_tag_ZN12Vie
         QtMocHelpers::SlotData<void()>(3, 2, QMC::AccessPrivate, QMetaType::Void),
         // Method 'startDrag'
         QtMocHelpers::MethodData<void()>(4, 2, QMC::AccessPublic, QMetaType::Void),
+        // Method 'startHistoryDrag'
+        QtMocHelpers::MethodData<void(const QUrl &)>(5,
+                                                     2,
+                                                     QMC::AccessPublic,
+                                                     QMetaType::Void,
+                                                     {{
+                                                         {0x80000000 | 6, 7},
+                                                     }}),
     };
     QtMocHelpers::UintData qt_properties{};
     QtMocHelpers::UintData qt_enums{};
@@ -79,10 +87,12 @@ void ViewerWindow::qt_static_metacall(QObject *_o, QMetaObject::Call _c, int _id
         case 2:
             _t->startDrag();
             break;
+        case 3:
+            _t->startHistoryDrag((*reinterpret_cast<std::add_pointer_t<QUrl>>(_a[1])));
+            break;
         default:;
         }
     }
-    (void)_a;
 }
 
 const QMetaObject *ViewerWindow::metaObject() const
@@ -105,14 +115,14 @@ int ViewerWindow::qt_metacall(QMetaObject::Call _c, int _id, void **_a)
     if (_id < 0)
         return _id;
     if (_c == QMetaObject::InvokeMetaMethod) {
-        if (_id < 3)
+        if (_id < 4)
             qt_static_metacall(this, _c, _id, _a);
-        _id -= 3;
+        _id -= 4;
     }
     if (_c == QMetaObject::RegisterMethodArgumentMetaType) {
-        if (_id < 3)
+        if (_id < 4)
             *reinterpret_cast<QMetaType *>(_a[0]) = QMetaType();
-        _id -= 3;
+        _id -= 4;
     }
     return _id;
 }

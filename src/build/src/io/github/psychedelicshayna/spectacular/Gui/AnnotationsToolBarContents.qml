@@ -23,9 +23,6 @@ ButtonGrid {
         active: root.showUndoRedo
         sourceComponent: UndoRedoGroup {
             animationsEnabled: root.animationsEnabled
-            buttonHeight: QmlUtils.iconTextButtonHeight
-            height: flow === Grid.LeftToRight ? buttonHeight : implicitHeight
-            width: flow === Grid.TopToBottom ? buttonHeight : implicitWidth
             focusPolicy: root.focusPolicy
             flow: root.flow
             spacing: root.spacing
@@ -76,7 +73,6 @@ ButtonGrid {
     component ToolButton: QQC.ToolButton {
         id: button
         property string extraHelp: ""
-        implicitHeight: QmlUtils.iconTextButtonHeight
         focusPolicy: root.focusPolicy
         display: root.displayMode
         checkable: true
@@ -99,6 +95,87 @@ ButtonGrid {
         }
     }
 
+    component GroupToolButton: ToolButton {
+        id: groupButton
+        required property var members
+        property int leaderIndex: 0
+        readonly property int activeIndex: {
+            for (let index = 0; index < members.length; ++index) {
+                if (members[index].tool === root.toolType) {
+                    return index;
+                }
+            }
+            return leaderIndex;
+        }
+        readonly property var activeMember: members[activeIndex]
+
+        text: activeMember.text
+        icon.name: activeMember.icon
+        extraHelp: activeMember.extraHelp ?? ""
+        enabled: members.some(member => member.enabled ?? true)
+        checked: members.some(member => member.tool === root.toolType)
+        onClicked: {
+            if (activeMember.enabled ?? true) {
+                root.tool.type = activeMember.tool;
+            }
+        }
+        onPressAndHold: groupPopup.open()
+
+        Canvas {
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            anchors.margins: 3
+            width: 7
+            height: 7
+            opacity: groupButton.enabled ? 0.75 : 0.35
+            onPaint: {
+                const context = getContext("2d");
+                context.reset();
+                context.fillStyle = groupButton.palette.buttonText;
+                context.beginPath();
+                context.moveTo(width, 0);
+                context.lineTo(width, height);
+                context.lineTo(0, height);
+                context.closePath();
+                context.fill();
+            }
+
+            MouseArea {
+                anchors.fill: parent
+                anchors.margins: -5
+                onClicked: groupPopup.open()
+            }
+        }
+
+        QQC.Popup {
+            id: groupPopup
+            parent: groupButton
+            x: root.flow === Grid.TopToBottom ? groupButton.width : 0
+            y: root.flow === Grid.TopToBottom ? 0 : groupButton.height
+            padding: 2
+            closePolicy: QQC.Popup.CloseOnEscape | QQC.Popup.CloseOnPressOutside
+
+            contentItem: Column {
+                Repeater {
+                    model: groupButton.members
+                    delegate: QQC.ToolButton {
+                        required property var modelData
+                        width: implicitWidth
+                        display: QQC.AbstractButton.TextBesideIcon
+                        text: modelData.text
+                        icon.name: modelData.icon
+                        enabled: modelData.enabled ?? true
+                        highlighted: modelData.tool === root.toolType
+                        onClicked: {
+                            root.tool.type = modelData.tool;
+                            groupPopup.close();
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // Used in the image viewer where one might want to drag and drop or pan around a viewport
     Loader {
         active: root.showNoneButton
@@ -112,39 +189,42 @@ ButtonGrid {
             checked: root.toolType === AnnotationTool.NoTool && !root.isFullscreenCapture
         }
     }
-    ToolButton {
-        id: cropToolButton
+    GroupToolButton {
         QQC.ButtonGroup.group: toolGroup
-        text: i18nc("@action:intoolbar crop image tool", "Crop")
-        icon.name: "transform-crop"
-        checked: root.toolType === (root.isFullscreenCapture ? AnnotationTool.NoTool : AnnotationTool.CropTool)
-        onClicked: root.tool.type = (root.isFullscreenCapture ? AnnotationTool.NoTool : AnnotationTool.CropTool)
+        leaderIndex: root.isFullscreenCapture ? 0 : 1
+        members: [
+            {
+                text: i18nc("@action:intoolbar crop image tool", "Crop"),
+                icon: "transform-crop",
+                tool: root.isFullscreenCapture ? AnnotationTool.NoTool : AnnotationTool.CropTool
+            },
+            {
+                text: i18nc("@action:intoolbar select annotation tool", "Select"),
+                icon: "edit-select",
+                tool: AnnotationTool.SelectTool,
+                enabled: SpectacleCore.annotationDocument.undoStackDepth > 0
+            }
+        ]
     }
-    ToolButton {
+    GroupToolButton {
+        id: shapeButton
         QQC.ButtonGroup.group: toolGroup
-        text: i18nc("@action:intoolbar select annotation tool", "Select")
-        icon.name: "edit-select"
-        enabled: SpectacleCore.annotationDocument.undoStackDepth > 0
-        checked: root.toolType === AnnotationTool.SelectTool
-        onClicked: root.tool.type = AnnotationTool.SelectTool
-    }
-    ToolButton {
-        id: rectangleButton
-        QQC.ButtonGroup.group: toolGroup
-        text: i18nc("@action:intoolbar rectangle tool", "Rectangle")
-        extraHelp: i18nc("@info:tooltip",
-            "Shift: Snap to diagonal movements\nControl: Resize from center")
-        icon.name: "draw-rectangle"
-        checked: root.toolType === AnnotationTool.RectangleTool
-        onClicked: root.tool.type = AnnotationTool.RectangleTool
-    }
-    ToolButton {
-        QQC.ButtonGroup.group: toolGroup
-        text: i18nc("@action:intoolbar ellipse tool", "Ellipse")
-        extraHelp: rectangleButton.extraHelp
-        icon.name: "draw-ellipse"
-        checked: root.toolType === AnnotationTool.EllipseTool
-        onClicked: root.tool.type = AnnotationTool.EllipseTool
+        members: [
+            {
+                text: i18nc("@action:intoolbar rectangle tool", "Rectangle"),
+                icon: "draw-rectangle",
+                tool: AnnotationTool.RectangleTool,
+                extraHelp: i18nc("@info:tooltip",
+                    "Shift: Snap to diagonal movements\nControl: Resize from center")
+            },
+            {
+                text: i18nc("@action:intoolbar ellipse tool", "Ellipse"),
+                icon: "draw-ellipse",
+                tool: AnnotationTool.EllipseTool,
+                extraHelp: i18nc("@info:tooltip",
+                    "Shift: Snap to diagonal movements\nControl: Resize from center")
+            }
+        ]
     }
     ToolButton {
         QQC.ButtonGroup.group: toolGroup
@@ -181,6 +261,20 @@ ButtonGrid {
     }
     ToolButton {
         QQC.ButtonGroup.group: toolGroup
+        text: i18nc("@action:intoolbar image tool", "Image")
+        icon.name: "insert-image"
+        checked: root.toolType === AnnotationTool.ImageTool
+        onClicked: root.tool.type = AnnotationTool.ImageTool
+    }
+    ToolButton {
+        QQC.ButtonGroup.group: toolGroup
+        text: i18nc("@action:intoolbar number stamp tool", "Number")
+        icon.name: "draw-number"
+        checked: root.toolType === AnnotationTool.NumberTool
+        onClicked: root.tool.type = AnnotationTool.NumberTool
+    }
+    ToolButton {
+        QQC.ButtonGroup.group: toolGroup
         text: i18nc("@action:intoolbar highlighter line tool", "Highlighter")
         extraHelp: freehandButton.extraHelp
         icon.name: "draw-highlight"
@@ -190,7 +284,7 @@ ButtonGrid {
     ToolButton {
         QQC.ButtonGroup.group: toolGroup
         text: i18nc("@action:intoolbar pixelate tool", "Pixelate")
-        extraHelp: rectangleButton.extraHelp
+        extraHelp: shapeButton.activeMember.extraHelp
         icon.name: "pixelate"
         checked: root.toolType === AnnotationTool.PixelateTool
         onClicked: root.tool.type = AnnotationTool.PixelateTool
@@ -198,16 +292,9 @@ ButtonGrid {
     ToolButton {
         QQC.ButtonGroup.group: toolGroup
         text: i18nc("@action:intoolbar blur tool", "Blur")
-        extraHelp: rectangleButton.extraHelp
+        extraHelp: shapeButton.activeMember.extraHelp
         icon.name: "blur"
         checked: root.toolType === AnnotationTool.BlurTool
         onClicked: root.tool.type = AnnotationTool.BlurTool
-    }
-    ToolButton {
-        QQC.ButtonGroup.group: toolGroup
-        text: i18nc("@action:intoolbar number stamp tool", "Number")
-        icon.name: "draw-number"
-        checked: root.toolType === AnnotationTool.NumberTool
-        onClicked: root.tool.type = AnnotationTool.NumberTool
     }
 }

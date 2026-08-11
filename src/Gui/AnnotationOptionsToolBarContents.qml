@@ -35,10 +35,7 @@ Row {
         property SelectedItemWrapper scheduledSelectedItem: null
         interval: 250
         onTriggered: {
-            if (scheduledDocument === root.document
-                    && scheduledSelectedItem === root.selectedItem
-                    && root.hasObjectSelection)
-                scheduledSelectedItem.commitChanges()
+            root.flushScheduledSelectionCommit()
             scheduledDocument = null
             scheduledSelectedItem = null
         }
@@ -50,6 +47,13 @@ Row {
         commitChangesTimer.scheduledDocument = document
         commitChangesTimer.scheduledSelectedItem = selectedItem
         commitChangesTimer.restart()
+    }
+
+    function flushScheduledSelectionCommit() {
+        if (commitChangesTimer.scheduledDocument === document
+                && commitChangesTimer.scheduledSelectedItem === selectedItem
+                && hasObjectSelection)
+            commitChangesTimer.scheduledSelectedItem.commitChanges()
     }
 
     Connections {
@@ -64,6 +68,7 @@ Row {
     Connections {
         target: root.tool
         function onTypeChanged() {
+            root.flushScheduledSelectionCommit()
             commitChangesTimer.stop()
             commitChangesTimer.scheduledDocument = null
             commitChangesTimer.scheduledSelectedItem = null

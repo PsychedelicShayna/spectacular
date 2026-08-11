@@ -67,9 +67,11 @@ AnnotationViewport {
     }
 
     Shortcut {
-        enabled: root.enabled && !textTool.shouldShow && document.selectedItem.hasSelection
+        enabled: root.enabled && !textTool.shouldShow && document && document.selectedItem.hasSelection
         sequence: "Ctrl+T"
         onActivated: {
+            if (!document)
+                return;
             document.tool.type = AnnotationTool.SelectTool;
             if (document.transformActive)
                 document.commitSelectionTransform();
