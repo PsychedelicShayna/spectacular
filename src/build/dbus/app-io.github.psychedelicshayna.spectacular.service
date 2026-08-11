@@ -1,7 +1,0 @@
-[Unit]
-Description=Spectacle screenshot capture utility
-
-[Service]
-ExecStart=/usr/bin/spectacular --dbus
-BusName=io.github.psychedelicshayna.spectacular
-KillMode=process

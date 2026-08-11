@@ -27,3 +27,9 @@ CMakeLists.txt.user*
 /cmake-build*
 .cache
 .flatpak-builder
+
+# makepkg scratch: BUILDDIR now relocates these, but keep them out regardless
+src/build/
+src/pkg/
+pkg/
+dist/

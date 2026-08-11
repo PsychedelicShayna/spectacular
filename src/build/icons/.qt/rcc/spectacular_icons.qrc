@@ -1,8 +1,0 @@
-<RCC>
-  <qresource prefix="/icons">
-    <file alias="256-status-media-recording-started.webp">/home/shayna/source/github/PsychedelicShayna/spectacular/icons/256-status-media-recording-started.webp</file>
-    <file alias="256-status-media-recording-pulse.webp">/home/shayna/source/github/PsychedelicShayna/spectacular/icons/256-status-media-recording-pulse.webp</file>
-    <file alias="256-status-media-recording.webp">/home/shayna/source/github/PsychedelicShayna/spectacular/icons/256-status-media-recording.webp</file>
-  </qresource>
-</RCC>
-

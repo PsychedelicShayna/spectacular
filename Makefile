@@ -6,7 +6,7 @@
 #   make package    produce dist/*.pkg.tar.zst
 #   sudo make install   package (as the invoking user) then pacman -U the result
 #   sudo make install-all   same, but build and install Kollage first
-#   make clean      remove build/, dist/ and makepkg leftovers
+#   make clean      remove build/ and dist/
 #
 # Spectacular links against the Kollage fork, so the two move together: after changing
 # Kollage, use install-all rather than install.
@@ -32,13 +32,17 @@ build:
 test: build
 	ctest --test-dir $(BUILD_DIR) --output-on-failure
 
+# makepkg's scratch dirs default to $startdir/{src,pkg} — and $startdir/src is this repo's
+# actual source tree. BUILDDIR relocates them so packaging can never touch it.
+PKG_BUILDDIR := $(CURDIR)/$(BUILD_DIR)/makepkg
+
 package:
-	mkdir -p $(DIST_DIR)
+	mkdir -p $(DIST_DIR) $(PKG_BUILDDIR)
 	@if [ "$$(id -u)" = 0 ]; then \
 		echo "makepkg cannot run as root; building as $(BUILD_USER)"; \
-		sudo -u $(BUILD_USER) env PKGDEST="$(CURDIR)/$(DIST_DIR)" makepkg --force --noconfirm; \
+		sudo -u $(BUILD_USER) env PKGDEST="$(CURDIR)/$(DIST_DIR)" BUILDDIR="$(PKG_BUILDDIR)" makepkg --force --noconfirm; \
 	else \
-		PKGDEST="$(CURDIR)/$(DIST_DIR)" makepkg --force --noconfirm; \
+		PKGDEST="$(CURDIR)/$(DIST_DIR)" BUILDDIR="$(PKG_BUILDDIR)" makepkg --force --noconfirm; \
 	fi
 
 install: package
@@ -52,4 +56,4 @@ install-all:
 	$(MAKE) install
 
 clean:
-	rm -rf $(BUILD_DIR) $(DIST_DIR) pkg src
+	rm -rf $(BUILD_DIR) $(DIST_DIR)
