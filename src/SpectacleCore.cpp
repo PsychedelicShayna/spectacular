@@ -10,6 +10,7 @@
 #include "CaptureModeModel.h"
 #include "CommandLineOptions.h"
 #include "Config.h"
+#include "ExportHooks.h"
 #include "ExportManager.h"
 #include "Geometry.h"
 #include "Gui/CaptureWindow.h"
@@ -32,6 +33,7 @@
 
 #include <KFormat>
 #include <KGlobalAccel>
+#include <KIO/OpenFileManagerWindowJob>
 #include <KIO/OpenUrlJob>
 #include <KLocalizedString>
 #include <KMessageBox>
@@ -130,12 +132,52 @@ SpectacleCore::SpectacleCore(QObject *parent)
     auto imagePlatform = m_imagePlatform.get();
     m_documents = std::make_unique<DocumentSessionModel>(this);
     m_historyStore = std::make_unique<HistoryStore>(QString(), this);
-    connect(m_historyStore.get(), &HistoryStore::errorMessage, this, &SpectacleCore::showErrorMessage);
+    // History problems (a file that cannot be trashed, an unwritable index) are inline, never modal.
+    connect(m_historyStore.get(), &HistoryStore::errorMessage, this, [](const QString &message) {
+        InlineMessageModel::instance()->push(InlineMessageModel::Error, message);
+    });
     if (!m_historyStore->initializationError().isEmpty()) {
         QTimer::singleShot(0, this, [this] {
             InlineMessageModel::instance()->push(InlineMessageModel::Error, m_historyStore->initializationError());
         });
     }
+    auto historyModel = m_historyStore->model();
+    connect(historyModel, &HistoryModel::openInTabRequested, this, [this](const QString &id) {
+        openHistoryRecord(id);
+    });
+    connect(historyModel, &HistoryModel::copyImageRequested, this, [this](const QString &id) {
+        if (const auto record = m_historyStore->findById(id)) {
+            ExportManager::instance()->exportImage(historyTarget(*record), ExportManager::CopyImage | ExportManager::UserAction);
+        }
+    });
+    connect(historyModel, &HistoryModel::copyPathRequested, this, [this](const QString &id) {
+        if (const auto record = m_historyStore->findById(id)) {
+            ExportManager::instance()->exportImage(historyTarget(*record), ExportManager::CopyPath | ExportManager::UserAction);
+        }
+    });
+    connect(historyModel, &HistoryModel::showInFolderRequested, this, [this](const QString &id) {
+        if (const auto record = m_historyStore->findById(id)) {
+            KIO::highlightInFileManager({record->url});
+        }
+    });
+    connect(historyModel, &HistoryModel::runHookRequested, this, [this](const QString &id, const QString &hookId) {
+        const auto record = m_historyStore->findById(id);
+        const auto hooks = ExportHookStore::enabledHooks();
+        const auto hook = std::find_if(hooks.cbegin(), hooks.cend(), [&hookId](const ExportHook &hook) {
+            return hook.id == hookId;
+        });
+        if (record && hook != hooks.cend()) {
+            ExportHookRunner::instance()->run(*hook, record->url.toLocalFile());
+        }
+    });
+    // A forgotten, trashed or externally deleted preview falls back to the active tab.
+    connect(historyModel, &HistoryModel::countChanged, this, [this] {
+        if (!m_previewHistoryId.isEmpty() && !m_historyStore->findById(m_previewHistoryId)) {
+            m_previewHistoryId.clear();
+        }
+        Q_EMIT viewerSubjectChanged();
+    });
+    connect(this, &SpectacleCore::currentSessionChanged, this, &SpectacleCore::viewerSubjectChanged);
 
     // essential connections
     connect(
@@ -173,6 +215,7 @@ SpectacleCore::SpectacleCore(QObject *parent)
                 ExportManager::instance()->updateTimestamp();
                 const auto &output = m_outputUrl.isLocalFile() ? videoOutputUrl() : QUrl();
                 static const auto rectKey = u"rect"_s;
+                setCurrentVideo({});
                 m_videoPlatform->startRecording(output, VideoPlatform::Region, {{rectKey, rect}}, includePointer);
             } else {
                 if (!m_pendingDocument) {
@@ -181,53 +224,20 @@ SpectacleCore::SpectacleCore(QObject *parent)
                 }
                 SpectacleWindow::setVisibilityForCaptureWindows(QWindow::Hidden);
                 deleteCaptureWindows();
-                m_pendingDocument->cropCanvas(rect);
-                auto document = std::move(m_pendingDocument);
-                const auto timestamp = QDateTime::currentDateTime();
-                const auto historyId = addCaptureToHistory(document->renderToImage(), i18nc("@title:history", "Capture"), timestamp);
-                appendSession(DocumentSession::DocumentOrigin::Capture, std::move(document), {}, {}, historyId, i18nc("@title:tab", "Capture"), timestamp);
-                setHistoryVisible(false);
-                syncExportImage();
-                auto exportActions = actions & ExportManager::AnyAction ? actions : autoExportActions();
-                if (m_ocrExportInProgress) {
-                    if (Settings::closeAfterOcr()) {
-                        exportActions.setFlag(ExportManager::Action::Save, false);
-                        exportActions.setFlag(ExportManager::Action::CopyPath, false);
-                        m_quitAfterOcr = true;
-                    }
-                    exportActions.setFlag(ExportManager::Action::CopyImage, false);
-                    m_ocrExportInProgress = false;
-                }
-                const bool userAction = exportActions.testFlag(ExportManager::UserAction);
-                const bool terminalCopy = userAction && exportActions.testFlag(ExportManager::CopyImage) && !exportActions.testAnyFlags(ExportManager::AnySave);
-                const bool willQuit = exportActions.testAnyFlags(ExportManager::AnyAction) && userAction && Settings::quitAfterSaveCopyExport();
-                m_returnToViewer &= !terminalCopy && !willQuit;
-                showViewerIfGuiMode();
-                SpectacleWindow::setTitleForAll(SpectacleWindow::Unsaved);
-                const auto target = exportTarget();
-                ExportManager::instance()->scanQRCode(target);
-                ExportManager::instance()->exportImage(target, exportActions, outputUrl());
+                // The selection is in global logical coordinates; the document starts at the source origin.
+                m_pendingDocument->cropCanvas(rect.translated(-m_pendingMetadata.origin));
+                acceptCapture(std::move(m_pendingDocument), m_pendingMetadata, actions);
             }
         },
         Qt::QueuedConnection);
 
     connect(imagePlatform, &ImagePlatform::newScreenshotTaken, this, [this](const QImage &image) {
         InlineMessageModel::instance()->clear();
-        const auto timestamp = QDateTime::currentDateTime();
-        const auto historyId = addCaptureToHistory(image, i18nc("@title:history", "Capture"), timestamp);
         auto document = std::make_unique<AnnotationDocument>();
         document->setCanvasBackground(QColor(Qt::black));
         document->setBaseImage(image);
-        appendSession(DocumentSession::DocumentOrigin::Capture, std::move(document), {}, {}, historyId, i18nc("@title:tab", "Capture"), timestamp);
-        setHistoryVisible(false);
-        setExportImage(image);
-        ExportManager::instance()->updateTimestamp();
         m_returnToViewer = true;
-        showViewerIfGuiMode();
-        SpectacleWindow::setTitleForAll(SpectacleWindow::Unsaved);
-        const auto target = exportTarget();
-        ExportManager::instance()->scanQRCode(target);
-        ExportManager::instance()->exportImage(target, autoExportActions(), outputUrl());
+        acceptCapture(std::move(document), CaptureMetadata::fromImage(image), {});
         setVideoMode(false);
     });
     connect(imagePlatform, &ImagePlatform::newCroppableScreenshotTaken, this, [this](const QImage &image) {
@@ -235,6 +245,7 @@ SpectacleCore::SpectacleCore(QObject *parent)
         InlineMessageModel::instance()->clear();
         setVideoMode(false);
         m_pendingDocument = std::make_unique<AnnotationDocument>();
+        m_pendingMetadata = CaptureMetadata::fromImage(image);
         m_pendingDocument->setCanvasBackground(QColor(Qt::black));
         m_pendingDocument->setBaseImage(image);
         Q_EMIT currentSessionChanged();
@@ -501,7 +512,15 @@ SpectacleCore::SpectacleCore(QObject *parent)
     // set up the export manager
     auto exportManager = ExportManager::instance();
     auto onImageExported = [this](const ExportManager::Actions &actions, const QUrl &url) {
-        if (actions & ExportManager::UserAction && Settings::quitAfterSaveCopyExport()) {
+        if (m_terminalCaptureExport && (!isGuiNull() || m_documents->rowCount() > 0)) {
+            // Copy or Save straight from the overlay leaves the open window and tabs exactly as they
+            // were, visible or not; open tabs keep the process alive (see acceptCapture).
+            if (actions & ExportManager::AnySave) {
+                doNotify(ScreenCapture::Screenshot, actions, url);
+            }
+            return;
+        }
+        if (actions & ExportManager::UserAction && Settings::quitAfterSaveCopyExport() && !m_terminalCaptureExport) {
             deleteWindows();
         }
 
@@ -726,7 +745,14 @@ SpectacleCore::SpectacleCore(QObject *parent)
             this,
             [this](ExportManager::Actions actions, const QUrl &url, QObject *sessionObject, quint64 revision) {
                 auto session = qobject_cast<DocumentSession *>(sessionObject);
-                if (!session || !(actions & ExportManager::AnySave) || !url.isValid()) {
+                if (!(actions & ExportManager::AnySave) || !url.isValid()) {
+                    return;
+                }
+                if (!session) {
+                    // A capture saved from the overlay has no tab; it still belongs in the library index.
+                    if (m_terminalCaptureExport && url.isLocalFile()) {
+                        m_historyStore->addFile(HistoryRecord::Origin::Capture, canonicalSaveUrl(url), {}, ExportManager::instance()->timestamp());
+                    }
                     return;
                 }
                 session->setSaveUrl(canonicalSaveUrl(url));
@@ -743,7 +769,10 @@ SpectacleCore::SpectacleCore(QObject *parent)
                 }
             });
     connect(exportManager, &ExportManager::imageTargetExportFailed, this, [this](QObject *sessionObject, quint64) {
-        if (m_pendingCloseSession == sessionObject) {
+        if (!sessionObject && m_terminalCaptureExport) {
+            m_terminalSaveFailed = true;
+        }
+        if (m_pendingCloseSession && m_pendingCloseSession == sessionObject) {
             m_pendingCloseSession = nullptr;
         }
     });
@@ -753,14 +782,7 @@ SpectacleCore::SpectacleCore(QObject *parent)
         &QTimer::timeout,
         this,
         [this] {
-            auto document = annotationDocument();
-            if (!document) {
-                return;
-            }
-            auto image = document->renderToImage();
-            auto canvasPos = document->canvasRect().topLeft();
-            ImageMetaData::setLogicalXY(image, canvasPos.x(), canvasPos.y());
-            ExportManager::instance()->setImage(image);
+            syncExportImage();
         },
         Qt::QueuedConnection); // QueuedConnection to help prevent making the visible render lag.
 
@@ -866,8 +888,8 @@ bool SpectacleCore::performOcrExtraction(const QString &languageCode)
         return false;
     }
 
-    auto document = annotationDocument();
-    const QImage image = document ? document->renderToImage() : QImage();
+    // OCR reads the same image Copy would: the previewed history file in viewer mode.
+    const QImage image = exportTarget().image;
     if (image.isNull()) {
         inlineMessages->push(InlineMessageModel::Error, i18nc("@info", "No screenshot available."));
         return false;
@@ -960,32 +982,101 @@ void SpectacleCore::setHistoryVisible(bool visible)
     m_historyVisible = visible;
     Q_EMIT historyVisibleChanged();
 }
-ExportManager::ExportTarget SpectacleCore::exportTarget()
-{
-    if (m_historyVisible) {
-        const auto record = history()->recordAt(history()->currentIndex());
-        if (!record || !QFileInfo::exists(record->url.toLocalFile())) {
-            return {};
-        }
-        QString error;
-        const auto image = loadLocalImage(record->url, &error);
-        if (image.isNull()) {
-            return {};
-        }
-        return {image, record->timestamp, nullptr, 0, {}, record->url, {}, false};
-    }
 
-    auto session = m_currentSession;
-    auto document = session ? session->document() : nullptr;
-    if (!document) {
+const HistoryRecord *SpectacleCore::viewerHistoryRecord() const
+{
+    if (!m_previewHistoryId.isEmpty()) {
+        return m_historyStore->findById(m_previewHistoryId);
+    }
+    // With no tab open, the viewer shows the highlighted thumbnail.
+    return m_currentSession ? nullptr : history()->recordAt(history()->currentIndex());
+}
+
+QUrl SpectacleCore::viewerSubjectUrl() const
+{
+    if (const auto record = viewerHistoryRecord()) {
+        return record->url;
+    }
+    if (!m_currentSession) {
         return {};
     }
+    return m_currentSession->saveUrl().isEmpty() ? m_currentSession->sourceUrl() : m_currentSession->saveUrl();
+}
 
-    auto image = document->renderToImage();
-    const auto canvasPos = document->canvasRect().topLeft();
-    ImageMetaData::setLogicalXY(image, canvasPos.x(), canvasPos.y());
+bool SpectacleCore::viewerSubjectIsHistory() const
+{
+    return viewerHistoryRecord() != nullptr;
+}
+
+void SpectacleCore::previewHistory(int row)
+{
+    const auto record = history()->recordAt(row);
+    if (!record) {
+        return;
+    }
+    history()->setCurrentIndex(row);
+    // A file that is already open is previewed as its tab, with any unsaved edits.
+    if (auto session = m_documents->findByOwnedUrl(record->url)) {
+        setCurrentSession(session);
+        m_previewHistoryId.clear();
+    } else {
+        m_previewHistoryId = record->id;
+    }
+    Q_EMIT viewerSubjectChanged();
+}
+
+void SpectacleCore::previewActiveTab()
+{
+    m_previewHistoryId.clear();
+    Q_EMIT viewerSubjectChanged();
+}
+
+void SpectacleCore::stepViewerSubject(int delta)
+{
+    const int count = history()->rowCount();
+    if (count == 0 || delta == 0) {
+        return;
+    }
+    int anchor = -1;
+    if (const auto record = viewerHistoryRecord()) {
+        anchor = history()->rowOf(record->id);
+    } else if (m_currentSession) {
+        if (const auto record = m_historyStore->findByUrl(m_currentSession->saveUrl())) {
+            anchor = history()->rowOf(record->id);
+        }
+    }
+    previewHistory(anchor < 0 ? (delta > 0 ? 0 : count - 1) : std::clamp(anchor + delta, 0, count - 1));
+}
+
+ExportManager::ExportTarget SpectacleCore::historyTarget(const HistoryRecord &record)
+{
+    QString error;
+    const auto image = loadLocalImage(record.url, &error);
+    if (image.isNull()) {
+        InlineMessageModel::instance()->push(InlineMessageModel::Error, error);
+        return {};
+    }
     return {
         image,
+        record.timestamp,
+        nullptr,
+        0,
+        [core = QPointer(this)](const QUrl &url) {
+            return core && core->saveDestinationAllowed(url, nullptr);
+        },
+        record.url,
+        {},
+        false,
+    };
+}
+
+ExportManager::ExportTarget SpectacleCore::sessionTarget(DocumentSession *session)
+{
+    if (!session) {
+        return {};
+    }
+    return {
+        session->renderImage(),
         session->timestamp(),
         session,
         session->revision(),
@@ -996,6 +1087,16 @@ ExportManager::ExportTarget SpectacleCore::exportTarget()
         session->suggestedSaveUrl(),
         session->dirty(),
     };
+}
+
+ExportManager::ExportTarget SpectacleCore::exportTarget()
+{
+    if (m_historyVisible) {
+        if (const auto record = viewerHistoryRecord()) {
+            return historyTarget(*record);
+        }
+    }
+    return sessionTarget(m_currentSession);
 }
 
 QUrl SpectacleCore::canonicalLocalUrl(const QUrl &url)
@@ -1082,7 +1183,15 @@ DocumentSession *SpectacleCore::appendSession(DocumentSession::DocumentOrigin or
 
 void SpectacleCore::setCurrentSession(DocumentSession *session)
 {
-    if (!session || m_currentSession == session) {
+    if (!session) {
+        return;
+    }
+    // Choosing a tab makes it the viewer subject again.
+    if (!m_previewHistoryId.isEmpty()) {
+        m_previewHistoryId.clear();
+        Q_EMIT viewerSubjectChanged();
+    }
+    if (m_currentSession == session) {
         return;
     }
     m_currentSession = session;
@@ -1109,7 +1218,7 @@ bool SpectacleCore::openImage(const QUrl &url)
         return false;
     }
 
-    const auto record = m_historyStore->addExternal(HistoryRecord::Origin::OpenedFile, canonicalUrl, QFileInfo(canonicalUrl.toLocalFile()).fileName());
+    const auto record = m_historyStore->addFile(HistoryRecord::Origin::OpenedFile, canonicalUrl, QFileInfo(canonicalUrl.toLocalFile()).fileName());
     auto document = std::make_unique<AnnotationDocument>();
     document->setCanvasBackground(QColor(Qt::black));
     document->setBaseImage(image);
@@ -1129,27 +1238,37 @@ bool SpectacleCore::openImage(const QUrl &url)
 bool SpectacleCore::openSelectedHistory()
 {
     const auto record = history()->recordAt(history()->currentIndex());
+    return record && openHistoryRecord(record->id);
+}
+
+DocumentSession *SpectacleCore::openHistoryRecord(const QString &id)
+{
+    const auto record = m_historyStore->findById(id);
     if (!record || !QFileInfo::exists(record->url.toLocalFile())) {
-        showErrorMessage(i18nc("@info", "The selected history image is unavailable."));
-        return false;
+        InlineMessageModel::instance()->push(InlineMessageModel::Error, i18nc("@info", "The selected history image is unavailable."));
+        return nullptr;
     }
 
-    QString error;
-    const auto image = loadLocalImage(record->url, &error);
-    if (image.isNull()) {
-        showErrorMessage(error);
-        return false;
+    auto session = m_documents->findByOwnedUrl(record->url);
+    if (!session) {
+        QString error;
+        const auto image = loadLocalImage(record->url, &error);
+        if (image.isNull()) {
+            InlineMessageModel::instance()->push(InlineMessageModel::Error, error);
+            return nullptr;
+        }
+        auto document = std::make_unique<AnnotationDocument>();
+        document->setCanvasBackground(QColor(Qt::black));
+        document->setBaseImage(image);
+        document->setModified(false);
+        // The tab is bound to the file it shows, so Save writes back to that library file.
+        session = appendSession(DocumentSession::DocumentOrigin::HistoryFile, std::move(document), record->url, record->url, record->id, {}, record->timestamp);
     }
-
-    auto document = std::make_unique<AnnotationDocument>();
-    document->setCanvasBackground(QColor(Qt::black));
-    document->setBaseImage(image);
-    document->setModified(false);
-    appendSession(DocumentSession::DocumentOrigin::HistoryFile, std::move(document), record->url, {}, record->id, record->title, record->timestamp);
+    setCurrentSession(session);
     setHistoryVisible(false);
     m_returnToViewer = true;
     showViewerIfGuiMode();
-    return true;
+    return session;
 }
 
 bool SpectacleCore::pasteImage(const QPointF &center, const QSizeF &visibleViewport)
@@ -1238,34 +1357,94 @@ bool SpectacleCore::insertImage(const QImage &image, const QPointF &center, cons
     return true;
 }
 
-QString SpectacleCore::addCaptureToHistory(const QImage &image, const QString &title, const QDateTime &timestamp)
+void SpectacleCore::acceptCapture(std::unique_ptr<AnnotationDocument> document, const CaptureMetadata &metadata, ExportManager::Actions actions)
 {
-    const auto record = m_historyStore->addCapture(image, title, timestamp);
-    return record ? record->id : QString();
+    const auto timestamp = QDateTime::currentDateTime();
+    ExportManager::instance()->setTimestamp(timestamp);
+    auto exportActions = actions & ExportManager::AnyAction ? actions : autoExportActions();
+    if (m_ocrExportInProgress) {
+        if (Settings::closeAfterOcr()) {
+            exportActions.setFlag(ExportManager::Action::Save, false);
+            exportActions.setFlag(ExportManager::Action::CopyPath, false);
+            m_quitAfterOcr = true;
+        }
+        exportActions.setFlag(ExportManager::Action::CopyImage, false);
+        m_ocrExportInProgress = false;
+    }
+
+    // Copy and Save chosen in the overlay finish there: no tab, no window, and Copy writes no file.
+    const bool terminal =
+        actions.testFlag(ExportManager::UserAction) && actions.testAnyFlags(ExportManager::AnyAction) && !actions.testFlag(ExportManager::SaveAs);
+    if (terminal) {
+        const ExportManager::ExportTarget target{CaptureMetadata::render(*document, metadata), timestamp};
+        m_terminalCaptureExport = true;
+        m_terminalSaveFailed = false;
+        m_terminalCaptureError.clear();
+        ExportManager::instance()->exportImage(target, exportActions, m_outputUrl);
+        m_terminalCaptureExport = false;
+        if (!m_terminalSaveFailed) {
+            // `spectacular -r` from another process deletes the window (activate()), but open tabs
+            // must neither be lost when the overlay closes nor be brought to the front: the process
+            // stays alive, windowless, until the next capture or launch shows the window again.
+            if (m_documents->rowCount() > 0 && !ViewerWindow::instance()) {
+                m_worksetLocker = std::make_unique<QEventLoopLocker>();
+            }
+            // The closing overlay still binds to this document until its deferred deletion.
+            document.release()->deleteLater();
+            Q_EMIT currentSessionChanged();
+            return;
+        }
+        // The file could not be written: keep the capture as an unsaved tab rather than lose it.
+        exportActions = {};
+        m_returnToViewer = m_startMode == StartMode::Gui;
+    }
+
+    const bool userAction = exportActions.testFlag(ExportManager::UserAction);
+    const bool willQuit = exportActions.testAnyFlags(ExportManager::AnyAction) && userAction && Settings::quitAfterSaveCopyExport();
+    auto session = appendSession(DocumentSession::DocumentOrigin::Capture, std::move(document), {}, {}, {}, i18nc("@title:tab", "Capture"), timestamp);
+    session->setCaptureMetadata(metadata);
+    setHistoryVisible(false);
+    syncExportImage();
+    m_returnToViewer &= !willQuit;
+    showViewerIfGuiMode();
+    SpectacleWindow::setTitleForAll(SpectacleWindow::Unsaved);
+    if (!m_terminalCaptureError.isEmpty()) {
+        showErrorMessage(std::exchange(m_terminalCaptureError, {}));
+    }
+    if (!exportActions) {
+        return;
+    }
+    // With auto-save on (the default) this writes the capture into the library: the tab then
+    // carries that file as its save URL and the index lists it. A failed write leaves the tab
+    // unsaved and the history untouched.
+    const auto target = sessionTarget(session);
+    ExportManager::instance()->scanQRCode(target);
+    ExportManager::instance()->exportImage(target, exportActions, outputUrl());
 }
 
 void SpectacleCore::updateSessionHistoryAfterSave(DocumentSession *session, const QUrl &url)
 {
-    if (!session || url.isEmpty() || session->origin() == DocumentSession::DocumentOrigin::Capture) {
+    if (!session || !url.isLocalFile()) {
         return;
     }
-
-    if (session->origin() == DocumentSession::DocumentOrigin::HistoryFile) {
-        const auto record = m_historyStore->addExternal(HistoryRecord::Origin::OpenedFile, url, session->title(), session->timestamp());
-        if (record) {
-            session->setHistoryId(record->id);
+    auto origin = HistoryRecord::Origin::OpenedFile;
+    switch (session->origin()) {
+    case DocumentSession::DocumentOrigin::Capture:
+        origin = HistoryRecord::Origin::Capture;
+        break;
+    case DocumentSession::DocumentOrigin::BlankCanvas:
+        origin = HistoryRecord::Origin::BlankCanvas;
+        break;
+    case DocumentSession::DocumentOrigin::HistoryFile:
+        if (const auto record = m_historyStore->findById(session->historyId())) {
+            origin = record->origin;
         }
-        return;
+        break;
+    case DocumentSession::DocumentOrigin::OpenedFile:
+        break;
     }
-
-    if (!session->historyId().isEmpty() && m_historyStore->findById(session->historyId())) {
-        m_historyStore->updateExternal(session->historyId(), url, session->title());
-        return;
-    }
-    const auto origin =
-        session->origin() == DocumentSession::DocumentOrigin::BlankCanvas ? HistoryRecord::Origin::BlankCanvas : HistoryRecord::Origin::OpenedFile;
-    const auto record = m_historyStore->addExternal(origin, url, session->title(), session->timestamp());
-    if (record) {
+    // Save As writes a second file; the first one stays indexed as long as it exists.
+    if (const auto record = m_historyStore->addFile(origin, url, {}, session->timestamp())) {
         session->setHistoryId(record->id);
     }
 }
@@ -1332,7 +1511,7 @@ void SpectacleCore::saveAndCloseSession(int index)
     setCurrentSession(session);
     m_pendingCloseSession = session;
     const auto action = session->saveUrl().isEmpty() ? ExportManager::SaveAs : ExportManager::Save;
-    ExportManager::instance()->exportImage(exportTarget(), action | ExportManager::UserAction, session->saveUrl());
+    ExportManager::instance()->exportImage(sessionTarget(session), action | ExportManager::UserAction, session->saveUrl());
 }
 
 QUrl SpectacleCore::screenCaptureUrl() const
@@ -1360,6 +1539,11 @@ void SpectacleCore::setScreenCaptureUrl(const QString &filePath)
 
 QUrl SpectacleCore::outputUrl() const
 {
+    if (m_historyVisible) {
+        if (const auto record = viewerHistoryRecord()) {
+            return record->url;
+        }
+    }
     if (m_currentSession && !m_currentSession->saveUrl().isEmpty()) {
         return m_currentSession->saveUrl();
     }
@@ -1753,7 +1937,15 @@ void SpectacleCore::showErrorMessage(const QString &message)
 {
     qWarning().noquote() << message;
 
-    if (m_startMode == StartMode::Gui || m_startMode == StartMode::DBus) {
+    // An overlay Save that fails reopens the capture as a tab; the error belongs in that window.
+    if (m_terminalCaptureExport) {
+        m_terminalCaptureError = message;
+        return;
+    }
+    // Inside the main window errors are inline; a modal box would stack over the editor.
+    if ((m_startMode == StartMode::Gui || m_startMode == StartMode::DBus) && ViewerWindow::instance()) {
+        InlineMessageModel::instance()->push(InlineMessageModel::Error, message);
+    } else if (m_startMode == StartMode::Gui || m_startMode == StartMode::DBus) {
         KMessageBox::error(nullptr, message);
     }
 }
@@ -1966,13 +2158,15 @@ void SpectacleCore::initGuiNoScreenshot()
 
 void SpectacleCore::syncExportImage()
 {
-    auto document = annotationDocument();
-    if (!document) {
+    // A pending capture renders with the metadata of its source, so its name and scale stay right.
+    QImage image;
+    if (m_pendingDocument) {
+        image = CaptureMetadata::render(*m_pendingDocument, m_pendingMetadata);
+    } else if (m_currentSession) {
+        image = m_currentSession->renderImage();
+    } else {
         return;
     }
-    auto image = document->renderToImage();
-    auto canvasPos = document->canvasRect().topLeft();
-    ImageMetaData::setLogicalXY(image, canvasPos.x(), canvasPos.y());
     setExportImage(image);
 }
 
@@ -2012,7 +2206,9 @@ void SpectacleCore::initCaptureWindows(CaptureWindow::Mode mode)
         const auto screenRect = Geometry::mapFromPlatformRect(screen->geometry(), screen->devicePixelRatio());
         // Don't show windows for screens that don't have an image.
         auto document = annotationDocument();
-        if (!m_videoMode && document && !document->canvasRect().isEmpty() && !screenRect.intersects(document->canvasRect())) {
+        // The document starts at the capture's global origin, which is negative left of or above the primary screen.
+        const QPointF origin = m_pendingDocument ? m_pendingMetadata.origin : QPointF();
+        if (!m_videoMode && document && !document->canvasRect().isEmpty() && !screenRect.intersects(document->canvasRect().translated(origin))) {
             continue;
         }
         m_captureWindows.emplace_back(CaptureWindow::makeUnique(mode, screen, engine));
@@ -2037,6 +2233,7 @@ void SpectacleCore::initViewerWindow(ViewerWindow::Mode mode)
     QQuickWindow::setDefaultAlphaBuffer(false);
 
     m_viewerWindow = ViewerWindow::makeUnique(mode, getQmlEngine());
+    m_worksetLocker.reset();
 }
 
 void SpectacleCore::deleteCaptureWindows()
@@ -2062,6 +2259,8 @@ void SpectacleCore::startRecording(VideoPlatform::RecordingMode mode, bool withP
     if (m_videoPlatform->isRecording() || mode == VideoPlatform::NoRecordingModes) {
         return;
     }
+    // A previous recording's file must not stay actionable while this one is pending.
+    setCurrentVideo({});
     if (!CaptureWindow::instances().empty()) {
         SpectacleWindow::setVisibilityForCaptureWindows(QWindow::Hidden);
         if (mode != VideoPlatform::Region) {

@@ -39,15 +39,28 @@ ecm_add_test(
     LINK_LIBRARIES Qt::Test
 )
 
+# Migration names files with the real ExportManager::formattedFilename, so it is linked in.
 set(HISTORY_STORE_TEST_SRCS
     HistoryStoreTest.cpp
     ../src/HistoryStore.cpp
+    ../src/ShortcutActions.cpp
+    ../src/ExportManager.cpp
+    ../src/Platforms/ImagePlatform.cpp
+    ../src/Platforms/VideoPlatform.cpp
+)
+ecm_qt_declare_logging_category(HISTORY_STORE_TEST_SRCS
+    HEADER spectacle_debug.h
+    IDENTIFIER SPECTACLE_LOG
+    CATEGORY_NAME spectacle
+    DESCRIPTION "spectacle (general)"
+    EXPORT SPECTACLE
 )
 kconfig_add_kcfg_files(HISTORY_STORE_TEST_SRCS GENERATE_MOC ${PROJECT_SOURCE_DIR}/src/Gui/SettingsDialog/settings.kcfgc)
 ecm_add_test(
     ${HISTORY_STORE_TEST_SRCS}
     TEST_NAME "history_store_test"
-    LINK_LIBRARIES Qt::Test Qt::Gui Qt::Qml KF6::I18n KF6::ConfigCore KF6::ConfigGui
+    LINK_LIBRARIES Qt::Test
+        Qt::PrintSupport Qt::Qml KF6::I18n KF6::ConfigCore KF6::ConfigGui KF6::GlobalAccel KF6::KIOCore KF6::WindowSystem KF6::XmlGui KF6::GuiAddons KF6::PrisonScanner
 )
 
 set(EXPORT_HOOKS_TEST_SRCS

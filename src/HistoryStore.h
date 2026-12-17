@@ -7,14 +7,20 @@
 
 #include <QAbstractListModel>
 #include <QDateTime>
-#include <QImage>
+#include <QFileSystemWatcher>
+#include <QSet>
 #include <QUrl>
 
+#include <functional>
 #include <memory>
 #include <optional>
 
 class HistoryStore;
 
+/**
+ * One image file the history knows about. History is an index of files on disk, mostly the
+ * capture library; it never owns a copy of its own.
+ */
 struct HistoryRecord {
     enum class Origin {
         Capture,
@@ -27,7 +33,6 @@ struct HistoryRecord {
     Origin origin = Origin::Capture;
     QDateTime timestamp;
     QString title;
-    bool managed = false;
 };
 
 class HistoryModel : public QAbstractListModel
@@ -46,7 +51,6 @@ public:
         OriginRole,
         TimestampRole,
         TitleRole,
-        ManagedRole,
         AvailableRole,
     };
     Q_ENUM(Role)
@@ -64,14 +68,33 @@ public:
     bool currentAvailable() const;
 
     const HistoryRecord *recordAt(int row) const;
-    void refresh();
+    int rowOf(const QString &id) const;
+    /// Rebuilds the rows; replaceRecords, when given, swaps the store's records in between.
+    void refresh(const std::function<void()> &replaceRecords = {});
+
+    // Thumbnail and preview actions. The shell acts on rows; the requests below are answered
+    // by SpectacleCore, which owns tabs, the clipboard and hooks.
+    Q_INVOKABLE void openInTab(int row);
+    Q_INVOKABLE void copyImage(int row);
+    Q_INVOKABLE void copyPath(int row);
+    Q_INVOKABLE void showInFolder(int row);
+    Q_INVOKABLE void runHook(int row, const QString &hookId);
+    /// Removes the entry from history only; the file stays on disk.
+    Q_INVOKABLE void forget(int row);
+    /// Moves the file to the trash and removes its entry. On failure the entry stays.
+    Q_INVOKABLE void moveToTrash(int row);
 
 Q_SIGNALS:
     void countChanged();
     void currentIndexChanged();
+    void openInTabRequested(const QString &id);
+    void showInFolderRequested(const QString &id);
+    void copyImageRequested(const QString &id);
+    void copyPathRequested(const QString &id);
+    void runHookRequested(const QString &id, const QString &hookId);
 
 private:
-    void rebuildRows();
+    void rebuildRows(const QString &selectedId);
 
     HistoryStore *const m_store;
     QList<int> m_rows;
@@ -83,17 +106,27 @@ class HistoryStore : public QObject
     Q_OBJECT
 
 public:
+    /// dataRoot defaults to the application data location; the index lives in <dataRoot>/history.
     explicit HistoryStore(const QString &dataRoot = {}, QObject *parent = nullptr);
 
     HistoryModel *model() const;
     const QList<HistoryRecord> &records() const;
 
-    std::optional<HistoryRecord> addCapture(const QImage &image, const QString &title, const QDateTime &timestamp);
+    /**
+     * Indexes an existing local file. A URL that is already indexed returns its existing
+     * record, so writing the same file twice never adds a second entry.
+     */
     std::optional<HistoryRecord>
-    addExternal(HistoryRecord::Origin origin, const QUrl &url, const QString &title, const QDateTime &timestamp = QDateTime::currentDateTime());
-    bool updateExternal(const QString &id, const QUrl &url, const QString &title);
+    addFile(HistoryRecord::Origin origin, const QUrl &url, const QString &title, const QDateTime &timestamp = QDateTime::currentDateTime());
     const HistoryRecord *findById(const QString &id) const;
+    const HistoryRecord *findByUrl(const QUrl &url) const;
+    bool forget(const QString &id);
+    bool moveToTrash(const QString &id);
+    /// Drops entries whose file no longer exists.
+    void pruneMissing();
     QString initializationError() const;
+
+    static QUrl canonicalUrl(const QUrl &url);
 
 Q_SIGNALS:
     void errorMessage(const QString &message);
@@ -103,17 +136,20 @@ private:
 
     static QString originName(HistoryRecord::Origin origin);
     static std::optional<HistoryRecord::Origin> originFromName(const QString &name);
-    static QUrl canonicalExternalUrl(const QUrl &url);
     bool load();
+    void migrateManagedFiles(QList<HistoryRecord> &records, const QSet<QString> &managedIds);
     bool commit(const QList<HistoryRecord> &records, QString *error) const;
     void publish(QList<HistoryRecord> records);
-    void fail(const QString &detail);
+    bool update(QList<HistoryRecord> records);
+    void watchLibrary();
+    void fail(const QString &message);
 
     QString m_historyPath;
     QString m_filesPath;
     QString m_indexPath;
     QList<HistoryRecord> m_records;
     std::unique_ptr<HistoryModel> m_model;
+    QFileSystemWatcher m_watcher;
     bool m_writable = true;
     QString m_initializationError;
 };

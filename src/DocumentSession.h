@@ -5,6 +5,8 @@
 
 #pragma once
 
+#include "ImageMetaData.h"
+
 #include <Kollage/AnnotationDocument>
 
 #include <QAbstractListModel>
@@ -14,6 +16,21 @@
 #include <qqmlregistration.h>
 
 #include <memory>
+
+/**
+ * Screen geometry a capture came from. Opened files carry none: arbitrary text chunks from a file
+ * on disk must not turn into filename titles or export scaling.
+ */
+struct CaptureMetadata {
+    QString windowTitle;
+    /// Global logical position of the document's origin (the source image's top left).
+    QPointF origin;
+    ImageMetaData::SubGeometryList subGeometry;
+
+    static CaptureMetadata fromImage(const QImage &image);
+    /// Renders document with the metadata of the part of the capture its canvas now covers.
+    static QImage render(const AnnotationDocument &document, const CaptureMetadata &metadata);
+};
 
 class DocumentSession : public QObject
 {
@@ -72,6 +89,9 @@ public:
     void setZoom(qreal zoom);
     void setViewportPosition(const QPointF &position);
     void markClean(quint64 revision);
+    void setCaptureMetadata(const CaptureMetadata &metadata);
+    /// The composed image to save, copy or share, carrying its capture metadata.
+    QImage renderImage() const;
 
 Q_SIGNALS:
     void saveUrlChanged();
@@ -96,6 +116,7 @@ private:
     bool m_baseDirty = false;
     qreal m_zoom = 0;
     QPointF m_viewportPosition;
+    CaptureMetadata m_captureMetadata;
 };
 
 class DocumentSessionModel : public QAbstractListModel

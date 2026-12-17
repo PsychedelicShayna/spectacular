@@ -51,6 +51,9 @@ class SpectacleCore : public QObject
     Q_PROPERTY(AnnotationDocument *annotationDocument READ annotationDocument NOTIFY currentSessionChanged FINAL)
     Q_PROPERTY(HistoryModel *history READ history CONSTANT FINAL)
     Q_PROPERTY(bool historyVisible READ historyVisible WRITE setHistoryVisible NOTIFY historyVisibleChanged FINAL)
+    // The image viewer mode previews: a history file after its thumbnail was clicked, else the active tab.
+    Q_PROPERTY(QUrl viewerSubjectUrl READ viewerSubjectUrl NOTIFY viewerSubjectChanged FINAL)
+    Q_PROPERTY(bool viewerSubjectIsHistory READ viewerSubjectIsHistory NOTIFY viewerSubjectChanged FINAL)
     Q_PROPERTY(bool ocrAvailable READ ocrAvailable NOTIFY ocrStatusChanged FINAL)
     Q_PROPERTY(OcrManager::OcrStatus ocrStatus READ ocrStatus NOTIFY ocrStatusChanged FINAL)
 
@@ -76,6 +79,12 @@ public:
     HistoryModel *history() const;
     bool historyVisible() const;
     void setHistoryVisible(bool visible);
+    QUrl viewerSubjectUrl() const;
+    bool viewerSubjectIsHistory() const;
+    Q_INVOKABLE void previewHistory(int row);
+    Q_INVOKABLE void previewActiveTab();
+    Q_INVOKABLE void stepViewerSubject(int delta);
+    /// What Copy, Save, Export, Hooks and OCR act on: the viewer subject in viewer mode, else the active tab.
     ExportManager::ExportTarget exportTarget();
 
     QUrl screenCaptureUrl() const;
@@ -151,6 +160,7 @@ public Q_SLOTS:
 Q_SIGNALS:
     void currentSessionChanged();
     void historyVisibleChanged();
+    void viewerSubjectChanged();
     void screenCaptureUrlChanged();
     void captureTimeRemainingChanged();
     void captureProgressChanged();
@@ -186,7 +196,11 @@ private:
                                    const QString &title = {},
                                    const QDateTime &timestamp = QDateTime::currentDateTime());
     void setCurrentSession(DocumentSession *session);
-    QString addCaptureToHistory(const QImage &image, const QString &title, const QDateTime &timestamp);
+    void acceptCapture(std::unique_ptr<AnnotationDocument> document, const CaptureMetadata &metadata, ExportManager::Actions actions);
+    DocumentSession *openHistoryRecord(const QString &id);
+    const HistoryRecord *viewerHistoryRecord() const;
+    ExportManager::ExportTarget historyTarget(const HistoryRecord &record);
+    ExportManager::ExportTarget sessionTarget(DocumentSession *session);
     void updateSessionHistoryAfterSave(DocumentSession *session, const QUrl &url);
     void setExportImage(const QImage &image);
     void showViewerIfGuiMode(bool minimized = false);
@@ -214,6 +228,14 @@ private:
     bool m_returnToViewer = false;
     bool m_ocrExportInProgress = false;
     bool m_historyVisible = false;
+    // Set only while a capture is exported straight from the overlay without opening a tab.
+    bool m_terminalCaptureExport = false;
+    bool m_terminalSaveFailed = false;
+    // Keeps a windowless process with open tabs running after an overlay Copy or Save.
+    std::unique_ptr<QEventLoopLocker> m_worksetLocker;
+    QString m_terminalCaptureError;
+    QString m_previewHistoryId;
+    CaptureMetadata m_pendingMetadata;
     bool m_quitAfterOcr = false;
     QUrl m_screenCaptureUrl;
     std::unique_ptr<ImagePlatform> m_imagePlatform;

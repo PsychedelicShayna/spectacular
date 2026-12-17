@@ -7,6 +7,23 @@
 
 #include <QFileInfo>
 
+CaptureMetadata CaptureMetadata::fromImage(const QImage &image)
+{
+    return {ImageMetaData::windowTitle(image), ImageMetaData::logicalXY(image), ImageMetaData::subGeometryList(image)};
+}
+
+QImage CaptureMetadata::render(const AnnotationDocument &document, const CaptureMetadata &metadata)
+{
+    QImage image = document.renderToImage();
+    const QPointF position = metadata.origin + document.canvasRect().topLeft();
+    ImageMetaData::setLogicalXY(image, position.x(), position.y());
+    if (!metadata.windowTitle.isEmpty()) {
+        ImageMetaData::setWindowTitle(image, metadata.windowTitle);
+    }
+    ImageMetaData::setSubGeometryList(image, metadata.subGeometry);
+    return image;
+}
+
 DocumentSession::DocumentSession(DocumentOrigin origin,
                                  std::unique_ptr<AnnotationDocument> document,
                                  const QUrl &sourceUrl,
@@ -173,6 +190,16 @@ void DocumentSession::markClean(quint64 revision)
     if (wasDirty && !dirty() && !documentWasModified) {
         Q_EMIT dirtyChanged();
     }
+}
+
+void DocumentSession::setCaptureMetadata(const CaptureMetadata &metadata)
+{
+    m_captureMetadata = metadata;
+}
+
+QImage DocumentSession::renderImage() const
+{
+    return CaptureMetadata::render(*m_document, m_captureMetadata);
 }
 
 DocumentSessionModel::DocumentSessionModel(QObject *parent)

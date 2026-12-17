@@ -142,6 +142,49 @@ private Q_SLOTS:
 
         QCOMPARE(DocumentSessionModel::suggestedDirectoryForNewSession(&session, fallback), fallback);
     }
+
+    void captureRenderKeepsSourceGeometryAfterCrop()
+    {
+        QImage source(200, 100, QImage::Format_ARGB32_Premultiplied);
+        source.fill(Qt::green);
+        const ImageMetaData::SubGeometryList screens{
+            ImageMetaData::subGeometryPropertyMap(QRectF(-1920, 0, 100, 100), 1.0),
+            ImageMetaData::subGeometryPropertyMap(QRectF(-1820, 0, 100, 50), 2.0),
+        };
+        ImageMetaData::setLogicalXY(source, -1920, 0);
+        ImageMetaData::setWindowTitle(source, QStringLiteral("Terminal"));
+        ImageMetaData::setSubGeometryList(source, screens);
+
+        auto document = std::make_unique<AnnotationDocument>();
+        document->setBaseImage(source);
+        // The overlay hands over a global rectangle; the document starts at the source origin.
+        const QRectF selection(-1870, 10, 100, 50);
+        document->cropCanvas(selection.translated(QPointF(1920, 0)));
+
+        DocumentSession session(DocumentSession::DocumentOrigin::Capture, std::move(document));
+        session.setCaptureMetadata(CaptureMetadata::fromImage(source));
+        const QImage rendered = session.renderImage();
+
+        QCOMPARE(rendered.size(), QSize(100, 50));
+        QCOMPARE(ImageMetaData::logicalXY(rendered), QPointF(-1870, 10));
+        QCOMPARE(ImageMetaData::windowTitle(rendered), QStringLiteral("Terminal"));
+        QCOMPARE(ImageMetaData::subGeometryList(rendered), screens);
+    }
+
+    void openedFileTextIsNotCaptureMetadata()
+    {
+        auto document = makeDocument();
+        QImage withText(8, 8, QImage::Format_ARGB32_Premultiplied);
+        withText.fill(Qt::blue);
+        ImageMetaData::setWindowTitle(withText, QStringLiteral("text chunk from a file"));
+        document->setBaseImage(withText);
+
+        DocumentSession session(DocumentSession::DocumentOrigin::OpenedFile, std::move(document));
+        const QImage rendered = session.renderImage();
+        QVERIFY(ImageMetaData::windowTitle(rendered).isEmpty());
+        QVERIFY(ImageMetaData::subGeometryList(rendered).isEmpty());
+        QCOMPARE(ImageMetaData::logicalXY(rendered), QPointF(0, 0));
+    }
 };
 
 QTEST_GUILESS_MAIN(DocumentSessionTest)
