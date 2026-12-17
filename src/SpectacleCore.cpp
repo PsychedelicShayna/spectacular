@@ -87,6 +87,74 @@ static std::unique_ptr<KStatusNotifierItem> s_systemTrayIcon;
 
 static QList<KNotification *> notifications;
 
+#if WITH_X11
+// Tiling window managers such as i3 put a new window on the focused output, whatever position it
+// asks for, but honour _NET_WM_DESKTOP when it is set before the window is mapped. This returns
+// that 0-based desktop and its property atom for the output whose top-left corner is origin: the only
+// desktop there, else the only one there showing a window. Window managers whose desktops all share
+// one viewport, and anything else ambiguous, return nothing and keep their own placement.
+static std::optional<uint32_t> shownDesktopAt(const QPoint &origin, xcb_atom_t &desktopAtom)
+{
+    auto connection = QX11Info::connection();
+    const auto root = QX11Info::appRootWindow();
+    const auto atom = [connection](const char *name) {
+        const auto reply = xcb_intern_atom_reply(connection, xcb_intern_atom(connection, true, strlen(name), name), nullptr);
+        const xcb_atom_t result = reply ? reply->atom : xcb_atom_t(XCB_ATOM_NONE);
+        free(reply);
+        return result;
+    };
+    const auto cardinals = [connection](xcb_window_t window, xcb_atom_t property, xcb_atom_t type) {
+        QList<uint32_t> values;
+        const auto reply = xcb_get_property_reply(connection, xcb_get_property(connection, false, window, property, type, 0, 4096), nullptr);
+        if (reply && reply->format == 32) {
+            const auto data = static_cast<const uint32_t *>(xcb_get_property_value(reply));
+            values = QList<uint32_t>(data, data + xcb_get_property_value_length(reply) / 4);
+        }
+        free(reply);
+        return values;
+    };
+
+    const xcb_atom_t viewportAtom = atom("_NET_DESKTOP_VIEWPORT");
+    desktopAtom = atom("_NET_WM_DESKTOP");
+    if (viewportAtom == XCB_ATOM_NONE || desktopAtom == XCB_ATOM_NONE) {
+        return {};
+    }
+    QSet<uint32_t> candidates;
+    bool perOutputDesktops = false;
+    const auto viewports = cardinals(root, viewportAtom, XCB_ATOM_CARDINAL);
+    for (qsizetype i = 0; i + 1 < viewports.size(); i += 2) {
+        perOutputDesktops |= viewports[i] != viewports[0] || viewports[i + 1] != viewports[1];
+        if (int(viewports[i]) == origin.x() && int(viewports[i + 1]) == origin.y()) {
+            candidates.insert(uint32_t(i / 2));
+        }
+    }
+    if (!perOutputDesktops && viewports.size() > 2) {
+        return {};
+    }
+    if (candidates.size() <= 1) {
+        return candidates.isEmpty() ? std::nullopt : std::optional(*candidates.cbegin());
+    }
+
+    // Windows on hidden desktops are unmapped, so a viewable window marks its desktop as shown.
+    QSet<uint32_t> shown;
+    for (const uint32_t client : cardinals(root, atom("_NET_CLIENT_LIST"), XCB_ATOM_WINDOW)) {
+        const auto desktops = cardinals(client, desktopAtom, XCB_ATOM_CARDINAL);
+        if (desktops.isEmpty() || !candidates.contains(desktops.first())) {
+            continue;
+        }
+        const auto attributes = xcb_get_window_attributes_reply(connection, xcb_get_window_attributes(connection, client), nullptr);
+        if (attributes && attributes->map_state == XCB_MAP_STATE_VIEWABLE) {
+            shown.insert(desktops.first());
+        }
+        free(attributes);
+    }
+    if (shown.size() == 1) {
+        return *shown.cbegin();
+    }
+    return {};
+}
+#endif
+
 SpectacleCore::SpectacleCore(QObject *parent)
     : QObject(parent)
 {
@@ -2378,6 +2446,15 @@ void SpectacleCore::showViewerIfGuiMode(bool minimized, std::optional<QPointF> a
             viewer->setScreen(screen);
             const QSize size = viewer->size().boundedTo(available.size());
             viewer->setPosition(available.center() - QPoint(size.width() / 2, size.height() / 2));
+#if WITH_X11
+            if (KWindowSystem::isPlatformX11()) {
+                // Qt keeps an X11 screen's top-left in device pixels and scales only its size.
+                xcb_atom_t desktopAtom = XCB_ATOM_NONE;
+                if (const auto desktop = shownDesktopAt(screen->geometry().topLeft(), desktopAtom)) {
+                    xcb_change_property(QX11Info::connection(), XCB_PROP_MODE_REPLACE, viewer->winId(), desktopAtom, XCB_ATOM_CARDINAL, 32, 1, &*desktop);
+                }
+            }
+#endif
         }
     }
     if (minimized) {
