@@ -79,10 +79,13 @@ private:
     static void setInteractiveWindow(CaptureWindow *window);
     static bool isEditingText();
     static void handOverToPointerScreen();
+    static void onFocusWindowChanged(QWindow *focusWindow);
+    static void recoverKeyboardFocus();
 
     QPointer<QScreen> m_screenToFollow;
     static QList<CaptureWindow *> s_captureWindowInstances;
     static qreal s_maxDevicePixelRatio;
     static CaptureWindow *s_interactiveWindow;
     static bool s_interactionHeld;
+    static int s_focusRecoveries;
 };

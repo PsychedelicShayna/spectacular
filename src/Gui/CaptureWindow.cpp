@@ -17,8 +17,10 @@
 #include <QApplication>
 #include <QCursor>
 #include <QClipboard>
+#include <QElapsedTimer>
 #include <QScreen>
 #include <QShortcut>
+#include <QTimer>
 #if WITH_X11
 #include <private/qtx11extras_p.h>
 #include <xcb/xcb.h>
@@ -30,6 +32,18 @@ QList<CaptureWindow *> CaptureWindow::s_captureWindowInstances = {};
 qreal CaptureWindow::s_maxDevicePixelRatio = 1;
 CaptureWindow *CaptureWindow::s_interactiveWindow = nullptr;
 bool CaptureWindow::s_interactionHeld = false;
+int CaptureWindow::s_focusRecoveries = 0;
+
+namespace
+{
+// Focus losses closer together than this are answered by one deferred recheck.
+constexpr int focusRecoveryIntervalMs = 500;
+// After this many recoveries in quick succession another client is contesting the keyboard; stop.
+constexpr int maxRapidFocusRecoveries = 3;
+QElapsedTimer s_lastFocusRecovery;
+// The overlay that held the keyboard when it was lost; the recheck only ever focuses it.
+QPointer<CaptureWindow> s_focusRecoveryTarget;
+}
 
 CaptureWindow::CaptureWindow(Mode mode, QScreen *screen, QQmlEngine *engine, QWindow *parent)
     : SpectacleWindow(engine, parent)
@@ -47,6 +61,19 @@ CaptureWindow::CaptureWindow(Mode mode, QScreen *screen, QQmlEngine *engine, QWi
         }
     });
 
+#if WITH_X11
+    if (KWindowSystem::isPlatformX11()) {
+        // Overlays bypass the window manager, so it never hands the keyboard back to them
+        // after another window takes it. One application-wide connection is enough.
+        static const auto focusConnection = connect(qGuiApp, &QGuiApplication::focusWindowChanged, qApp, &CaptureWindow::onFocusWindowChanged);
+        Q_UNUSED(focusConnection);
+        // A fresh capture starts with a full recovery budget.
+        if (s_captureWindowInstances.size() == 1) {
+            s_focusRecoveries = 0;
+            s_lastFocusRecovery.invalidate();
+        }
+    }
+#endif
     m_context->setContextObject(this); // Must be before QML is initialized
 
     Qt::WindowFlags windowFlags = {
@@ -194,6 +221,52 @@ void CaptureWindow::focusIfInteractive()
         xcb_flush(QX11Info::connection());
     }
 #endif
+}
+
+void CaptureWindow::onFocusWindowChanged(QWindow *focusWindow)
+{
+    static QTimer *recheck = [] {
+        auto timer = new QTimer(qApp);
+        timer->setSingleShot(true);
+        connect(timer, &QTimer::timeout, qApp, &CaptureWindow::recoverKeyboardFocus);
+        return timer;
+    }();
+    if (focusWindow) {
+        // One of our windows has the keyboard: an overlay, a dialog or a menu.
+        recheck->stop();
+        return;
+    }
+    if (recheck->isActive()) {
+        return;
+    }
+    // Only a registered overlay of the running capture is eligible; retired ones are being deleted.
+    if (!s_interactiveWindow || !s_captureWindowInstances.contains(s_interactiveWindow)) {
+        return;
+    }
+    s_focusRecoveryTarget = s_interactiveWindow;
+    const qint64 sinceLast = s_lastFocusRecovery.isValid() ? s_lastFocusRecovery.elapsed() : focusRecoveryIntervalMs;
+    recheck->start(int(std::max<qint64>(0, focusRecoveryIntervalMs - sinceLast)));
+}
+
+void CaptureWindow::recoverKeyboardFocus()
+{
+    // Re-checked when the deferred call runs: the capture may have ended, moved to another
+    // screen, started recording, or a dialog or menu of ours may now own the keyboard.
+    const auto window = s_focusRecoveryTarget.data();
+    s_focusRecoveryTarget.clear();
+    if (!window || window != s_interactiveWindow || !s_captureWindowInstances.contains(window) || !window->isVisible() || !window->isExposed()
+        || window->flags().testFlag(Qt::WindowTransparentForInput) || QGuiApplication::focusWindow() || QGuiApplication::modalWindow()
+        || QApplication::activePopupWidget()) {
+        return;
+    }
+    const bool rapid = s_lastFocusRecovery.isValid() && s_lastFocusRecovery.elapsed() < 2 * focusRecoveryIntervalMs;
+    s_focusRecoveries = rapid ? s_focusRecoveries + 1 : 1;
+    if (s_focusRecoveries > maxRapidFocusRecoveries) {
+        // Leave the keyboard where the other client keeps putting it; a click on the overlay takes it back.
+        return;
+    }
+    s_lastFocusRecovery.start();
+    window->focusIfInteractive();
 }
 
 bool CaptureWindow::isEditingText()
