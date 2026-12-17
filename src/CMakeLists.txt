@@ -74,6 +74,8 @@ target_sources(spectacular PRIVATE
     ShortcutActions.cpp
     SpectacleCore.cpp
     SpectacleDBusAdapter.cpp
+    VoidTileProvider.cpp
+    VoidTileProvider.h
     VideoFormatModel.cpp
 )
 

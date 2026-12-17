@@ -102,8 +102,8 @@ public:
     Q_INVOKABLE bool startOcrExtraction(const QString &languageCode = QString());
     Q_INVOKABLE bool openImage(const QUrl &url);
     Q_INVOKABLE bool createBlankCanvas(int width, int height, const QColor &background);
-    Q_INVOKABLE bool pasteImage(const QPointF &center, const QSizeF &visibleViewport);
-    Q_INVOKABLE bool insertImage(const QUrl &url, const QPointF &center, const QSizeF &visibleViewport);
+    Q_INVOKABLE bool pasteImage(const QPointF &center);
+    Q_INVOKABLE bool insertImage(const QUrl &url, const QPointF &center);
     Q_INVOKABLE bool pasteEmbedded(const QPointF &center, const QSizeF &visibleViewport);
     Q_INVOKABLE bool embedImageFile(const QUrl &url, const QPointF &center, const QSizeF &visibleViewport);
     Q_INVOKABLE bool closeSession(int index, bool discard = false);
@@ -150,6 +150,7 @@ public Q_SLOTS:
 
 Q_SIGNALS:
     void currentSessionChanged();
+    void imageFitRequested(AnnotationDocument *document, quint64 layerId);
     void historyVisibleChanged();
     void screenCaptureUrlChanged();
     void captureTimeRemainingChanged();
@@ -176,7 +177,7 @@ private:
     static QImage loadLocalImage(const QUrl &url, QString *error);
     static QUrl canonicalSaveUrl(const QUrl &url);
     bool saveDestinationAllowed(const QUrl &url, const DocumentSession *session);
-    bool insertImage(const QImage &image, const QPointF &center, const QSizeF &visibleViewport);
+    bool insertImage(const QImage &image, const QPointF &center);
     bool embedImage(const QImage &image, const QPointF &center, const QSizeF &visibleViewport);
     DocumentSession *appendSession(DocumentSession::DocumentOrigin origin,
                                    std::unique_ptr<AnnotationDocument> document,

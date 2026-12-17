@@ -5,34 +5,38 @@
  */
 
 import QtQuick
+import QtQuick.Controls as QQC
 import QtQuick.Layouts
 import io.github.psychedelicshayna.spectacular
+import org.kde.kirigami as Kirigami
 import org.kollage
 
+// The annotation canvas shared by the capture overlay and the main window's editor: tool
+// keys, Image tool placement and the "Fit canvas to image?" question live here so both
+// hosts behave the same.
 AnnotationViewport {
     id: root
 
     // Capture mode represents cropping as NoTool; document editing uses CropTool.
     property bool captureMode: false
+    readonly property bool keysEnabled: enabled && !textTool.shouldShow && !fitPrompt.visible
 
-    // Slot 1 leads with what the mode is for: cropping the capture, or selecting objects
-    // while editing. Pressing it again cycles to the other member of the pair.
-    function activateSelectionSlot() {
-        const cropTool = captureMode ? AnnotationTool.NoTool : AnnotationTool.CropTool;
-        const primary = captureMode ? cropTool : AnnotationTool.SelectTool;
-        const secondary = captureMode ? AnnotationTool.SelectTool : cropTool;
-        document.tool.type = document.tool.type === primary ? secondary : primary;
+    // Places the clipboard image centred on a document point, as a new layer in a
+    // placement session. Only this editor's document receives it.
+    function placeClipboardImage(documentPoint) {
+        if (document && document === SpectacleCore.annotationDocument)
+            SpectacleCore.pasteImage(documentPoint);
     }
 
-    // Rectangle and ellipse are the same gesture with a different outline, so they share
-    // a slot and cycle, the way crop and select do.
-    function activateShapeSlot() {
-        document.tool.type = document.tool.type === AnnotationTool.RectangleTool
-            ? AnnotationTool.EllipseTool
-            : AnnotationTool.RectangleTool;
+    // The question belongs to one document; switching tabs settles it there (the viewport
+    // commits the placement when its document changes) and leaves nothing to ask here.
+    onDocumentChanged: {
+        if (fitPrompt.visible && fitPrompt.targetDocument !== document) {
+            fitPrompt.answered = true;
+            fitPrompt.close();
+        }
     }
 
-    document: SpectacleCore.annotationDocument
     viewportRect: Qt.rect(0, 0, width, height)
     onPressedChanged: {
         if (pressed) {
@@ -40,6 +44,13 @@ AnnotationViewport {
                 textTool.forceActiveFocus(Qt.MouseFocusReason);
 
         }
+    }
+
+    AnnotationTools {
+        id: tools
+
+        document: root.document
+        captureMode: root.captureMode
     }
 
     Item {
@@ -66,139 +77,166 @@ AnnotationViewport {
 
     }
 
+    // The engine leaves Image tool presses alone; a click places the clipboard image there.
+    TapHandler {
+        enabled: root.enabled && root.document?.tool.type === AnnotationTool.ImageTool
+        acceptedButtons: Qt.LeftButton
+        acceptedModifiers: Qt.NoModifier
+        onTapped: (eventPoint) => {
+            root.placeClipboardImage(Utils.sceneToDocumentPoint(eventPoint.scenePosition, root));
+        }
+    }
+
+    // D34: an image larger than the canvas asks once. Yes grows the canvas around it at 1:1,
+    // No scales it to fit, and Escape removes it. All three only change the placement, so
+    // Enter still records it as one undo step and Escape afterwards still takes it back.
+    QQC.Dialog {
+        id: fitPrompt
+
+        property AnnotationDocument targetDocument: null
+        property var layerId: 0
+        property bool answered: false
+
+        // The capture overlay must not accept or cancel the capture behind the question.
+        function holdCapture(held) {
+            if (root.captureMode && typeof contextWindow.holdInteraction === "function")
+                contextWindow.holdInteraction(held);
+        }
+
+        function ask(document, layerId) {
+            targetDocument = document;
+            fitPrompt.layerId = layerId;
+            answered = false;
+            holdCapture(true);
+            open();
+        }
+
+        function answer(fit) {
+            answered = true;
+            if (targetDocument && targetDocument.placementActive) {
+                if (fit)
+                    targetDocument.fitCanvasToLayer(layerId);
+                else
+                    targetDocument.scaleLayerToCanvas(layerId);
+            }
+            close();
+        }
+
+        parent: QQC.Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(Kirigami.Units.gridUnit * 20, parent ? parent.width - Kirigami.Units.largeSpacing * 2 : Kirigami.Units.gridUnit * 20)
+        modal: true
+        focus: true
+        closePolicy: QQC.Popup.CloseOnEscape
+        title: i18nc("@title:window", "Fit Canvas to Image")
+        onClosed: {
+            // Escape, or the placement ending underneath the question: the image goes away
+            // only when it is still waiting to be placed.
+            if (!answered && targetDocument && targetDocument.placementActive)
+                targetDocument.cancelSelectionTransform();
+            holdCapture(false);
+            targetDocument = null;
+            root.forceActiveFocus();
+        }
+
+        contentItem: QQC.Label {
+            wrapMode: Text.Wrap
+            text: i18nc("@info", "The image is larger than the canvas. Fit the canvas to the image?\n\nNo scales the image down to fit the canvas.")
+        }
+
+        footer: QQC.DialogButtonBox {
+            QQC.Button {
+                id: fitYesButton
+
+                text: i18nc("@action:button grow the canvas to contain the image", "Yes")
+                QQC.DialogButtonBox.buttonRole: QQC.DialogButtonBox.YesRole
+                onClicked: fitPrompt.answer(true)
+                Keys.onReturnPressed: fitPrompt.answer(true)
+                Keys.onEnterPressed: fitPrompt.answer(true)
+            }
+
+            QQC.Button {
+                text: i18nc("@action:button scale the image to fit the canvas", "No")
+                QQC.DialogButtonBox.buttonRole: QQC.DialogButtonBox.NoRole
+                onClicked: fitPrompt.answer(false)
+                Keys.onReturnPressed: fitPrompt.answer(false)
+                Keys.onEnterPressed: fitPrompt.answer(false)
+            }
+        }
+
+        onOpened: fitYesButton.forceActiveFocus()
+    }
+
+    Connections {
+        function onImageFitRequested(document, layerId) {
+            if (document === root.document && root.enabled && !fitPrompt.visible)
+                fitPrompt.ask(document, layerId);
+        }
+
+        target: SpectacleCore
+    }
+
+    Connections {
+        // A placement committed or cancelled behind the question leaves nothing to answer.
+        function onTransformActiveChanged() {
+            if (fitPrompt.visible && !fitPrompt.targetDocument.placementActive) {
+                fitPrompt.answered = true;
+                fitPrompt.close();
+            }
+        }
+
+        target: fitPrompt.targetDocument
+        ignoreUnknownSignals: true
+    }
+
     Shortcut {
-        enabled: root.enabled && !textTool.shouldShow && document && document.selectedItem.hasSelection
+        enabled: root.keysEnabled && document && document.selectedItem.hasSelection
         sequence: "Ctrl+T"
         onActivated: {
-            if (!document)
-                return;
-            document.tool.type = AnnotationTool.SelectTool;
-            if (document.transformActive)
+            if (document.transformActive) {
                 document.commitSelectionTransform();
-            else
-                document.beginSelectionTransform();
+                return;
+            }
+            // A tool change commits any session, so Select comes first.
+            document.tool.type = AnnotationTool.SelectTool;
+            document.beginSelectionTransform();
+        }
+    }
+
+    Instantiator {
+        model: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"]
+
+        delegate: Shortcut {
+            required property string modelData
+
+            enabled: root.keysEnabled
+            sequence: modelData
+            onActivated: tools.activateSlot(Number(modelData))
+        }
+    }
+
+    Instantiator {
+        model: tools.letters
+
+        delegate: Shortcut {
+            required property string modelData
+
+            enabled: root.keysEnabled
+            sequence: modelData
+            onActivated: tools.activateLetter(modelData)
         }
     }
 
     Shortcut {
-        enabled: root.enabled && !textTool.shouldShow
-        sequence: "1"
-        onActivated: root.activateSelectionSlot()
-    }
-
-    Shortcut {
-        enabled: root.enabled && !textTool.shouldShow
-        sequence: "2"
-        onActivated: root.activateShapeSlot()
-    }
-
-    ToolShortcut {
-        sequence: "3"
-        tool: AnnotationTool.ArrowTool
-    }
-
-    ToolShortcut {
-        sequence: "4"
-        tool: AnnotationTool.LineTool
-    }
-
-    ToolShortcut {
-        sequence: "5"
-        tool: AnnotationTool.FreehandTool
-    }
-
-    ToolShortcut {
-        sequence: "6"
-        tool: AnnotationTool.TextTool
-    }
-
-    ToolShortcut {
-        sequence: "7"
-        tool: AnnotationTool.ImageTool
-    }
-
-    ToolShortcut {
-        sequence: "8"
-        tool: AnnotationTool.NumberTool
-    }
-
-    ToolShortcut {
-        sequence: "C"
-        tool: AnnotationTool.CropTool
-    }
-
-    ToolShortcut {
-        sequence: "S"
-        tool: AnnotationTool.SelectTool
-    }
-
-    ToolShortcut {
-        sequence: "F"
-        tool: AnnotationTool.FreehandTool
-    }
-
-    ToolShortcut {
-        sequence: "H"
-        tool: AnnotationTool.HighlighterTool
-    }
-
-    ToolShortcut {
-        sequence: "L"
-        tool: AnnotationTool.LineTool
-    }
-
-    ToolShortcut {
-        sequence: "A"
-        tool: AnnotationTool.ArrowTool
-    }
-
-    ToolShortcut {
-        sequence: "R"
-        tool: AnnotationTool.RectangleTool
-    }
-
-    ToolShortcut {
-        sequence: "E"
-        tool: AnnotationTool.EllipseTool
-    }
-
-    ToolShortcut {
-        sequence: "P"
-        tool: AnnotationTool.PixelateTool
-    }
-
-    ToolShortcut {
-        sequence: "B"
-        tool: AnnotationTool.BlurTool
-    }
-
-    ToolShortcut {
-        sequence: "T"
-        tool: AnnotationTool.TextTool
-    }
-
-    ToolShortcut {
-        sequence: "N"
-        tool: AnnotationTool.NumberTool
-    }
-
-    Shortcut {
-        enabled: root.enabled
+        enabled: root.enabled && !fitPrompt.visible
         sequences: [StandardKey.Undo]
         onActivated: root.document.undo()
     }
 
     Shortcut {
-        enabled: root.enabled
+        enabled: root.enabled && !fitPrompt.visible
         sequences: [StandardKey.Redo]
         onActivated: root.document.redo()
-    }
-
-    component ToolShortcut: Shortcut {
-        required property int tool
-
-        enabled: root.enabled && !textTool.shouldShow
-        onActivated: root.document.tool.type = tool
     }
 
 }

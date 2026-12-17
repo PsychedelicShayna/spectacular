@@ -68,57 +68,11 @@ EmptyPage {
         }
     }
 
+    // Inserted images arrive at their own size; the editor asks about an oversized one.
+    // Only the tab being edited receives them, never a capture waiting in the overlay.
     function requestImageInsert(url, center) {
-        imageInsertProbe.originDocument = SpectacleCore.annotationDocument;
-        imageInsertProbe.pendingUrl = url;
-        imageInsertProbe.pendingCenter = center;
-        imageInsertProbe.source = "";
-        imageInsertProbe.source = url;
-    }
-
-    // An insert lands only in the document it was requested for, and only while that
-    // document is being edited.
-    function imageInsertLive() {
-        return imageInsertProbe.originDocument !== null
-            && imageInsertProbe.originDocument === SpectacleCore.annotationDocument
-            && root.editorActive;
-    }
-
-    // Dropped for good, even while the image is still loading: returning to the tab or to
-    // edit mode must not bring the request back.
-    function cancelImageInsert() {
-        imageInsertProbe.originDocument = null;
-        imageInsertProbe.source = "";
-        imageInsertChoiceDialog.close();
-    }
-
-    onEditorActiveChanged: {
-        if (!editorActive && imageInsertProbe.originDocument !== null)
-            cancelImageInsert();
-    }
-
-    function completeImageInsert(resizeCanvas) {
-        const document = SpectacleCore.annotationDocument;
-        if (!imageInsertLive()) {
-            imageInsertProbe.source = "";
-            return;
-        }
-
-        const width = imageInsertProbe.sourceSize.width;
-        const height = imageInsertProbe.sourceSize.height;
-        if (resizeCanvas) {
-            const canvas = document.canvasRect;
-            document.resizeCanvas(Qt.rect(canvas.x, canvas.y, width, height));
-            const center = Qt.point(canvas.x + width / 2, canvas.y + height / 2);
-            SpectacleCore.insertImage(imageInsertProbe.pendingUrl, center,
-                                      Qt.size(width / 0.8, height / 0.8));
-        } else {
-            SpectacleCore.insertImage(imageInsertProbe.pendingUrl,
-                                      imageInsertProbe.pendingCenter,
-                                      Qt.size(width / 0.8, height / 0.8));
-        }
-        imageInsertProbe.originDocument = null;
-        imageInsertProbe.source = "";
+        if (root.editorActive && root.sessionDocument === SpectacleCore.annotationDocument)
+            SpectacleCore.insertImage(url, center);
     }
 
     Behavior on editReveal {
@@ -188,49 +142,6 @@ EmptyPage {
         onAccepted: {
             if (originDocument && originDocument === SpectacleCore.annotationDocument && root.zoomView)
                 root.zoomView.insertImage(selectedFile);
-        }
-    }
-
-    Image {
-        id: imageInsertProbe
-
-        property var originDocument: null
-        property url pendingUrl
-        property point pendingCenter
-
-        visible: false
-        asynchronous: true
-        onStatusChanged: {
-            if (status === Image.Ready) {
-                // A load that finishes after its tab lost focus asks nothing of the new one.
-                if (root.imageInsertLive())
-                    imageInsertChoiceDialog.open();
-                else
-                    source = "";
-            } else if (status === Image.Error) {
-                if (root.imageInsertLive() && root.zoomView)
-                    SpectacleCore.insertImage(pendingUrl, pendingCenter, root.zoomView.visibleDocumentSize());
-                source = "";
-            }
-        }
-    }
-
-    QQC.Dialog {
-        id: imageInsertChoiceDialog
-
-        title: i18nc("@title:window", "Insert Image")
-        modal: true
-        anchors.centerIn: parent
-        width: Kirigami.Units.gridUnit * 20
-        standardButtons: QQC.Dialog.Yes | QQC.Dialog.No
-        onAboutToShow: width = root.messageDialogWidth
-        onOpened: standardButton(QQC.Dialog.Yes).forceActiveFocus()
-        onAccepted: root.completeImageInsert(true)
-        onRejected: root.completeImageInsert(false)
-
-        contentItem: QQC.Label {
-            text: i18nc("@info", "Resize the canvas to the image's own resolution?\nChoose No to place the image as-is.")
-            wrapMode: Text.Wrap
         }
     }
 
@@ -442,8 +353,6 @@ EmptyPage {
                 rasterizeDialog.close();
             if (canvasSizeDialog.visible && canvasSizeDialog.targetDocument !== document)
                 canvasSizeDialog.close();
-            if (imageInsertProbe.originDocument !== null && imageInsertProbe.originDocument !== document)
-                root.cancelImageInsert();
         }
     }
 

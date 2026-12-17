@@ -18,6 +18,7 @@
 #include "Gui/SelectionEditor.h"
 #include "Gui/SpectacleWindow.h"
 #include "HistoryThumbnailProvider.h"
+#include "VoidTileProvider.h"
 #include "ImageMetaData.h"
 #include "OcrManager.h"
 #if WITH_X11
@@ -1152,17 +1153,17 @@ bool SpectacleCore::openSelectedHistory()
     return true;
 }
 
-bool SpectacleCore::pasteImage(const QPointF &center, const QSizeF &visibleViewport)
+bool SpectacleCore::pasteImage(const QPointF &center)
 {
     const QImage image = QApplication::clipboard()->image();
     if (image.isNull()) {
         showErrorMessage(i18nc("@info", "The clipboard does not contain an image."));
         return false;
     }
-    return insertImage(image, center, visibleViewport);
+    return insertImage(image, center);
 }
 
-bool SpectacleCore::insertImage(const QUrl &url, const QPointF &center, const QSizeF &visibleViewport)
+bool SpectacleCore::insertImage(const QUrl &url, const QPointF &center)
 {
     QString error;
     const QImage image = loadLocalImage(url, &error);
@@ -1170,7 +1171,7 @@ bool SpectacleCore::insertImage(const QUrl &url, const QPointF &center, const QS
         showErrorMessage(error);
         return false;
     }
-    return insertImage(image, center, visibleViewport);
+    return insertImage(image, center);
 }
 
 bool SpectacleCore::pasteEmbedded(const QPointF &center, const QSizeF &visibleViewport)
@@ -1214,7 +1215,7 @@ bool SpectacleCore::embedImage(const QImage &image, const QPointF &center, const
     return bool(document->embedImage(image, targetRect));
 }
 
-bool SpectacleCore::insertImage(const QImage &image, const QPointF &center, const QSizeF &visibleViewport)
+bool SpectacleCore::insertImage(const QImage &image, const QPointF &center)
 {
     auto document = annotationDocument();
     if (!document || image.isNull()) {
@@ -1222,18 +1223,18 @@ bool SpectacleCore::insertImage(const QImage &image, const QPointF &center, cons
         return false;
     }
 
-    QSizeF imageSize = image.deviceIndependentSize();
-    QSizeF viewportSize = visibleViewport;
-    if (viewportSize.isEmpty()) {
-        viewportSize = document->canvasRect().size();
-    }
-    const QSizeF maximumSize = viewportSize * 0.8;
-    const qreal scale = std::min({1.0, maximumSize.width() / imageSize.width(), maximumSize.height() / imageSize.height()});
-    imageSize *= scale;
-    const QRectF targetRect(center - QPointF(imageSize.width() / 2, imageSize.height() / 2), imageSize);
-    if (!document->insertImage(image, targetRect)) {
+    const auto size = image.deviceIndependentSize();
+    const auto topLeft = center - QPointF(size.width() / 2, size.height() / 2);
+    const auto layerId = document->insertImage(image, topLeft);
+    if (!layerId) {
         showErrorMessage(i18nc("@info", "Could not insert the image."));
         return false;
+    }
+    // Both answers change the placement preview, not the committed canvas. Escape
+    // can therefore remove the image and any growth in one operation.
+    const auto canvas = document->canvasRect();
+    if (size.width() > canvas.width() || size.height() > canvas.height()) {
+        Q_EMIT imageFitRequested(document, layerId);
     }
     return true;
 }
@@ -1989,6 +1990,7 @@ QQmlEngine *SpectacleCore::getQmlEngine()
         m_engine = std::make_unique<QQmlEngine>(this);
         m_engine->rootContext()->setContextObject(new KLocalizedQmlContext(m_engine.get()));
         m_engine->addImageProvider(u"historythumbnail"_s, new HistoryThumbnailProvider(m_historyStore.get()));
+        m_engine->addImageProvider(u"voidtile"_s, new VoidTileProvider);
     }
     return m_engine.get();
 }

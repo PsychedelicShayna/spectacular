@@ -5,6 +5,32 @@ can also be used in non-KDE X11 desktop environments.
 
 ![Screenshot of Spectacle](https://cdn.kde.org/screenshots/spectacle/spectacle.png)
 
+## Annotating
+
+The capture overlay and the editor share one set of tools, numbered like
+Excalidraw. Press a number to pick the first tool in that slot and press it again
+to step through the rest of the slot. Right-click or press and hold a grouped
+button to choose from its menu.
+
+| Key | Tools | Letter keys |
+| --- | --- | --- |
+| 1 | Select, Crop (Crop first in the capture overlay) | V or S, C |
+| 2 | Rectangle | R |
+| 3 | Diamond | D |
+| 4 | Ellipse | O |
+| 5 | Arrow | A |
+| 6 | Line | L |
+| 7 | Pencil, Highlighter | P, H |
+| 8 | Text, Vertical text, Number stamp | T, N |
+| 9 | Image: click to place the clipboard image | I |
+| 0 | Eraser, Blur, Pixelate | E, B, X |
+
+Tool keys do nothing while you type text. Middle-drag pans, Ctrl+wheel zooms
+by 10 % per notch, and right-click with a colour tool opens the colour wheel.
+Ctrl+T transforms the selection; Enter applies the change and Esc cancels it.
+Pasting or inserting an image larger than the canvas asks whether to grow the
+canvas to fit the image or to scale the image down to the canvas.
+
 ## Get help
 You can get help in :
 * Forum: https://discuss.kde.org/tag/spectacle
