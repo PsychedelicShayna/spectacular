@@ -1395,14 +1395,19 @@ void SpectacleCore::acceptCapture(std::unique_ptr<AnnotationDocument> document, 
         ExportManager::instance()->exportImage(target, exportActions, m_outputUrl);
         m_terminalCaptureExport = false;
         if (!m_terminalSaveFailed) {
-            // `spectacular -r` from another process deletes the window (activate()), but open tabs
-            // must neither be lost when the overlay closes nor be brought to the front: the process
-            // stays alive, windowless, until the next capture or launch shows the window again.
-            if (m_documents->rowCount() > 0 && !ViewerWindow::instance()) {
+            // Open tabs must neither be lost when the overlay closes nor be brought to the front. A
+            // viewer that `spectacular -r` deleted or hide-during-capture hid does not keep the event
+            // loop alive, so the process holds it until the viewer is shown again.
+            const auto viewer = ViewerWindow::instance();
+            if (m_documents->rowCount() > 0 && !(viewer && viewer->isVisible())) {
                 m_worksetLocker = std::make_unique<QEventLoopLocker>();
             }
-            // The closing overlay still binds to this document until its deferred deletion.
+            // The closing overlay still binds to this document until its deferred deletion. An open
+            // editor must rebind to its own tab now, or it keeps showing the discarded capture.
             document.release()->deleteLater();
+            if (m_currentSession) {
+                Q_EMIT currentSessionChanged();
+            }
             return;
         }
         // The file could not be written: keep the capture as an unsaved tab rather than lose it.
@@ -2244,7 +2249,16 @@ void SpectacleCore::initViewerWindow(ViewerWindow::Mode mode)
     QQuickWindow::setDefaultAlphaBuffer(false);
 
     m_viewerWindow = ViewerWindow::makeUnique(mode, getQmlEngine());
-    m_worksetLocker.reset();
+    // A visible viewer keeps the process alive on its own; whichever path shows it releases the
+    // lock that held hidden tabs (see acceptCapture).
+    connect(m_viewerWindow.get(), &QWindow::visibleChanged, this, [this](bool visible) {
+        if (visible) {
+            m_worksetLocker.reset();
+        }
+    });
+    if (m_viewerWindow->isVisible()) {
+        m_worksetLocker.reset();
+    }
 }
 
 void SpectacleCore::deleteCaptureWindows()
