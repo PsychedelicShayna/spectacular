@@ -32,6 +32,27 @@ A save that is cancelled or fails keeps every tab open. Running
 any tab, and the first time the window opens it appears on the screen where the
 capture was taken.
 
+## Building and installing
+
+Spectacular needs this repository's fork of Kollage, not KDE's KQuickImageEditor.
+
+With Nix flakes on x86_64 Linux, `nix run github:PsychedelicShayna/spectacular`
+starts it, and `nix build` produces `result/bin/spectacular`. The flake builds
+Kollage from the revision recorded in `flake.lock`; to try a local Kollage
+checkout instead, add `--override-input kollage path:/absolute/path/to/kollage`.
+
+On Arch Linux, check out Kollage next to this repository as `../kollage` and
+install the dependencies listed in both `PKGBUILD` files. `make package` builds,
+tests and packages Spectacular into `dist/` without installing anything;
+`sudo make install-all` packages and installs Kollage, then Spectacular. Both run
+makepkg on a copy of `PKGBUILD` in `build/makepkg/`, so packaging never changes
+tracked files.
+
+`make test` includes a startup test that opens an image in the built
+`spectacular` with the offscreen Qt platform and its own D-Bus session. It fails
+if the editor does not show the image, if the application prints any QML warning
+or error, or if it does not exit cleanly. It needs `dbus-run-session`.
+
 ## Get help
 You can get help in :
 * Forum: https://discuss.kde.org/tag/spectacle
