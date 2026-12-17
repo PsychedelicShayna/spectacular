@@ -28,7 +28,7 @@
 <refmeta>
 <refentrytitle
 ><command
->spectacle</command
+>spectacular</command
 ></refentrytitle>
 <manvolnum
 >1</manvolnum>
@@ -36,7 +36,7 @@
 
 <refnamediv>
 <refname
->spectacle</refname>
+>spectacular</refname>
 <refpurpose
 >Verktyg för att ta skärmbilder</refpurpose>
 </refnamediv>
@@ -44,7 +44,7 @@
 <refsynopsisdiv id='synopsis'>
 <cmdsynopsis
 ><command
->spectacle</command
+>spectacular</command
 > <arg choice="opt"
 ><replaceable
 >Spectacle-väljare</replaceable
@@ -58,7 +58,7 @@
 >Beskrivning</title>
 <para
 ><command
->spectacle</command
+>spectacular</command
 > är ett enkelt program för att ta skärmbilder av skrivbordet. Det kan ta bilder av hela skrivbordet, en enda bildskärm, fönstret som för närvarande är aktivt, fönstret som för närvarande är under musen, eller ett rektangulärt skärmområde. Bilderna kan därefter skrivas ut, skickas till andra program för behandling, eller snabbt sparas som de är.</para>
 
 </refsect1>
