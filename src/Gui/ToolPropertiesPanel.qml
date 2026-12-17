@@ -71,6 +71,8 @@ QQC.Pane {
             id: toolPropertiesScrollView
             Layout.fillWidth: true
             Layout.fillHeight: true
+            // Never wider than the panel: long labels wrap or elide instead of scrolling sideways.
+            contentWidth: availableWidth
             clip: true
 
             ColumnLayout {
@@ -391,6 +393,9 @@ QQC.Pane {
 
                 Kirigami.PlaceholderMessage {
                     Layout.fillWidth: true
+                    // Its natural width is the unwrapped text; let the panel's width decide.
+                    Layout.minimumWidth: 0
+                    Layout.preferredWidth: 0
                     visible: !options.hasProperties && !options.hasStrokeLayers
                         && !options.multipleSelection
                     text: {
