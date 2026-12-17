@@ -224,7 +224,6 @@ EmptyPage {
         id: canvasColorDialog
 
         title: i18nc("@title:window", "Canvas Background")
-        selectedColor: newCanvasDialog.canvasBackground
         onAccepted: newCanvasDialog.canvasBackground = selectedColor
     }
 
@@ -278,7 +277,11 @@ EmptyPage {
 
             QQC.Button {
                 text: newCanvasDialog.canvasBackground
-                onClicked: canvasColorDialog.open()
+                onClicked: {
+                    // The picker keeps the last colour it returned; start it from this dialog's.
+                    canvasColorDialog.selectedColor = newCanvasDialog.canvasBackground;
+                    canvasColorDialog.open();
+                }
 
                 background: Rectangle {
                     color: newCanvasDialog.canvasBackground
@@ -839,7 +842,8 @@ EmptyPage {
         PanelGrip {
             id: propertiesGrip
 
-            onDragged: (delta) => rightColumn.propertiesHeight = Math.max(0, rightColumn.propertiesExpanded - delta)
+            // 0 means "never dragged", so a drag bottoms out at the minimum, not at 0.
+            onDragged: (delta) => rightColumn.propertiesHeight = Math.max(rightColumn.minimumPanelHeight, 1, rightColumn.propertiesExpanded - delta)
             height: rightColumn.gripHeight * root.editReveal
             anchors.bottom: propertiesSlot.top
         }
@@ -872,7 +876,7 @@ EmptyPage {
         PanelGrip {
             id: layersGrip
 
-            onDragged: (delta) => rightColumn.layersHeight = Math.max(0, rightColumn.layersExpanded - delta)
+            onDragged: (delta) => rightColumn.layersHeight = Math.max(rightColumn.minimumPanelHeight, 1, rightColumn.layersExpanded - delta)
             height: root.layersVisible ? rightColumn.gripHeight * root.editReveal : 0
             anchors.bottom: layersSlot.top
         }
