@@ -38,7 +38,6 @@ int main(int argc, char **argv)
     QApplication app(argc, argv);
 
     KLocalizedString::setApplicationDomain(QByteArrayLiteral("spectacular"));
-    QCoreApplication::setOrganizationDomain(u"io.github.psychedelicshayna"_s);
 
     KAboutData aboutData(u"spectacular"_s,
                          i18n("Spectacular"),
@@ -50,6 +49,8 @@ int main(int argc, char **argv)
     aboutData.addAuthor(u"David Redondo"_s, {}, u"kde@david-redondo.de"_s);
     aboutData.addAuthor(u"Noah Davis"_s, {}, u"noahadvs@gmail.com"_s);
     aboutData.setTranslator(i18nc("NAME OF TRANSLATORS", "Your names"), i18nc("EMAIL OF TRANSLATORS", "Your emails"));
+    aboutData.setOrganizationDomain(QByteArrayLiteral("psychedelicshayna.github.io"));
+    aboutData.setDesktopFileName(u"io.github.psychedelicshayna.spectacular"_s);
     KAboutData::setApplicationData(aboutData);
     app.setWindowIcon(QIcon::fromTheme(u"spectacular"_s));
 
@@ -133,7 +134,6 @@ int main(int argc, char **argv)
                          Q_EMIT dbusAdapter->RecordingTaken(url.toLocalFile());
                      });
     QDBusConnection::sessionBus().registerObject(u"/"_s, spectacleCore);
-    QDBusConnection::sessionBus().registerService(u"io.github.psychedelicshayna.spectacular"_s);
 
     // fire it up
     spectacleCore->activate(app.arguments(), QDir::currentPath());
