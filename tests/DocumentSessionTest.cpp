@@ -173,15 +173,19 @@ private Q_SLOTS:
 
     void openedFileTextIsNotCaptureMetadata()
     {
-        auto document = makeDocument();
+        // A fresh document whose only base is the fixture, so the render can only come from it.
+        auto document = std::make_unique<AnnotationDocument>();
         QImage withText(8, 8, QImage::Format_ARGB32_Premultiplied);
         withText.fill(Qt::blue);
         ImageMetaData::setWindowTitle(withText, QStringLiteral("text chunk from a file"));
+        withText.setText(QStringLiteral("Comment"), QStringLiteral("arbitrary text from a file"));
         document->setBaseImage(withText);
 
         DocumentSession session(DocumentSession::DocumentOrigin::OpenedFile, std::move(document));
         const QImage rendered = session.renderImage();
+        QCOMPARE(rendered.pixelColor(0, 0), QColor(Qt::blue));
         QVERIFY(ImageMetaData::windowTitle(rendered).isEmpty());
+        QVERIFY(rendered.text(QStringLiteral("Comment")).isEmpty());
         QVERIFY(ImageMetaData::subGeometryList(rendered).isEmpty());
         QCOMPARE(ImageMetaData::logicalXY(rendered), QPointF(0, 0));
     }
