@@ -255,15 +255,19 @@ void ViewerWindow::startHistoryDrag(const QUrl &url)
 
 void ViewerWindow::dragFile(const QUrl &url, bool shownImage)
 {
-    if (!url.isLocalFile()) {
+    if (!url.isValid()) {
         return;
     }
 
     // Pixels come from the file being handed over, which the export already scaled and
-    // stripped of capture metadata, so both representations are the same image.
+    // stripped of capture metadata, so both representations are the same image. A
+    // recording may live at a remote URL; it is handed over without being read.
     const bool video = SpectacleCore::instance()->videoMode();
     QImage image;
     if (!video) {
+        if (!url.isLocalFile()) {
+            return;
+        }
         QImageReader reader(url.toLocalFile());
         reader.setAutoTransform(true);
         image = reader.read();
