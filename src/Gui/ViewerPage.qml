@@ -389,7 +389,7 @@ EmptyPage {
         onAboutToShow: width = root.messageDialogWidth
         onOpened: standardButton(QQC.Dialog.Yes).forceActiveFocus()
         onAccepted: {
-            if (targetDocument && targetDocument === SpectacleCore.annotationDocument)
+            if (targetDocument && targetDocument === root.sessionDocument)
                 targetDocument.rasterizeLayer(layerId);
         }
 
@@ -399,13 +399,36 @@ EmptyPage {
         }
     }
 
+    // The tab's own document, never a capture still waiting in the overlay: the overlay
+    // answers its own document's questions.
+    readonly property var sessionDocument: SpectacleCore.currentSession ? SpectacleCore.currentSession.document : null
+
     Connections {
-        target: SpectacleCore.annotationDocument
+        target: root.sessionDocument
 
         function onRasterizeRequired(id) {
-            rasterizeDialog.targetDocument = SpectacleCore.annotationDocument;
+            rasterizeDialog.targetDocument = root.sessionDocument;
             rasterizeDialog.layerId = id;
             rasterizeDialog.open();
+        }
+
+        function onPaintRejected(id, reason) {
+            let text;
+            switch (reason) {
+            case AnnotationDocument.LayerHidden:
+                text = i18nc("@info", "This layer is hidden. Show it to paint on it.");
+                break;
+            case AnnotationDocument.LayerContentLocked:
+                text = i18nc("@info", "This layer's content is locked. Unlock it to paint on it.");
+                break;
+            case AnnotationDocument.NoRasterLayer:
+                text = i18nc("@info", "There is no paint layer to erase.");
+                break;
+            default:
+                text = i18nc("@info", "This layer cannot be painted on.");
+                break;
+            }
+            InlineMessageModel.push(InlineMessageModel.Warning, text);
         }
     }
 
@@ -414,7 +437,7 @@ EmptyPage {
 
         // A question about one document must not stay open over another.
         function onCurrentSessionChanged() {
-            const document = SpectacleCore.annotationDocument;
+            const document = root.sessionDocument;
             if (rasterizeDialog.visible && rasterizeDialog.targetDocument !== document)
                 rasterizeDialog.close();
             if (canvasSizeDialog.visible && canvasSizeDialog.targetDocument !== document)

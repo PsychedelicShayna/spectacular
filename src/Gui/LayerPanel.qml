@@ -5,7 +5,6 @@
 import QtQuick
 import QtQuick.Controls as QQC
 import QtQuick.Layouts
-import io.github.psychedelicshayna.spectacular
 import org.kde.kirigami as Kirigami
 import org.kollage
 
@@ -14,31 +13,29 @@ QQC.Pane {
 
     required property var document
 
+    readonly property bool hasSelectionGeometry: {
+        if (!document)
+            return false;
+        const bounds = document.selectionBounds;
+        return bounds.width > 0 || bounds.height > 0;
+    }
+
+    // D31 from the layer menu. Select comes first: a tool change commits any session.
+    // The document still refuses a layer it cannot transform, such as an empty one.
+    function transformLayer(layerId) {
+        document.selectLayer(layerId);
+        document.tool.type = AnnotationTool.SelectTool;
+        document.beginSelectionTransform();
+    }
+
     signal closeRequested()
 
     implicitWidth: Kirigami.Units.gridUnit * 14
     padding: Kirigami.Units.smallSpacing
 
-    component LockButton: QQC.Button {
-        Layout.preferredWidth: Math.max(implicitHeight, Kirigami.Units.gridUnit * 1.4)
+    component LockButton: QQC.ToolButton {
         checkable: true
-        flat: true
         QQC.ToolTip.visible: hovered
-    }
-
-    Connections {
-        function onAutoJoinRejected(message) {
-            InlineMessageModel.push(InlineMessageModel.Warning, message);
-        }
-
-        target: root.document
-    }
-
-    Connections {
-        target: root
-        function onDocumentChanged() {
-            layerList.positionViewAtBeginning();
-        }
     }
 
     contentItem: ColumnLayout {
@@ -63,7 +60,8 @@ QQC.Pane {
         QQC.Switch {
             Layout.fillWidth: true
             text: i18nc("@option:check", "Auto-join drawing")
-            checked: root.document.autoJoinEnabled
+            enabled: !!root.document
+            checked: root.document?.autoJoinEnabled ?? false
             onClicked: root.document.autoJoinEnabled = checked
         }
 
@@ -76,9 +74,12 @@ QQC.Pane {
 
             Layout.fillWidth: true
             Layout.fillHeight: true
+            // Let the horizontal panel frame size to the native row controls
+            // as well as the header and footer, leaving room for the layer name.
+            implicitWidth: currentItem?.implicitWidth ?? 0
             clip: true
             spacing: Kirigami.Units.smallSpacing
-            model: root.document.layerModel
+            model: root.document?.layerModel ?? null
             onModelChanged: positionViewAtBeginning()
 
             Kirigami.PlaceholderMessage {
@@ -104,19 +105,47 @@ QQC.Pane {
                 required property bool propertyLocked
                 required property bool hidden
 
+                readonly property bool knownEmpty: selected && !!root.document
+                    && !root.document.multipleSelection && !root.hasSelectionGeometry
+
+                function selectRow(modifiers) {
+                    if (modifiers & (Qt.ControlModifier | Qt.ShiftModifier))
+                        root.document.toggleLayerSelection(layerId);
+                    else
+                        root.document.selectLayer(layerId);
+                }
+
                 width: layerList.width
-                height: Kirigami.Units.gridUnit * 2.5
+                height: implicitHeight
                 highlighted: selected
                 z: reorderHandler.active ? 2 : 0
-                onClicked: {
-                    if (Qt.application.keyboardModifiers & (Qt.ControlModifier | Qt.ShiftModifier))
-                        root.document.toggleLayerSelection(layerDelegate.layerId);
-                    else
-                        root.document.selectLayer(layerDelegate.layerId);
-                    // A layer click is an object-editing action. Switch to the
-                    // selection tool so shared option routing targets the selected
-                    // wrapper rather than the previously active drawing tool.
-                    root.document.tool.type = AnnotationTool.SelectTool;
+                Accessible.name: label
+                onClicked: selectRow(Qt.NoModifier)
+                Keys.onPressed: event => {
+                    if (!layerDelegate.activeFocus)
+                        return;
+                    if (event.key === Qt.Key_Menu
+                        || (event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier))) {
+                        event.accepted = true;
+                        if (!event.isAutoRepeat)
+                            layerContextMenu.popup(layerDelegate, 0, layerDelegate.height);
+                    } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter
+                               || (event.key === Qt.Key_Space
+                                   && (event.modifiers & (Qt.ControlModifier | Qt.ShiftModifier)))) {
+                        event.accepted = true;
+                        if (!event.isAutoRepeat)
+                            layerDelegate.selectRow(event.modifiers);
+                    }
+                }
+
+                // ItemDelegate.clicked carries no event. Handle only the row's
+                // pointer clicks here; the controls above this area keep their own clicks.
+                MouseArea {
+                    anchors.fill: parent
+                    onClicked: mouse => {
+                        layerDelegate.forceActiveFocus(Qt.MouseFocusReason);
+                        layerDelegate.selectRow(mouse.modifiers);
+                    }
                 }
 
                 TapHandler {
@@ -129,56 +158,40 @@ QQC.Pane {
 
                     QQC.MenuItem {
                         text: i18nc("@action:inmenu", "Transform")
-                        onTriggered: {
-                            root.document.selectLayer(layerDelegate.layerId);
-                            root.document.tool.type = AnnotationTool.SelectTool;
-                            root.document.beginSelectionTransform();
-                        }
+                        enabled: !layerDelegate.hidden && !layerDelegate.layerLocked
+                            && !layerDelegate.propertyLocked && !layerDelegate.knownEmpty
+                        onTriggered: root.transformLayer(layerDelegate.layerId)
                     }
 
                     QQC.MenuItem {
                         text: i18nc("@action:inmenu", "Rasterize Layer")
-                        enabled: layerDelegate.kind !== LayerKind.Raster
-                        onTriggered: SpectacleCore.annotationDocument.rasterizeLayer(layerDelegate.layerId)
+                        enabled: layerDelegate.kind !== LayerKind.Raster && !layerDelegate.layerLocked
+                            && !layerDelegate.contentLocked && !layerDelegate.knownEmpty
+                        onTriggered: root.document.rasterizeLayer(layerDelegate.layerId)
                     }
                 }
 
-
                 DragHandler {
-                    // Row 0 is the topmost layer; the store is ordered bottom-up.
-                    // The handler belongs to the delegate, rather than the decorative
-                    // handle, so a vertical drag beginning anywhere on a row reorders it.
                     id: reorderHandler
-
-                    property real finalTranslationY: 0
 
                     target: null
                     xAxis.enabled: false
                     cursorShape: Qt.ClosedHandCursor
-                    // The enclosing ListView also claims vertical drags. Take its grab
-                    // only after this row's drag threshold is crossed; dragging empty
-                    // ListView space therefore remains a normal flick.
+                    // Take over only after a vertical drag crosses the threshold.
+                    // The row or child button loses its click when its grab is stolen.
                     grabPermissions: PointerHandler.CanTakeOverFromAnything
-                    onTranslationChanged: {
-                        if (active)
-                            finalTranslationY = translation.y;
-                    }
-                    onActiveChanged: {
-                        layerList.interactive = !active;
-                        if (active) {
-                            finalTranslationY = 0;
-                            return;
-                        }
-                        if (layerList.count < 2)
+                    onGrabChanged: (transition, point) => {
+                        if (transition !== PointerDevice.UngrabExclusive || point.state !== EventPoint.Released
+                            || layerList.count < 2)
                             return;
 
                         const rowStride = layerDelegate.height + layerList.spacing;
-                        const deltaRows = Math.round(finalTranslationY / rowStride);
-                        if (deltaRows === 0)
-                            return;
+                        const dy = point.scenePosition.y - point.scenePressPosition.y;
+                        const deltaRows = Math.sign(dy) * Math.round(Math.abs(dy) / rowStride);
 
                         const targetRow = Math.max(0, Math.min(layerList.count - 1,
                                                                layerDelegate.index + deltaRows));
+                        // The list is top-down; the document's z-order is bottom-up.
                         if (targetRow !== layerDelegate.index)
                             root.document.moveLayer(layerDelegate.layerId,
                                                     layerList.count - targetRow - 1);
@@ -186,10 +199,12 @@ QQC.Pane {
                 }
 
                 transform: Translate {
-                    y: reorderHandler.active ? reorderHandler.translation.y : 0
+                    y: reorderHandler.active
+                        ? reorderHandler.centroid.scenePosition.y - reorderHandler.centroid.scenePressPosition.y : 0
                 }
 
                 contentItem: RowLayout {
+                    z: 1
                     spacing: Kirigami.Units.smallSpacing
 
                     QQC.ToolButton {
@@ -197,7 +212,7 @@ QQC.Pane {
                         checked: !layerDelegate.hidden
                         display: QQC.AbstractButton.IconOnly
                         icon.name: checked ? "view-visible" : "view-hidden"
-                        onToggled: root.document.setLayerHidden(layerDelegate.layerId, !checked)
+                        onClicked: root.document.setLayerHidden(layerDelegate.layerId, !checked)
                         QQC.ToolTip.text: checked
                             ? i18nc("@info:tooltip", "Hide layer")
                             : i18nc("@info:tooltip", "Show layer")
@@ -206,16 +221,22 @@ QQC.Pane {
                     }
 
                     Kirigami.Icon {
-                        source: layerDelegate.kind >= 10 ? "image-x-generic" : "draw-freehand"
+                        source: layerDelegate.kind === LayerKind.Image || layerDelegate.kind === LayerKind.Raster
+                            ? "image-x-generic" : "draw-freehand"
                         Layout.preferredWidth: Kirigami.Units.iconSizes.smallMedium
                         Layout.preferredHeight: Kirigami.Units.iconSizes.smallMedium
                     }
 
                     QQC.Label {
                         Layout.fillWidth: true
+                        Layout.minimumWidth: Kirigami.Units.gridUnit * 4
+                        Layout.preferredWidth: Layout.minimumWidth
                         text: layerDelegate.label
                         elide: Text.ElideRight
                         font.bold: layerDelegate.primary
+                        QQC.ToolTip.text: text
+                        QQC.ToolTip.visible: truncated && labelHover.hovered
+                        HoverHandler { id: labelHover }
                     }
 
                     QQC.Label {
@@ -227,37 +248,32 @@ QQC.Pane {
                     LockButton {
                         text: i18nc("@action:button single letter, locks the layer against deletion", "L")
                         checked: layerDelegate.layerLocked
-                        enabled: layerDelegate.zIndex > 0 || !layerDelegate.layerLocked
-                        onToggled: root.document.setLayerLocked(layerDelegate.layerId, checked)
-                        QQC.ToolTip.text: i18nc("@info:tooltip", "Layer lock: protect this layer from deletion. The bottom layer is always protected.")
+                        onClicked: root.document.setLayerLocked(layerDelegate.layerId, checked)
+                        QQC.ToolTip.text: i18nc("@info:tooltip", "Layer lock: also locks content and properties, and prevents deletion and canvas picking.")
                         Accessible.name: QQC.ToolTip.text
                     }
 
                     LockButton {
                         text: i18nc("@action:button single letter, locks the layer contents", "C")
                         checked: layerDelegate.contentLocked
-                        onToggled: root.document.setContentLocked(layerDelegate.layerId, checked)
-                        QQC.ToolTip.text: i18nc("@info:tooltip", "Content lock: stop drawing from being burned into this layer.")
+                        onClicked: root.document.setContentLocked(layerDelegate.layerId, checked)
+                        QQC.ToolTip.text: i18nc("@info:tooltip", "Content lock: prevents painting, erasing, embedding, joining, rasterizing, and editing text.")
                         Accessible.name: QQC.ToolTip.text
                     }
 
                     LockButton {
                         text: i18nc("@action:button single letter, locks the layer properties", "P")
                         checked: layerDelegate.propertyLocked
-                        onToggled: root.document.setPropertyLocked(layerDelegate.layerId, checked)
-                        QQC.ToolTip.text: i18nc("@info:tooltip", "Property lock: freeze this layer's properties, including its position on the canvas.")
+                        onClicked: root.document.setPropertyLocked(layerDelegate.layerId, checked)
+                        QQC.ToolTip.text: i18nc("@info:tooltip", "Property lock: prevents changing position, size, rotation, and style.")
                         Accessible.name: QQC.ToolTip.text
                     }
 
                     Kirigami.Icon {
-                        id: dragHandle
-
                         source: "handle-sort"
                         Layout.preferredWidth: Kirigami.Units.iconSizes.small
                         Layout.preferredHeight: Kirigami.Units.iconSizes.small
                         opacity: reorderHandler.active ? 1 : 0.6
-
-
                     }
 
                 }
@@ -275,12 +291,14 @@ QQC.Pane {
 
             QQC.Button {
                 text: i18nc("@action:button", "New Layer")
+                enabled: !!root.document
                 onClicked: root.document.createRasterLayer()
             }
 
             QQC.Button {
                 text: i18nc("@action:button", "Delete")
-                enabled: root.document.selectedLayerIds.length > 0
+                // selectionChanged also notifies lock changes for the same selection.
+                enabled: root.document?.selectedLayerIds.some(id => !root.document.isLayerLocked(id)) ?? false
                 onClicked: root.document.deleteSelectedItem()
             }
 
@@ -290,9 +308,11 @@ QQC.Pane {
 
             QQC.Button {
                 text: i18nc("@action:button", "Join Selected")
-                enabled: root.document.mergeSelectionEnabled
+                enabled: (root.document?.mergeSelectionEnabled ?? false) && root.hasSelectionGeometry
                 onClicked: root.document.mergeSelectedItems()
-                QQC.ToolTip.text: enabled ? i18nc("@info:tooltip", "Burn the selected layers into one raster layer.") : root.document.mergeSelectionError
+                QQC.ToolTip.text: root.document?.mergeSelectionError
+                    || (enabled ? i18nc("@info:tooltip", "Burn the selected layers into one raster layer.")
+                                : i18nc("@info:tooltip", "The selected layers have no visible content."))
                 QQC.ToolTip.visible: hovered
             }
 
