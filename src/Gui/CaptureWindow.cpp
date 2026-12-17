@@ -41,7 +41,11 @@ CaptureWindow::CaptureWindow(Mode mode, QScreen *screen, QQmlEngine *engine, QWi
     new QShortcut(QKeySequence::Save, this, this, &CaptureWindow::save);
     new QShortcut(QKeySequence::SaveAs, this, this, &CaptureWindow::saveAs);
     new QShortcut(QKeySequence::Copy, this, this, &CaptureWindow::copyImage);
-    new QShortcut(QKeySequence::Print, this, this, &CaptureWindow::showPrintDialog);
+    new QShortcut(QKeySequence::Print, this, this, [this] {
+        if (!s_interactionHeld) {
+            showPrintDialog();
+        }
+    });
 
     m_context->setContextObject(this); // Must be before QML is initialized
 
@@ -341,6 +345,18 @@ void CaptureWindow::mousePressEvent(QMouseEvent *event)
 {
     focusIfInteractive();
     SpectacleWindow::mousePressEvent(event);
+}
+
+void CaptureWindow::keyReleaseEvent(QKeyEvent *event)
+{
+    // SpectacleWindow acts on unhandled releases (New, Preferences, Help, Cancel). None of
+    // them may act behind a pending decision.
+    if (s_interactionHeld) {
+        QQuickView::keyReleaseEvent(event);
+        m_pressedKeys = {};
+        return;
+    }
+    SpectacleWindow::keyReleaseEvent(event);
 }
 
 void CaptureWindow::showEvent(QShowEvent *event)

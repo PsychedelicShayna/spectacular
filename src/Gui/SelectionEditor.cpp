@@ -174,7 +174,6 @@ public:
     qreal handleRadius = s_handleRadiusMouse;
     bool forceReleaseCapture = false;
     SelectionEditor::Scope scope = SelectionEditor::Region;
-    QRectF lastRegionRect;
     FrozenCaptureState frozenCaptureState;
     QTimer motionTimer;
     QPointer<QQuickItem> motionItem;
@@ -248,9 +247,6 @@ void SelectionEditorPrivate::setScope(SelectionEditor::Scope newScope, const QRe
 {
     const bool scopeChanged = scope != newScope;
     scope = newScope;
-    if (scope == SelectionEditor::Region && !rect.isEmpty()) {
-        lastRegionRect = rect.normalized();
-    }
     selection->setRect(rect);
     if (scopeChanged) {
         Q_EMIT q->scopeChanged();
@@ -407,7 +403,8 @@ void SelectionEditorPrivate::handleArrowKey(QKeyEvent *event)
 // TODO: change cursor with pointerhandlers in qml?
 void SelectionEditorPrivate::setMouseCursor(QQuickItem *item, const QPointF &pos)
 {
-    const auto mouseState = mouseLocation(pos);
+    // Only a Region selection can be resized or moved; pressing a scoped selection draws anew.
+    const auto mouseState = scope == SelectionEditor::Region ? mouseLocation(pos) : Location::Outside;
     if (mouseState == Location::Outside) {
         item->setCursor(Qt::CrossCursor);
     } else if (mouseState == Location::TopLeft || mouseState == Location::BottomRight) {
@@ -511,9 +508,6 @@ SelectionEditor::SelectionEditor(QObject *parent)
 
     connect(d->selection.get(), &Selection::rectChanged, this, [this]() {
         d->updateHandlePositions();
-        if (d->scope == Region && !d->selection->isEmpty()) {
-            d->lastRegionRect = d->selection->normalized();
-        }
     });
 }
 
@@ -657,7 +651,6 @@ void SelectionEditor::reset()
     d->clearInteraction();
     auto remember = Settings::rememberSelectionRect();
     if (remember == Settings::Never) {
-        d->lastRegionRect = {};
         d->selection->setRect({});
     } else if (remember == Settings::Always) {
         auto selectionRect = Settings::selectionRect();
@@ -818,7 +811,8 @@ void SelectionEditor::mousePressEvent(QQuickItem *item, QMouseEvent *event)
         Q_EMIT mousePositionChanged();
         if (event->button() & Qt::RightButton) {
             // Shift+right belongs to the editor's layer move, even when it misses every layer.
-            if (event->modifiers() == Qt::NoModifier) {
+            // A right-click during a crop drag must not change the scope under it.
+            if (event->modifiers() == Qt::NoModifier && !d->pointerOwned) {
                 d->cycleScope();
             }
             event->accept();

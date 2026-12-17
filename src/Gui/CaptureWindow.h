@@ -65,6 +65,7 @@ Q_SIGNALS:
 protected:
     void exposeEvent(QExposeEvent *event) override;
     void mousePressEvent(QMouseEvent *event) override;
+    void keyReleaseEvent(QKeyEvent *event) override;
     void showEvent(QShowEvent *event) override;
     bool event(QEvent *event) override;
 

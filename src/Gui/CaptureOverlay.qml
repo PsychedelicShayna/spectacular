@@ -93,7 +93,23 @@ MouseArea {
     }
     readonly property bool editingText: contextWindow.activeFocusItem instanceof TextEdit
         || contextWindow.activeFocusItem instanceof TextInput
+    // False while a popup or dialog holds the keyboard; they live outside this item.
+    readonly property bool focusInOverlay: {
+        let item = contextWindow.activeFocusItem
+        if (!item) {
+            return true
+        }
+        while (item && item !== root) {
+            item = item.parent
+        }
+        return item === root
+    }
     property QtObject rasterizePrompt: null
+
+    onInteractiveChanged: if (!interactive) {
+        paintMessageTimer.stop()
+        paintMessage.visible = false
+    }
 
     onPressed: (mouse) => {
         if (mouse.button === Qt.RightButton && mouse.modifiers === Qt.NoModifier
@@ -115,6 +131,8 @@ MouseArea {
             document: SpectacleCore.annotationDocument
             viewportRect: root.documentViewportRect
             captureMode: true
+            // Its shortcuts would otherwise act behind the rasterize question.
+            enabled: !root.rasterizePrompt
         }
     }
     Component {
@@ -252,7 +270,8 @@ MouseArea {
         y: -root.viewportRect.y
         enabled: selectionRectangle.enabled
         component SelectionHandle: Handle {
-            visible: enabled && selectionRectangle.visible
+            // Window, Monitor and All Screens selections cannot be resized; a drag draws a region.
+            visible: enabled && selectionRectangle.visible && SelectionEditor.scope === SelectionEditor.Region
                 && SelectionEditor.dragLocation === SelectionEditor.None
                 && Geometry.rectIntersects(Qt.rect(x,y,width,height), root.viewportRect)
             fillColor: selectionRectangle.strokeColor
@@ -1030,14 +1049,15 @@ MouseArea {
     // as "Ctrl+Shift+<" for some reason unless we use a QML Shortcut.
     Shortcut {
         sequences: [StandardKey.Preferences]
+        enabled: !root.rasterizePrompt
         onActivated: contextWindow.showPreferencesDialog()
     }
 
     // The editor consumes Escape to deselect, so it would otherwise take two presses to leave.
-    // Text editing, transforms and popups keep their own Escape.
+    // Text editing, transforms, popups and dialogs keep their own Escape.
     Shortcut {
         sequences: [StandardKey.Cancel]
-        enabled: root.interactive && !root.editingText && !(colourWheel.item?.opened ?? false) && !root.rasterizePrompt
+        enabled: root.interactive && root.focusInOverlay && !root.editingText && !root.rasterizePrompt
             && !(root.document?.transformActive ?? false)
         onActivated: contextWindow.cancel()
     }
@@ -1085,8 +1105,11 @@ MouseArea {
             case AnnotationDocument.LayerContentLocked:
                 text = i18nc("@info", "This layer's content is locked. Unlock it to paint on it.")
                 break
-            default:
+            case AnnotationDocument.NoRasterLayer:
                 text = i18nc("@info", "There is no paint layer to erase.")
+                break
+            default:
+                text = i18nc("@info", "This layer cannot be painted on.")
                 break
             }
             visible = true
