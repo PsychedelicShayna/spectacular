@@ -7,11 +7,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797541391,
-        "narHash": "sha256-PbYcRwgcxIIHryArcKVDj42ZAGyE+M4SxD/UOrHcGHU=",
+        "lastModified": 1797544253,
+        "narHash": "sha256-lPCMGQMqc4/YcPAGhO0oIse/tXiw5RhVqTG/9EgBQE4=",
         "owner": "PsychedelicShayna",
         "repo": "kollage",
-        "rev": "cb2a55c8727622f97587401d373f9a36e9a220c2",
+        "rev": "de604bfd443cf4d1a5b487f613ab50e8673e1069",
         "type": "github"
       },
       "original": {
