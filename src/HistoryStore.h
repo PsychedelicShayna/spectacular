@@ -113,11 +113,12 @@ public:
     const QList<HistoryRecord> &records() const;
 
     /**
-     * Indexes an existing local file. A URL that is already indexed returns its existing
-     * record, so writing the same file twice never adds a second entry.
+     * Indexes an existing local file once per URL. Without a timestamp, an existing
+     * record keeps its position. Pass the capture time when replacing the file with
+     * a new capture so it appears first without losing its history ID.
      */
     std::optional<HistoryRecord>
-    addFile(HistoryRecord::Origin origin, const QUrl &url, const QString &title, const QDateTime &timestamp = QDateTime::currentDateTime());
+    addFile(HistoryRecord::Origin origin, const QUrl &url, const QString &title, const QDateTime &timestamp = {});
     const HistoryRecord *findById(const QString &id) const;
     const HistoryRecord *findByUrl(const QUrl &url) const;
     bool forget(const QString &id);
