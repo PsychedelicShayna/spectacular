@@ -608,8 +608,14 @@ void ImagePlatformXcb::grabCurrentScreen(bool includePointer)
     // RandR monitors and the root pointer position are both in native pixels.
     const auto cursorPosition = getCursorPosition();
     const auto screenRects = getScreenRects();
+    // Without the pointer or the monitor list we cannot tell which screen was meant; never
+    // widen a single-screen request to every monitor because X failed to answer.
+    if (!cursorPosition || screenRects.isEmpty()) {
+        Q_EMIT newScreenshotFailed();
+        return;
+    }
     for (auto &screenRect : screenRects) {
-        if (!cursorPosition || !screenRect.contains(*cursorPosition)) {
+        if (!screenRect.contains(*cursorPosition)) {
             continue;
         }
         auto image = getToplevelImage(screenRect, includePointer);
@@ -622,7 +628,7 @@ void ImagePlatformXcb::grabCurrentScreen(bool includePointer)
         return;
     }
 
-    // no screen found with our cursor, fallback to capturing all screens
+    // The pointer is in a gap between monitors: fall back to capturing all screens.
     grabAllScreens(includePointer);
 }
 
