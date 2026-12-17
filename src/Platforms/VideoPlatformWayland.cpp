@@ -26,6 +26,7 @@
 #include <QUrl>
 #include <QWindow>
 #include <QtConcurrentRun>
+#include <utility>
 
 using namespace Qt::StringLiterals;
 
@@ -129,9 +130,18 @@ VideoPlatformWayland::VideoPlatformWayland(QObject *parent)
     QMetaObject::invokeMethod(this, &VideoPlatformWayland::initialize, Qt::QueuedConnection);
 }
 
+VideoPlatformWayland::~VideoPlatformWayland()
+{
+    if (m_recorder) {
+        // PipeWireRecord calls stop() during teardown and emits stateChanged().
+        disconnect(m_recorder.get(), &PipeWireRecord::stateChanged, this, &VideoPlatformWayland::recorderStateChanged);
+    }
+}
+
 void VideoPlatformWayland::initialize()
 {
     m_recorder = std::make_unique<PipeWireRecord>();
+    connect(m_recorder.get(), &PipeWireRecord::stateChanged, this, &VideoPlatformWayland::recorderStateChanged);
     Q_EMIT supportedRecordingModesChanged();
     Q_EMIT supportedFormatsChanged();
 }
@@ -164,22 +174,29 @@ void VideoPlatformWayland::startRecording(const QUrl &fileUrl, RecordingMode rec
         Q_EMIT recordingCanceled(u"Recording canceled: No recording mode"_s);
         return;
     }
-    if (!m_screencasting->isAvailable()) {
+    if (!m_screencasting->isAvailable() || !m_recorder) {
         Q_EMIT recordingFailed(i18nc("@info", "KWin Screencasting is not available."));
         return;
     }
 
     auto startRecordingTask = [this, fileUrl, recordingMode, options, includePointer]() {
-        if (recordingState() == RecordingState::Recording) {
-            qWarning() << "Warning: Tried to start recording while already recording.";
-            return;
-        }
-        if (recordingState() == RecordingState::Rendering) {
-            qWarning() << "Warning: Tried to start recording while already rendering.";
+        if (m_activeStream || m_recorder->state() != PipeWireRecord::Idle) {
+            qWarning() << "Warning: Tried to start recording while another recording is in progress.";
             return;
         }
         if (!fileUrl.isEmpty() && !fileUrl.isLocalFile()) {
             Q_EMIT recordingFailed(i18nc("@info:shell", "Failed to record: File URL is not a local file"));
+            return;
+        }
+
+        auto *screen = recordingMode == Screen ? options.value(screenKey).value<QScreen *>() : nullptr;
+        const auto windowId = recordingMode == Window ? options.value(windowIdKey).toString() : QString{};
+        const auto rect = recordingMode == Region ? options.value(rectKey).toRectF() : QRectF{};
+        if ((recordingMode == Screen && !screen) || (recordingMode == Window && windowId.isEmpty()) || (recordingMode == Region && rect.isEmpty())) {
+            selectAndRecord(fileUrl, recordingMode, includePointer);
+            return;
+        }
+        if (!configureOutput(fileUrl, options)) {
             return;
         }
 
@@ -188,24 +205,12 @@ void VideoPlatformWayland::startRecording(const QUrl &fileUrl, RecordingMode rec
 
         switch (recordingMode) {
         case Screen: {
-            auto screen = options.value(screenKey).value<QScreen *>();
-            if (!screen) {
-                selectAndRecord(fileUrl, recordingMode, includePointer);
-                return;
-            }
-            Q_ASSERT(screen != nullptr);
             minimizeIfWindowsIntersect(screen->geometry());
             m_frameBytes = frameBytes(screen->size() * screen->devicePixelRatio());
             stream = m_screencasting->createOutputStream(screen, mode);
             break;
         }
         case Window: {
-            auto windowId = options.value(windowIdKey).toString();
-            if (windowId.isEmpty()) {
-                selectAndRecord(fileUrl, recordingMode, includePointer);
-                return;
-            }
-            Q_ASSERT(!windowId.isEmpty());
             // HACK: Window geometry from queryWindowInfo is from KWin's
             // Window::frameGeometry(), which may not be the same as
             // QWindow::frameGeometry() on Wayland. Hopefully this is good enough most
@@ -226,11 +231,6 @@ void VideoPlatformWayland::startRecording(const QUrl &fileUrl, RecordingMode rec
             break;
         }
         case Region: {
-            auto rect = options.value(rectKey).toRectF();
-            if (rect.isEmpty()) {
-                selectAndRecord(fileUrl, recordingMode, includePointer);
-                return;
-            }
             qreal scaling = 1;
             const auto screens = qGuiApp->screens();
             // Don't make the resolution larger than it needs to be.
@@ -258,25 +258,37 @@ void VideoPlatformWayland::startRecording(const QUrl &fileUrl, RecordingMode rec
             break; // This shouldn't happen
         }
 
+        if (!stream) {
+            Q_EMIT recordingFailed(i18nc("@info", "Failed to create a KWin screencast stream."));
+            return;
+        }
+
         m_recorder->setMaxPendingFrames(availableFrames(m_frameBytes));
         m_recorder->setNodeId(0);
 
-        Q_ASSERT(stream);
-        connect(stream, &ScreencastingStream::created, this, [this, stream, recordingMode] {
-            m_recorder->setNodeId(stream->nodeId());
-            if (!m_recorder->output().isEmpty()) {
-                m_recorder->start();
+        m_activeStream = stream;
+        const auto generation = m_streamGeneration;
+        connect(stream, &ScreencastingStream::created, this, [this, generation, recordingMode](quint32 nodeId) {
+            if (generation != m_streamGeneration) {
+                return;
             }
+            m_recorder->setNodeId(nodeId);
+            m_recorder->start();
             setRecordingMode(recordingMode);
             setRecordingState(VideoPlatform::RecordingState::Recording);
         });
-        connect(stream, &ScreencastingStream::failed, this, [this](const QString &error) {
-            setRecordingState(VideoPlatform::RecordingState::NotRecording);
+        connect(stream, &ScreencastingStream::failed, this, [this, generation](const QString &error) {
+            if (generation != m_streamGeneration) {
+                return;
+            }
+            abortRecording(RecordingState::NotRecording);
             Q_EMIT recordingFailed(error);
         });
-        connect(stream, &ScreencastingStream::closed, this, [this, recordingMode]() {
-            finishRecording();
-            setRecordingState(VideoPlatform::RecordingState::Finished);
+        connect(stream, &ScreencastingStream::closed, this, [this, generation, recordingMode] {
+            if (generation != m_streamGeneration) {
+                return;
+            }
+            abortRecording(RecordingState::Finished);
             if (recordingMode == Screen) {
                 Q_EMIT recordingFailed(i18nc("@info",
                                              "The stream closed because the target screen "
@@ -291,67 +303,6 @@ void VideoPlatformWayland::startRecording(const QUrl &fileUrl, RecordingMode rec
                                              "region changed in a way that disrupted the recording."));
             }
         });
-
-        // set up output
-        auto format = static_cast<Format>(Settings::preferredVideoFormat());
-        if (!fileUrl.isValid()) {
-            ExportManager::instance()->updateTimestamp();
-            const auto filename = ExportManager::formattedFilename(Settings::videoFilenameTemplate(),
-                                                                   ExportManager::instance()->timestamp(),
-                                                                   options[captionKey].toString(),
-                                                                   Settings::videoSaveLocation());
-            auto tempUrl = ExportManager::instance()->tempVideoUrl(filename);
-            if (!tempUrl.isLocalFile()) {
-                Q_EMIT recordingFailed(
-                    i18nc("@info:shell, %1 is the temporary URL", "Failed to record: Temporary file URL is not a local file (%1)", tempUrl.toString()));
-                return;
-            }
-            if (!mkDirPath(tempUrl)) {
-                return;
-            }
-            m_recorder->setEncoder(encoderForFormat(format));
-            m_recorder->setOutput(tempUrl.toLocalFile());
-        } else {
-            if (!fileUrl.isLocalFile()) {
-                Q_EMIT recordingFailed(
-                    i18nc("@info:shell, %1 is the output file URL", "Failed to record: Output file URL is not a local file (%1)", fileUrl.toString()));
-                return;
-            }
-            if (!mkDirPath(fileUrl)) {
-                return;
-            }
-            const auto localFile = fileUrl.toLocalFile();
-            format = formatForPath(localFile);
-            m_recorder->setEncoder(encoderForFormat(format));
-            m_recorder->setOutput(localFile);
-        }
-#if KPIPEWIRE_VERSION >= QT_VERSION_CHECK(6, 7, 80)
-        // The stored settings stay enabled when the checkboxes are disabled
-        // for a format without audio support, don't forward them in that case.
-        const bool audioSupported = formatSupportsAudio(format);
-        m_recorder->setRecordSystemAudio(Settings::videoRecordSystemAudio() && audioSupported);
-        m_recorder->setRecordMicrophone(Settings::videoRecordMicrophone() && audioSupported);
-#endif
-        if (m_recorder->nodeId() != 0) {
-            m_recorder->start();
-        }
-
-        connect(m_recorder.get(), &PipeWireRecord::stateChanged, this, [this, recordingMode] {
-            if (m_recorder->state() == PipeWireRecord::Idle) {
-                m_memoryTimer.stop();
-                if (recordingState() != RecordingState::NotRecording && recordingState() != RecordingState::Finished) {
-                    setRecordingState(VideoPlatform::RecordingState::Finished);
-                    Q_EMIT recordingSaved(QUrl::fromLocalFile(m_recorder->output()));
-                }
-            } else if (m_recorder->state() == PipeWireRecord::Recording) {
-                m_memoryTimer.start(5000, Qt::CoarseTimer, this);
-                setRecordingMode(recordingMode);
-                setRecordingState(VideoPlatform::RecordingState::Recording);
-            } else if (m_recorder->state() == PipeWireRecord::Rendering) {
-                m_memoryTimer.stop();
-                setRecordingState(VideoPlatform::RecordingState::Rendering);
-            }
-        });
     };
 
     if (m_recorderFuture.isValid() && !m_recorderFuture.isFinished()) {
@@ -363,10 +314,100 @@ void VideoPlatformWayland::startRecording(const QUrl &fileUrl, RecordingMode rec
 
 void VideoPlatformWayland::finishRecording()
 {
-    if (!m_recorder) {
+    if (!m_activeStream) {
+        return;
+    }
+    if (recordingState() != RecordingState::Recording && recordingState() != RecordingState::Rendering) {
+        releaseStream();
         return;
     }
     m_recorder->stop();
+}
+
+void VideoPlatformWayland::recorderStateChanged()
+{
+    if (!m_activeStream) {
+        return;
+    }
+    if (m_recorder->state() == PipeWireRecord::Idle) {
+        const auto output = QUrl::fromLocalFile(m_recorder->output());
+        releaseStream();
+        setRecordingState(RecordingState::Finished);
+        Q_EMIT recordingSaved(output);
+    } else if (m_recorder->state() == PipeWireRecord::Recording) {
+        // The producer can finish starting after we have already asked it to stop.
+        if (recordingState() == RecordingState::Recording) {
+            m_memoryTimer.start(5000, Qt::CoarseTimer, this);
+        }
+    } else if (m_recorder->state() == PipeWireRecord::Rendering) {
+        m_memoryTimer.stop();
+        setRecordingState(RecordingState::Rendering);
+    }
+}
+
+void VideoPlatformWayland::releaseStream()
+{
+    // Invalidate even callbacks already queued before the disconnect.
+    ++m_streamGeneration;
+    auto *stream = std::exchange(m_activeStream, nullptr);
+    m_memoryTimer.stop();
+    disconnect(stream, nullptr, this, nullptr);
+    // Do not destroy the Wayland listener while it is dispatching an event.
+    stream->deleteLater();
+}
+
+void VideoPlatformWayland::abortRecording(RecordingState state)
+{
+    const bool needsStop = recordingState() == RecordingState::Recording;
+    releaseStream();
+    if (needsStop) {
+        m_recorder->stop();
+    }
+    setRecordingState(state);
+}
+
+bool VideoPlatformWayland::configureOutput(const QUrl &fileUrl, const QVariantMap &options)
+{
+    auto format = static_cast<Format>(Settings::preferredVideoFormat());
+    if (!fileUrl.isValid()) {
+        ExportManager::instance()->updateTimestamp();
+        const auto filename = ExportManager::formattedFilename(Settings::videoFilenameTemplate(),
+                                                               ExportManager::instance()->timestamp(),
+                                                               options[captionKey].toString(),
+                                                               Settings::videoSaveLocation());
+        const auto tempUrl = ExportManager::instance()->tempVideoUrl(filename);
+        if (!tempUrl.isLocalFile()) {
+            Q_EMIT recordingFailed(
+                i18nc("@info:shell, %1 is the temporary URL", "Failed to record: Temporary file URL is not a local file (%1)", tempUrl.toString()));
+            return false;
+        }
+        if (!mkDirPath(tempUrl)) {
+            return false;
+        }
+        m_recorder->setEncoder(encoderForFormat(format));
+        m_recorder->setOutput(tempUrl.toLocalFile());
+    } else {
+        if (!fileUrl.isLocalFile()) {
+            Q_EMIT recordingFailed(
+                i18nc("@info:shell, %1 is the output file URL", "Failed to record: Output file URL is not a local file (%1)", fileUrl.toString()));
+            return false;
+        }
+        if (!mkDirPath(fileUrl)) {
+            return false;
+        }
+        const auto localFile = fileUrl.toLocalFile();
+        format = formatForPath(localFile);
+        m_recorder->setEncoder(encoderForFormat(format));
+        m_recorder->setOutput(localFile);
+    }
+#if KPIPEWIRE_VERSION >= QT_VERSION_CHECK(6, 7, 80)
+    // The stored settings stay enabled when the checkboxes are disabled
+    // for a format without audio support, don't forward them in that case.
+    const bool audioSupported = formatSupportsAudio(format);
+    m_recorder->setRecordSystemAudio(Settings::videoRecordSystemAudio() && audioSupported);
+    m_recorder->setRecordMicrophone(Settings::videoRecordMicrophone() && audioSupported);
+#endif
+    return true;
 }
 
 void VideoPlatformWayland::timerEvent(QTimerEvent *event)
