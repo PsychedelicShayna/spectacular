@@ -32,7 +32,7 @@
     </entry>
     <entry name="autoSaveImage" type="Bool">
         <label>Save screenshot automatically after it is taken</label>
-        <default>false</default>
+        <default>true</default>
     </entry>
     <entry name="closeAfterOcr" type="Bool">
         <label>Close after extraction (skips auto-save)</label>
@@ -144,9 +144,17 @@
         <default>0</default>
         <min>0</min>
     </entry>
+    <entry name="captureKind" type="Int">
+        <label>Selected capture kind (screenshot, video or GIF)</label>
+        <default>0</default>
+    </entry>
+    <entry name="recordingMode" type="Int">
+        <label>Selected screen recording mode</label>
+        <default>4</default>
+    </entry>
     <entry name="captureMode" type="Enum">
         <choices name="CaptureModeModel::CaptureMode"></choices>
-        <default>CaptureModeModel::CaptureMode::AllScreens</default>
+        <default>CaptureModeModel::CaptureMode::RectangularRegion</default>
     </entry>
 </group>
 <group name="ImageSave">
