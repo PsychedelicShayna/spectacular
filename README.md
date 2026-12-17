@@ -5,6 +5,23 @@ can also be used in non-KDE X11 desktop environments.
 
 ![Screenshot of Spectacle](https://cdn.kde.org/screenshots/spectacle/spectacle.png)
 
+## Where captures go
+
+Every capture you accept, or save from the capture overlay, is written straight
+into your screenshot folder (the Save Location setting) using the filename
+template, and the history grid lists those files newest first. There is no
+hidden copy: deleting a file deletes its history entry, and **Remove from
+History** only forgets the entry. Copying from the overlay puts the image on the
+clipboard and writes nothing. Turn off **Save file to default folder** to keep
+new captures as unsaved tabs until you save them.
+
+`<#>` in the template continues from the highest number already in the folder,
+whatever date the earlier files carry, so a template such as
+`<#>_flamesnip_<yyyy>-<MM>-<dd>_<HH>-<mm>-<ss>` picks up an existing flamesnip
+numbering. History from older builds, which kept its own copies under
+`~/.local/share/spectacular/history/files`, is moved into the screenshot folder
+the first time this version starts.
+
 ## Get help
 You can get help in :
 * Forum: https://discuss.kde.org/tag/spectacle
