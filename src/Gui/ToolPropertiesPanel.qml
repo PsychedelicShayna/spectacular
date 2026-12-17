@@ -14,183 +14,41 @@ QQC.Pane {
 
     required property AnnotationDocument document
 
-    readonly property AnnotationTool tool: document.tool
-    readonly property SelectedItemWrapper selectedItem: document.selectedItem
-    // Keep selection/tool routing identical to AnnotationOptionsToolBarContents.
-    readonly property bool hasObjectSelection: selectedItem && selectedItem.hasSelection
-    // Object properties are only valid while the wrapper represents a live selection.
-    readonly property bool useSelectionOptions: hasObjectSelection
-        && (tool.type === AnnotationTool.SelectTool
-            || tool.type === AnnotationTool.TextTool
-                && (selectedItem.options & AnnotationTool.TextOption) !== 0)
-    readonly property int options: useSelectionOptions ? selectedItem.options : tool.options
-    readonly property bool hasLayerSelection: document.selectedLayerIds.length > 0
-    readonly property int displayedOptionMask: AnnotationTool.StrokeOption
-        | AnnotationTool.FillOption
-        | AnnotationTool.StrengthOption
-        | AnnotationTool.FontOption
-        | AnnotationTool.NumberOption
-        | AnnotationTool.ShadowOption
-    readonly property bool hasDisplayedProperties: (options & displayedOptionMask) !== 0
-        || (useSelectionOptions && (options & AnnotationTool.TextOption) !== 0)
-    readonly property bool transformableSelection: useSelectionOptions
-        && document.selectedLayerIds.length === 1
-        && (selectedItem.options & AnnotationTool.TransformOption) !== 0
+    // Which colour the inline picker edits (D36). Falls back to the first one shown.
+    property int chosenColourOption: AnnotationTool.StrokeOption
+    readonly property int colourOption: options.colourOptions.indexOf(chosenColourOption) >= 0
+        ? chosenColourOption
+        : (options.colourOptions.length > 0 ? options.colourOptions[0] : 0)
 
     implicitWidth: Kirigami.Units.gridUnit * 14
     implicitHeight: Kirigami.Units.gridUnit * 15
     padding: Kirigami.Units.smallSpacing
 
-    function commitSelectionLater() {
-        if (useSelectionOptions && hasObjectSelection)
-            scheduleSelectionCommit();
+    AnnotationOptions {
+        id: options
+        document: root.document
     }
 
-    function scheduleSelectionCommit() {
-        if (!useSelectionOptions || !hasObjectSelection)
-            return;
-        commitChangesTimer.scheduledDocument = document;
-        commitChangesTimer.scheduledSelectedItem = selectedItem;
-        commitChangesTimer.restart();
+    onDocumentChanged: {
+        if (toolPropertiesScrollView.contentItem)
+            toolPropertiesScrollView.contentItem.contentY = 0;
     }
 
-    function flushScheduledSelectionCommit() {
-        if (commitChangesTimer.scheduledDocument === document
-                && commitChangesTimer.scheduledSelectedItem === selectedItem
-                && hasObjectSelection)
-            commitChangesTimer.scheduledSelectedItem.commitChanges();
-    }
-
-    function setStrokeWidth(value) {
-        if (useSelectionOptions) {
-            if (selectedItem.strokeWidth !== value) {
-                selectedItem.strokeWidth = value;
-                scheduleSelectionCommit();
-            }
-        } else {
-            tool.strokeWidth = value;
+    function colourLabel(option) {
+        switch (option) {
+        case AnnotationTool.StrokeOption:
+            return i18nc("@option:radio colour being edited", "Stroke");
+        case AnnotationTool.FillOption:
+            return i18nc("@option:radio colour being edited", "Fill");
+        case AnnotationTool.FontOption:
+            return i18nc("@option:radio colour being edited", "Text");
         }
+        return "";
     }
 
-    function setStrength(value) {
-        if (useSelectionOptions) {
-            if (selectedItem.strength !== value) {
-                selectedItem.strength = value;
-                scheduleSelectionCommit();
-            }
-        } else {
-            tool.strength = value;
-        }
-    }
-
-    function setFontSize(value) {
-        const currentFont = useSelectionOptions ? selectedItem.font : tool.font;
-        if (Math.round(currentFont.pointSize) === value)
-            return;
-
-        let updatedFont = currentFont;
-        updatedFont.pointSize = value;
-        if (useSelectionOptions) {
-            selectedItem.font = updatedFont;
-            scheduleSelectionCommit();
-        } else {
-            tool.font = updatedFont;
-        }
-    }
-
-    function setNumber(value) {
-        if (useSelectionOptions) {
-            if (selectedItem.number !== value) {
-                selectedItem.number = value;
-                scheduleSelectionCommit();
-            }
-        } else {
-            tool.number = value;
-        }
-    }
-
-    function rotateSelection(clockwise) {
-        if (!transformableSelection)
-            return;
-
-        const rotation = clockwise
-            ? Qt.matrix4x4(0, -1, 0, 0,
-                           1,  0, 0, 0,
-                           0,  0, 1, 0,
-                           0,  0, 0, 1)
-            : Qt.matrix4x4( 0, 1, 0, 0,
-                          -1, 0, 0, 0,
-                           0, 0, 1, 0,
-                           0, 0, 0, 1);
-        document.applySelectionTransform(rotation);
-        document.commitSelectionTransform();
-    }
-
-    Timer {
-        id: commitChangesTimer
-        property AnnotationDocument scheduledDocument: null
-        property SelectedItemWrapper scheduledSelectedItem: null
-        interval: 250
-        onTriggered: {
-            root.flushScheduledSelectionCommit();
-            scheduledDocument = null;
-            scheduledSelectedItem = null;
-        }
-    }
-
-    Connections {
-        target: root.document
-        function onSelectedItemWrapperChanged() {
-            commitChangesTimer.stop();
-            commitChangesTimer.scheduledDocument = null;
-            commitChangesTimer.scheduledSelectedItem = null;
-        }
-    }
-
-    Connections {
-        target: root.tool
-        function onTypeChanged() {
-            root.flushScheduledSelectionCommit();
-            commitChangesTimer.stop();
-            commitChangesTimer.scheduledDocument = null;
-            commitChangesTimer.scheduledSelectedItem = null;
-        }
-    }
-
-    Connections {
-        target: root
-        function onDocumentChanged() {
-            if (commitChangesTimer.running
-                    && commitChangesTimer.scheduledDocument
-                    && commitChangesTimer.scheduledSelectedItem) {
-                commitChangesTimer.scheduledSelectedItem.commitChanges();
-            }
-            commitChangesTimer.stop();
-            commitChangesTimer.scheduledDocument = null;
-            commitChangesTimer.scheduledSelectedItem = null;
-            if (toolPropertiesScrollView.contentItem)
-                toolPropertiesScrollView.contentItem.contentY = 0;
-        }
-    }
-
-    component ColourButton: QQC.Button {
-        id: colourButton
-
-        required property color colour
-        property string toolTip
-
-        implicitWidth: implicitHeight
-        QQC.ToolTip.visible: hovered
-        QQC.ToolTip.text: toolTip
-
-        contentItem: Rectangle {
-            color: colourButton.colour
-            radius: height / 2
-            border.color: Qt.rgba(colourButton.palette.windowText.r,
-                                  colourButton.palette.windowText.g,
-                                  colourButton.palette.windowText.b, 0.5)
-            border.width: 1
-        }
+    component SectionLabel: QQC.Label {
+        Layout.fillWidth: true
+        wrapMode: Text.Wrap
     }
 
     contentItem: ColumnLayout {
@@ -199,7 +57,8 @@ QQC.Pane {
         Kirigami.Heading {
             Layout.fillWidth: true
             level: 3
-            text: root.useSelectionOptions
+            wrapMode: Text.Wrap
+            text: options.showsObject
                 ? i18nc("@title:group", "Object Properties")
                 : i18nc("@title:group", "Tool Properties")
         }
@@ -219,227 +78,326 @@ QQC.Pane {
                 width: toolPropertiesScrollView.availableWidth
                 spacing: Kirigami.Units.smallSpacing
 
-                GridLayout {
-                    Layout.fillWidth: true
-                    columns: 3
-                    visible: (root.options & AnnotationTool.StrokeOption) !== 0
+                SectionLabel {
+                    visible: options.propertyLocked || (options.hasText && options.contentLocked)
+                    text: options.propertyLocked && options.contentLocked
+                        ? i18nc("@info", "This layer is locked.")
+                        : options.propertyLocked
+                            ? i18nc("@info", "This layer's properties are locked.")
+                            : i18nc("@info", "This layer's text is locked.")
+                }
 
-                    QQC.CheckBox {
-                        Layout.columnSpan: 2
-                        text: i18nc("@option:check", "Stroke")
-                        checked: root.useSelectionOptions ? root.selectedItem.strokeColor.a > 0 : root.tool.strokeColor.a > 0
-                        onToggled: {
-                            if (root.useSelectionOptions) {
-                                root.selectedItem.strokeColor.a = checked;
-                                root.commitSelectionLater();
-                            } else {
-                                root.tool.strokeColor.a = checked;
+                SectionLabel {
+                    visible: options.multipleSelection
+                        && options.toolType === AnnotationTool.SelectTool
+                    text: i18ncp("@info", "%1 layer selected. Select a single object to edit its properties.",
+                                 "%1 layers selected. Select a single object to edit its properties.",
+                                 options.selectedLayerCount)
+                }
+
+                // D36: one swatch per colour; the picker below edits the chosen one.
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    visible: options.colourOptions.length > 0
+                    spacing: Kirigami.Units.smallSpacing
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: Kirigami.Units.smallSpacing
+
+                        Repeater {
+                            model: options.colourOptions
+
+                            QQC.Button {
+                                id: swatchButton
+                                required property int modelData
+
+                                Layout.fillWidth: true
+                                checkable: true
+                                autoExclusive: true
+                                checked: root.colourOption === modelData
+                                text: root.colourLabel(modelData)
+                                Accessible.name: text
+                                onClicked: root.chosenColourOption = modelData
+
+                                contentItem: RowLayout {
+                                    spacing: Kirigami.Units.smallSpacing
+                                    Rectangle {
+                                        Layout.preferredWidth: Kirigami.Units.iconSizes.small
+                                        Layout.preferredHeight: Kirigami.Units.iconSizes.small
+                                        radius: height / 2
+                                        color: options.colour(swatchButton.modelData)
+                                        border.width: 1
+                                        border.color: Qt.alpha(swatchButton.palette.buttonText, 0.5)
+                                    }
+                                    QQC.Label {
+                                        Layout.fillWidth: true
+                                        text: swatchButton.text
+                                        elide: Text.ElideRight
+                                        color: swatchButton.palette.buttonText
+                                    }
+                                }
                             }
                         }
                     }
 
-                    ColourButton {
-                        colour: root.useSelectionOptions ? root.selectedItem.strokeColor : root.tool.strokeColor
-                        toolTip: i18nc("@info:tooltip", "Stroke Color")
-                        onClicked: contextWindow.showColorDialog(AnnotationTool.StrokeOption)
-                    }
-
-                    QQC.Label {
-                        text: i18nc("@label", "Width:")
-                    }
-
-                    QQC.SpinBox {
-                        Layout.columnSpan: 2
+                    InlineColourPicker {
                         Layout.fillWidth: true
-                        from: (root.options & AnnotationTool.FillOption) !== 0 ? 0 : 1
-                        to: 99
-                        value: root.useSelectionOptions ? root.selectedItem.strokeWidth : root.tool.strokeWidth
-                        textFromValue: (value, locale) => i18ncp("px: pixels", "%1px", "%1px", Math.round(value))
-                        valueFromText: (text, locale) => Number.fromLocaleString(locale, text.replace(/\D/g, ""))
-                        onValueChanged: Qt.callLater(root.setStrokeWidth, value)
-                    }
-                }
-
-                RowLayout {
-                    Layout.fillWidth: true
-                    visible: (root.options & AnnotationTool.FillOption) !== 0
-
-                    QQC.CheckBox {
-                        Layout.fillWidth: true
-                        text: i18nc("@option:check", "Fill")
-                        checked: root.useSelectionOptions ? root.selectedItem.fillColor.a > 0 : root.tool.fillColor.a > 0
-                        onToggled: {
-                            if (root.useSelectionOptions) {
-                                root.selectedItem.fillColor.a = checked;
-                                root.commitSelectionLater();
-                            } else {
-                                root.tool.fillColor.a = checked;
-                            }
-                        }
-                    }
-
-                    ColourButton {
-                        colour: root.useSelectionOptions ? root.selectedItem.fillColor : root.tool.fillColor
-                        toolTip: i18nc("@info:tooltip", "Fill Color")
-                        onClicked: contextWindow.showColorDialog(AnnotationTool.FillOption)
-                    }
-                }
-
-                RowLayout {
-                    Layout.fillWidth: true
-                    visible: (root.options & AnnotationTool.StrengthOption) !== 0
-
-                    QQC.Label {
-                        text: i18nc("@label:slider strength of effect", "Strength:")
-                    }
-
-                    QQC.Slider {
-                        Layout.fillWidth: true
-                        from: 0
-                        to: 1
-                        value: root.useSelectionOptions ? root.selectedItem.strength : root.tool.strength
-                        onMoved: root.setStrength(value)
+                        enabled: options.canEditProperties
+                        colour: options.colour(root.colourOption)
+                        // A drag holds its undo step until release.
+                        onColourEdited: (colour, final) => options.setColour(root.colourOption, colour, final ? true : null)
                     }
                 }
 
                 GridLayout {
                     Layout.fillWidth: true
                     columns: 2
-                    visible: (root.options & AnnotationTool.FontOption) !== 0
+                    columnSpacing: Kirigami.Units.smallSpacing
+                    rowSpacing: Kirigami.Units.smallSpacing
+                    enabled: options.canEditProperties
 
-                    QQC.Label {
-                        text: i18nc("@label", "Font:")
-                    }
-
-                    QQC.Button {
-                        Layout.fillWidth: true
-                        text: {
-                            const currentFont = root.useSelectionOptions ? root.selectedItem.font : root.tool.font;
-                            return currentFont.styleName !== ""
-                                ? i18nc("@action:button %1 font family, %2 font style", "%1 %2", currentFont.family, currentFont.styleName)
-                                : currentFont.family;
-                        }
-                        onClicked: contextWindow.showFontDialog()
+                    QQC.CheckBox {
+                        Layout.columnSpan: 2
+                        visible: options.hasStrokeColour
+                        text: i18nc("@option:check", "Stroke")
+                        checked: options.strokeColour.a > 0
+                        onToggled: options.setColourEnabled(AnnotationTool.StrokeOption, checked)
                     }
 
                     QQC.Label {
-                        text: i18nc("@label", "Size:")
+                        visible: options.hasStroke
+                        text: i18nc("@label:spinbox", "Width:")
                     }
 
                     QQC.SpinBox {
                         Layout.fillWidth: true
-                        from: 1
-                        to: 999
-                        value: Math.round((root.useSelectionOptions ? root.selectedItem.font : root.tool.font).pointSize)
-                        textFromValue: (value, locale) => i18ncp("pt: points", "%1pt", "%1pts", value)
+                        visible: options.hasStroke
+                        editable: true
+                        from: Math.min(options.hasFill ? 0 : 1, options.strokeWidth)
+                        to: Math.max(99, options.strokeWidth)
+                        value: options.strokeWidth
+                        textFromValue: (value, locale) => i18ncp("px: pixels", "%1px", "%1px", Math.round(value))
                         valueFromText: (text, locale) => Number.fromLocaleString(locale, text.replace(/\D/g, ""))
-                        onValueChanged: Qt.callLater(root.setFontSize, value)
+                        onValueModified: options.setStrokeWidth(value, false)
+                    }
+
+                    QQC.CheckBox {
+                        Layout.columnSpan: 2
+                        visible: options.hasFill
+                        text: i18nc("@option:check", "Fill")
+                        checked: options.fillColour.a > 0
+                        onToggled: options.setColourEnabled(AnnotationTool.FillOption, checked)
                     }
 
                     QQC.Label {
-                        text: i18nc("@label", "Colour:")
+                        visible: options.hasStrength
+                        text: i18nc("@label:slider strength of effect", "Strength:")
                     }
 
-                    ColourButton {
-                        colour: root.useSelectionOptions ? root.selectedItem.fontColor : root.tool.fontColor
-                        toolTip: i18nc("@info:tooltip", "Font Color")
-                        onClicked: contextWindow.showColorDialog(AnnotationTool.FontOption)
-                    }
-                }
-
-                RowLayout {
-                    Layout.fillWidth: true
-                    visible: root.useSelectionOptions
-                        && (root.options & AnnotationTool.TextOption) !== 0
-
-                    QQC.Label {
-                        text: i18nc("@label", "Text:")
-                    }
-
-                    QQC.TextField {
+                    QQC.Slider {
                         Layout.fillWidth: true
-                        text: root.selectedItem.text
-                        onEditingFinished: {
-                            if (root.selectedItem.text !== text) {
-                                root.selectedItem.text = text;
-                                root.selectedItem.commitChanges();
-                            }
+                        visible: options.hasStrength
+                        from: 0
+                        to: 1
+                        value: options.strength
+                        onMoved: options.setStrength(value, pressed ? null : false)
+                        onPressedChanged: if (!pressed) options.setStrength(value, true)
+                    }
+
+                    QQC.Label {
+                        visible: options.hasFont
+                        text: i18nc("@label:listbox", "Font:")
+                    }
+
+                    QQC.ComboBox {
+                        id: fontFamilyBox
+                        Layout.fillWidth: true
+                        visible: options.hasFont
+                        model: options.hasFont ? Qt.fontFamilies() : []
+                        currentIndex: model.length > 0 ? model.indexOf(options.font.family) : -1
+                        displayText: options.font.family
+                        onActivated: (index) => options.setFontFamily(textAt(index))
+                    }
+
+                    QQC.Label {
+                        visible: options.hasFont
+                        text: i18nc("@label:spinbox", "Size:")
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        visible: options.hasFont
+                        spacing: Kirigami.Units.smallSpacing
+
+                        QQC.SpinBox {
+                            Layout.fillWidth: true
+                            editable: true
+                            from: 1
+                            to: Math.max(999, Math.round(options.font.pointSize))
+                            value: Math.round(options.font.pointSize)
+                            textFromValue: (value, locale) => i18ncp("pt: points", "%1pt", "%1pts", value)
+                            valueFromText: (text, locale) => Number.fromLocaleString(locale, text.replace(/\D/g, ""))
+                            onValueModified: options.setFontPointSize(value, false)
+                        }
+
+                        QQC.ToolButton {
+                            checkable: true
+                            checked: options.font.bold
+                            icon.name: "format-text-bold"
+                            text: i18nc("@action:button", "Bold")
+                            display: QQC.AbstractButton.IconOnly
+                            QQC.ToolTip.text: text
+                            QQC.ToolTip.visible: hovered
+                            QQC.ToolTip.delay: Kirigami.Units.toolTipDelay
+                            onToggled: options.setFontBold(checked)
+                        }
+
+                        QQC.ToolButton {
+                            checkable: true
+                            checked: options.font.italic
+                            icon.name: "format-text-italic"
+                            text: i18nc("@action:button", "Italic")
+                            display: QQC.AbstractButton.IconOnly
+                            QQC.ToolTip.text: text
+                            QQC.ToolTip.visible: hovered
+                            QQC.ToolTip.delay: Kirigami.Units.toolTipDelay
+                            onToggled: options.setFontItalic(checked)
                         }
                     }
-                }
-
-                RowLayout {
-                    Layout.fillWidth: true
-                    visible: (root.options & AnnotationTool.NumberOption) !== 0
 
                     QQC.Label {
-                        text: i18nc("@label", "Number:")
+                        visible: options.hasTextOrientation
+                        text: i18nc("@label text orientation", "Direction:")
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        visible: options.hasTextOrientation
+                        spacing: Kirigami.Units.smallSpacing
+
+                        QQC.Button {
+                            Layout.fillWidth: true
+                            checkable: true
+                            autoExclusive: true
+                            checked: options.textOrientation === AnnotationTool.HorizontalText
+                            text: i18nc("@option:radio text orientation", "Horizontal")
+                            icon.name: "format-text-direction-horizontal"
+                            onClicked: options.setTextOrientation(AnnotationTool.HorizontalText)
+                        }
+
+                        QQC.Button {
+                            Layout.fillWidth: true
+                            checkable: true
+                            autoExclusive: true
+                            checked: options.textOrientation === AnnotationTool.VerticalText
+                            text: i18nc("@option:radio text orientation", "Vertical")
+                            icon.name: "format-text-direction-vertical"
+                            onClicked: options.setTextOrientation(AnnotationTool.VerticalText)
+                        }
+                    }
+
+                    QQC.Label {
+                        visible: options.hasNumber
+                        text: i18nc("@label:spinbox", "Number:")
                     }
 
                     QQC.SpinBox {
                         Layout.fillWidth: true
-                        from: -99
-                        to: 999
-                        value: root.useSelectionOptions ? root.selectedItem.number : root.tool.number
-                        onValueChanged: Qt.callLater(root.setNumber, value)
+                        visible: options.hasNumber
+                        editable: true
+                        from: Math.min(-99, options.number)
+                        to: Math.max(99999, options.number)
+                        value: options.number
+                        onValueModified: options.setNumber(value, false)
                     }
-                }
 
-                QQC.CheckBox {
-                    Layout.fillWidth: true
-                    visible: (root.options & AnnotationTool.ShadowOption) !== 0
-                    text: i18nc("@option:check", "Shadow")
-                    checked: root.useSelectionOptions ? root.selectedItem.shadow : root.tool.shadow
-                    onToggled: {
-                        let changed = false;
-                        if (root.useSelectionOptions) {
-                            changed = root.selectedItem.shadow !== checked;
-                            root.selectedItem.shadow = checked;
-                        } else {
-                            root.tool.shadow = checked;
-                        }
-                        if (changed)
-                            root.commitSelectionLater();
+                    QQC.CheckBox {
+                        Layout.columnSpan: 2
+                        visible: options.hasShadow
+                        text: i18nc("@option:check", "Shadow")
+                        checked: options.shadow
+                        onToggled: options.setShadow(checked)
                     }
                 }
 
                 ColumnLayout {
                     Layout.fillWidth: true
-                    visible: root.transformableSelection
+                    visible: options.hasText
+                    spacing: Kirigami.Units.smallSpacing
 
                     QQC.Label {
-                        Layout.fillWidth: true
-                        text: i18nc("@label", "Selection transform:")
+                        text: i18nc("@label:textbox", "Text:")
                     }
 
-                    RowLayout {
+                    QQC.TextArea {
+                        id: textArea
                         Layout.fillWidth: true
-
-                        QQC.Button {
-                            Layout.fillWidth: true
-                            text: i18nc("@action:button", "Rotate Left")
-                            icon.name: "object-rotate-left"
-                            onClicked: root.rotateSelection(false)
+                        enabled: options.canEditText
+                        wrapMode: TextEdit.Wrap
+                        text: options.text
+                        // Only typing differs from the object's text; showing it never writes.
+                        onTextChanged: if (text !== options.text) options.setText(text, false)
+                        onActiveFocusChanged: if (!activeFocus) options.flush()
+                        TextContextMenuConnection {
+                            target: textArea
                         }
+                    }
+                }
 
-                        QQC.Button {
-                            Layout.fillWidth: true
-                            text: i18nc("@action:button", "Rotate Right")
-                            icon.name: "object-rotate-right"
-                            onClicked: root.rotateSelection(true)
-                        }
+                QQC.CheckBox {
+                    Layout.fillWidth: true
+                    visible: options.hasStrokeLayers
+                    text: i18nc("@option:check", "Each stroke as its own layer")
+                    checked: options.strokesAsLayers
+                    onToggled: options.setStrokesAsLayers(checked)
+                }
+
+                // D31: a transform session on the selection, with rotate shortcuts beside it.
+                GridLayout {
+                    Layout.fillWidth: true
+                    visible: options.hasSelection || options.transformActive
+                    columns: 2
+                    columnSpacing: Kirigami.Units.smallSpacing
+                    rowSpacing: Kirigami.Units.smallSpacing
+
+                    QQC.Button {
+                        Layout.columnSpan: 2
+                        Layout.fillWidth: true
+                        enabled: options.canTransform
+                        icon.name: options.transformActive ? "dialog-ok-apply" : "transform-scale"
+                        text: options.transformActive
+                            ? i18nc("@action:button", "Finish Transform")
+                            : i18nc("@action:button", "Transform")
+                        onClicked: options.toggleTransform()
+                    }
+
+                    QQC.Button {
+                        Layout.fillWidth: true
+                        enabled: options.canRotate
+                        text: i18nc("@action:button", "Rotate Left")
+                        icon.name: "object-rotate-left"
+                        onClicked: options.rotate(false)
+                    }
+
+                    QQC.Button {
+                        Layout.fillWidth: true
+                        enabled: options.canRotate
+                        text: i18nc("@action:button", "Rotate Right")
+                        icon.name: "object-rotate-right"
+                        onClicked: options.rotate(true)
                     }
                 }
 
                 Kirigami.PlaceholderMessage {
                     Layout.fillWidth: true
-                    visible: !root.hasDisplayedProperties && !root.transformableSelection
+                    visible: !options.hasProperties && !options.hasStrokeLayers
+                        && !options.multipleSelection
                     text: {
-                        if (root.tool.type === AnnotationTool.SelectTool) {
-                            return root.hasLayerSelection
-                                ? i18nc("@info", "Raster layers have no editable properties")
-                                : i18nc("@info", "Select an object to edit its properties");
-                        }
+                        if (options.hasSelection)
+                            return i18nc("@info", "Raster layers have no editable properties");
+                        if (options.toolType === AnnotationTool.SelectTool)
+                            return i18nc("@info", "Select an object to edit its properties");
                         return i18nc("@info", "This tool has no editable properties");
                     }
                 }

@@ -4,80 +4,105 @@
 
 import QtQuick
 import QtQuick.Controls as QQC
-import QtQuick.Templates as T
 import org.kde.kirigami as Kirigami
 import io.github.psychedelicshayna.spectacular
 import org.kollage
 
+// The capture overlay's options bar. What it edits is decided by AnnotationOptions, the same
+// router the editor's properties panel uses. focusPolicy is Item's own property (Qt 6.7).
 Row {
     id: root
 
-    readonly property AnnotationDocument document: SpectacleCore.annotationDocument
-    readonly property AnnotationTool tool: document.tool
-    readonly property SelectedItemWrapper selectedItem: document.selectedItem
-
-    readonly property bool hasObjectSelection: selectedItem && selectedItem.hasSelection
-    readonly property bool useSelectionOptions: hasObjectSelection
-        && (tool.type === AnnotationTool.SelectTool
-            || tool.type === AnnotationTool.TextTool
-                && (selectedItem.options & AnnotationTool.TextOption) !== 0)
-    readonly property int options: useSelectionOptions ? selectedItem.options : tool.options
+    property AnnotationDocument document: SpectacleCore.annotationDocument
     property int displayMode: QQC.AbstractButton.TextBesideIcon
-    property int focusPolicy: Qt.StrongFocus
     readonly property bool mirrored: effectiveLayoutDirection === Qt.RightToLeft
 
     clip: childrenRect.width > width || childrenRect.height > height
     spacing: Kirigami.Units.mediumSpacing
 
-    Timer {
-        id: commitChangesTimer
-        property AnnotationDocument scheduledDocument: null
-        property SelectedItemWrapper scheduledSelectedItem: null
-        interval: 250
-        onTriggered: {
-            root.flushScheduledSelectionCommit()
-            scheduledDocument = null
-            scheduledSelectedItem = null
-        }
-    }
-
-    function scheduleSelectionCommit() {
-        if (!useSelectionOptions || !hasObjectSelection)
-            return
-        commitChangesTimer.scheduledDocument = document
-        commitChangesTimer.scheduledSelectedItem = selectedItem
-        commitChangesTimer.restart()
-    }
-
-    function flushScheduledSelectionCommit() {
-        if (commitChangesTimer.scheduledDocument === document
-                && commitChangesTimer.scheduledSelectedItem === selectedItem
-                && hasObjectSelection)
-            commitChangesTimer.scheduledSelectedItem.commitChanges()
-    }
-
-    Connections {
-        target: root.document
-        function onSelectedItemWrapperChanged() {
-            commitChangesTimer.stop()
-            commitChangesTimer.scheduledDocument = null
-            commitChangesTimer.scheduledSelectedItem = null
-        }
-    }
-
-    Connections {
-        target: root.tool
-        function onTypeChanged() {
-            root.flushScheduledSelectionCommit()
-            commitChangesTimer.stop()
-            commitChangesTimer.scheduledDocument = null
-            commitChangesTimer.scheduledSelectedItem = null
-        }
+    AnnotationOptions {
+        id: options
+        document: root.document
     }
 
     component ToolButton: TtToolButton {
         focusPolicy: root.focusPolicy
         display: root.displayMode
+    }
+
+    component Separator: QQC.ToolSeparator {
+        anchors.verticalCenter: parent.verticalCenter
+        height: QmlUtils.iconTextButtonHeight
+    }
+
+    // A round colour swatch that opens the inline picker for one colour.
+    component ColourButton: ToolButton {
+        id: colourButton
+        // 0 is the canvas background.
+        required property int option
+        required property color colour
+
+        anchors.verticalCenter: parent.verticalCenter
+        display: QQC.ToolButton.IconOnly
+        onClicked: root.openColourPopup(colourButton, option)
+
+        Rectangle {
+            id: swatch
+            anchors.centerIn: parent
+            width: Kirigami.Units.gridUnit
+            height: Kirigami.Units.gridUnit
+            radius: height / 2
+            color: colourButton.colour
+            border.color: Qt.alpha(colourButton.palette.windowText, 0.5)
+            border.width: 1
+
+            QQC.Label {
+                anchors.centerIn: parent
+                visible: swatch.color.a === 0
+                text: "∅"
+            }
+        }
+    }
+
+    component SpinBoxAlignment: Binding {
+        property: "horizontalAlignment"
+        value: Text.AlignRight
+        restoreMode: Binding.RestoreNone
+    }
+
+    function openColourPopup(button, option) {
+        colourPopup.option = option;
+        colourPopup.parent = button;
+        colourPopup.x = 0;
+        colourPopup.y = button.height;
+        colourPopup.open();
+    }
+
+    // D36 in the overlay: the same picker as the properties panel, no colour dialog.
+    QQC.Popup {
+        id: colourPopup
+        property int option: 0
+
+        focus: true
+        margins: Kirigami.Units.smallSpacing
+        padding: Kirigami.Units.smallSpacing
+        closePolicy: QQC.Popup.CloseOnEscape | QQC.Popup.CloseOnPressOutsideParent
+
+        contentItem: InlineColourPicker {
+            implicitWidth: Kirigami.Units.gridUnit * 12
+            enabled: colourPopup.option === 0 || options.canEditProperties
+            colour: colourPopup.option === 0
+                ? (root.document ? root.document.canvasBackground : "transparent")
+                : options.colour(colourPopup.option)
+            onColourEdited: (colour, final) => {
+                if (colourPopup.option !== 0) {
+                    options.setColour(colourPopup.option, colour, final ? true : null);
+                } else if (final && root.document) {
+                    // Every background change is its own undo step, so only the result counts.
+                    root.document.canvasBackground = colour;
+                }
+            }
+        }
     }
 
     Row {
@@ -89,392 +114,326 @@ Row {
             text: i18nc("@label:canvas background colour", "Canvas:")
         }
 
-        ToolButton {
-            anchors.verticalCenter: parent.verticalCenter
-            display: QQC.ToolButton.IconOnly
+        ColourButton {
+            option: 0
+            colour: root.document ? root.document.canvasBackground : "transparent"
             QQC.ToolTip.text: i18nc("@info:tooltip", "Canvas Color")
-
-            Rectangle {
-                id: canvasColorRect
-                anchors.centerIn: parent
-                width: Kirigami.Units.gridUnit
-                height: Kirigami.Units.gridUnit
-                radius: height / 2
-                color: root.document.canvasBackground
-                border.color: Qt.rgba(parent.palette.windowText.r,
-                                      parent.palette.windowText.g,
-                                      parent.palette.windowText.b, 0.5)
-                border.width: 1
-
-                QQC.Label {
-                    anchors.centerIn: parent
-                    visible: canvasColorRect.color.a === 0
-                    text: "∅"
-                }
-            }
-
-            onClicked: contextWindow.showCanvasColorDialog()
 
             MouseArea {
                 anchors.fill: parent
                 acceptedButtons: Qt.RightButton
                 cursorShape: Qt.PointingHandCursor
-                onClicked: root.document.canvasBackground =
-                    Qt.rgba(canvasColorRect.color.r,
-                            canvasColorRect.color.g,
-                            canvasColorRect.color.b, 0)
-            }
-        }
-    }
-
-    QQC.ToolSeparator {
-        anchors.verticalCenter: parent.verticalCenter
-        height: QmlUtils.iconTextButtonHeight
-    }
-
-    Loader { // stroke
-        id: strokeLoader
-        anchors.verticalCenter: parent.verticalCenter
-        visible: active
-        active: root.options & AnnotationTool.StrokeOption
-        sourceComponent: Row {
-            spacing: root.spacing
-
-            QQC.CheckBox {
-                anchors.verticalCenter: parent.verticalCenter
-                text: i18n("Stroke:")
-                checked: colorRect.color.a > 0
-                onToggled: {
-                    if (root.useSelectionOptions) {
-                        root.selectedItem.strokeColor.a = checked
-                        root.scheduleSelectionCommit()
-                    } else {
-                        root.tool.strokeColor.a = checked
-                    }
-                }
-            }
-
-            QQC.SpinBox {
-                id: spinBox
-                function setStrokeWidth() {
-                    if (root.useSelectionOptions && root.selectedItem.strokeWidth !== spinBox.value) {
-                        root.selectedItem.strokeWidth = spinBox.value
-                        root.scheduleSelectionCommit()
-                    } else if (!root.useSelectionOptions) {
-                        root.tool.strokeWidth = spinBox.value
-                    }
-                }
-                anchors.verticalCenter: parent.verticalCenter
-                from: fillLoader.active ? 0 : 1
-                to: 99
-                stepSize: 1
-                value: root.useSelectionOptions ? root.selectedItem.strokeWidth : root.tool.strokeWidth
-                textFromValue: (value, locale) => {
-                    // we don't use the locale here because the px suffix
-                    // needs to be treated as a translatable string, which
-                    // doesn't take into account the locale passed in here.
-                    // but it's going to be the application locale
-                    // which ki18n uses so it doesn't matter that much
-                    // unless someone decides to set the locale for a specific
-                    // part of spectacle in the future.
-                    return i18ncp("px: pixels", "%1px", "%1px", Math.round(value))
-                }
-                valueFromText: (text, locale) => {
-                    return Number.fromLocaleString(locale, text.replace(/\D/g,''))
-                }
-                QQC.ToolTip.text: i18n("Stroke Width")
-                QQC.ToolTip.visible: hovered
-                QQC.ToolTip.delay: Kirigami.Units.toolTipDelay
-                // not using onValueModified because of https://bugreports.qt.io/browse/QTBUG-91281
-                /* When we change the value of the control, we set the corresponding property in the
-                 * annotation tool or selected annotation (if we have a selected annotation).
-                 * If we have a selected annotation, we then restart a timer to commit the change as
-                 * a new undoable item.
-                 * We delay the call for doing the things above to prevent the property in the
-                 * selected annotation from being set to the control's value before the control's
-                 * value is set to the value from the selected annotation when changing selected
-                 * annotations.
-                 * If we don't do this, the property for a selected annotation can be unintentionally
-                 * set to the value from the previous selected action.
-                 * In the initial patch porting to Qt Quick, I originally used a Binding object with
-                 * `delayed: true`, but that actually didn't prevent the issue. For some reason,
-                 * using callLater in a signal handler did, so that's what I went with.
-                 */
-                onValueChanged: Qt.callLater(setStrokeWidth)
-                Binding {
-                    target: spinBox.contentItem
-                    property: "horizontalAlignment"
-                    value: Text.AlignRight
-                    restoreMode: Binding.RestoreNone
-                }
-                TextContextMenuConnection {
-                    target: spinBox.contentItem
-                }
-            }
-
-            ToolButton {
-                anchors.verticalCenter: parent.verticalCenter
-                display: QQC.ToolButton.IconOnly
-                QQC.ToolTip.text: i18n("Stroke Color")
-                Rectangle { // should we use some kind of image provider instead?
-                    id: colorRect
-                    anchors.centerIn: parent
-                    width: Kirigami.Units.gridUnit
-                    height: Kirigami.Units.gridUnit
-                    radius: height / 2
-                    color: root.useSelectionOptions ? root.selectedItem.strokeColor : root.tool.strokeColor
-                    border.color: Qt.rgba(parent.palette.windowText.r,
-                                          parent.palette.windowText.g,
-                                          parent.palette.windowText.b, 0.5)
-                    border.width: 1
-                }
                 onClicked: {
-                    contextWindow.showColorDialog(AnnotationTool.StrokeOption)
+                    const current = root.document.canvasBackground;
+                    root.document.canvasBackground = Qt.rgba(current.r, current.g, current.b, 0);
                 }
             }
         }
     }
 
-    QQC.ToolSeparator {
-        anchors.verticalCenter: parent.verticalCenter
-        visible: strokeLoader.visible && (root.options & ~AnnotationTool.StrokeOption) > AnnotationTool.StrokeOption
-        height: QmlUtils.iconTextButtonHeight
+    Separator {
+        visible: strokeRow.visible
     }
 
-    Loader { // fill
-        id: fillLoader
+    Row { // stroke; an eraser only has a width
+        id: strokeRow
         anchors.verticalCenter: parent.verticalCenter
-        visible: active
-        active: root.options & AnnotationTool.FillOption
-        sourceComponent: Row {
-            spacing: root.spacing
+        visible: options.hasStroke
+        enabled: options.canEditProperties
+        spacing: root.spacing
 
-            QQC.CheckBox {
-                anchors.verticalCenter: parent.verticalCenter
-                text: i18n("Fill:")
-                checked: colorRect.color.a > 0
-                onToggled: {
-                    if (root.useSelectionOptions) {
-                        root.selectedItem.fillColor.a = checked
-                        root.scheduleSelectionCommit()
-                    } else {
-                        root.tool.fillColor.a = checked
-                    }
-                }
+        QQC.CheckBox {
+            anchors.verticalCenter: parent.verticalCenter
+            visible: options.hasStrokeColour
+            text: i18n("Stroke:")
+            checked: options.strokeColour.a > 0
+            onToggled: options.setColourEnabled(AnnotationTool.StrokeOption, checked)
+        }
+
+        QQC.Label {
+            anchors.verticalCenter: parent.verticalCenter
+            visible: !options.hasStrokeColour
+            text: i18nc("@label:spinbox", "Width:")
+        }
+
+        QQC.SpinBox {
+            id: strokeWidthSpinBox
+            anchors.verticalCenter: parent.verticalCenter
+            editable: true
+            from: Math.min(options.hasFill ? 0 : 1, options.strokeWidth)
+            to: Math.max(99, options.strokeWidth)
+            stepSize: 1
+            value: options.strokeWidth
+            // We don't use the locale here because the px suffix is a translatable string; ki18n
+            // uses the application locale anyway.
+            textFromValue: (value, locale) => i18ncp("px: pixels", "%1px", "%1px", Math.round(value))
+            valueFromText: (text, locale) => Number.fromLocaleString(locale, text.replace(/\D/g, ''))
+            QQC.ToolTip.text: i18n("Stroke Width")
+            QQC.ToolTip.visible: hovered
+            QQC.ToolTip.delay: Kirigami.Units.toolTipDelay
+            // Only a user's change writes: showing another object's width never does.
+            onValueModified: options.setStrokeWidth(value, false)
+            SpinBoxAlignment {
+                target: strokeWidthSpinBox.contentItem
             }
+            TextContextMenuConnection {
+                target: strokeWidthSpinBox.contentItem
+            }
+        }
 
-            ToolButton {
-                anchors.verticalCenter: parent.verticalCenter
-                display: QQC.ToolButton.IconOnly
-                QQC.ToolTip.text: i18n("Fill Color")
-                Rectangle {
-                    id: colorRect
-                    anchors.centerIn: parent
-                    width: Kirigami.Units.gridUnit
-                    height: Kirigami.Units.gridUnit
-                    radius: height / 2
-                    color: root.useSelectionOptions ? root.selectedItem.fillColor : root.tool.fillColor
-                    border.color: Qt.rgba(parent.palette.windowText.r,
-                                          parent.palette.windowText.g,
-                                          parent.palette.windowText.b, 0.5)
-                    border.width: 1
-                }
-                onClicked: {
-                    contextWindow.showColorDialog(AnnotationTool.FillOption)
-                }
+        ColourButton {
+            visible: options.hasStrokeColour
+            option: AnnotationTool.StrokeOption
+            colour: options.strokeColour
+            QQC.ToolTip.text: i18n("Stroke Color")
+        }
+    }
+
+    Separator {
+        visible: fillRow.visible
+    }
+
+    Row { // fill
+        id: fillRow
+        anchors.verticalCenter: parent.verticalCenter
+        visible: options.hasFill
+        enabled: options.canEditProperties
+        spacing: root.spacing
+
+        QQC.CheckBox {
+            anchors.verticalCenter: parent.verticalCenter
+            text: i18n("Fill:")
+            checked: options.fillColour.a > 0
+            onToggled: options.setColourEnabled(AnnotationTool.FillOption, checked)
+        }
+
+        ColourButton {
+            option: AnnotationTool.FillOption
+            colour: options.fillColour
+            QQC.ToolTip.text: i18n("Fill Color")
+        }
+    }
+
+    Separator {
+        visible: strengthRow.visible
+    }
+
+    Row { // strength
+        id: strengthRow
+        anchors.verticalCenter: parent.verticalCenter
+        visible: options.hasStrength
+        enabled: options.canEditProperties
+        spacing: root.spacing
+
+        QQC.Label {
+            width: contextWindow.dprRound(implicitWidth)
+            anchors.verticalCenter: parent.verticalCenter
+            text: i18nc("@label:slider strength of effect", "Strength:")
+        }
+
+        QQC.Slider {
+            anchors.verticalCenter: parent.verticalCenter
+            height: QmlUtils.iconTextButtonHeight
+            from: 0
+            to: 1
+            value: options.strength
+            QQC.ToolTip.text: i18nc("@info:tooltip", "The strength of the effect.")
+            QQC.ToolTip.visible: hovered
+            QQC.ToolTip.delay: Kirigami.Units.toolTipDelay
+            onMoved: options.setStrength(value, pressed ? null : false)
+            onPressedChanged: if (!pressed) options.setStrength(value, true)
+        }
+    }
+
+    Separator {
+        visible: fontRow.visible
+    }
+
+    Row { // font
+        id: fontRow
+        anchors.verticalCenter: parent.verticalCenter
+        visible: options.hasFont
+        enabled: options.canEditProperties
+        spacing: root.spacing
+
+        QQC.Label {
+            width: contextWindow.dprRound(implicitWidth)
+            anchors.verticalCenter: parent.verticalCenter
+            text: i18n("Font:")
+        }
+
+        QQC.ComboBox {
+            anchors.verticalCenter: parent.verticalCenter
+            focusPolicy: root.focusPolicy
+            model: options.hasFont ? Qt.fontFamilies() : []
+            currentIndex: model.length > 0 ? model.indexOf(options.font.family) : -1
+            displayText: options.font.family
+            QQC.ToolTip.text: i18nc("@info:tooltip", "Font")
+            QQC.ToolTip.visible: hovered
+            QQC.ToolTip.delay: Kirigami.Units.toolTipDelay
+            onActivated: (index) => options.setFontFamily(textAt(index))
+        }
+
+        QQC.SpinBox {
+            id: fontSizeSpinBox
+            anchors.verticalCenter: parent.verticalCenter
+            editable: true
+            from: 1
+            to: Math.max(999, Math.round(options.font.pointSize))
+            value: Math.round(options.font.pointSize)
+            textFromValue: (value, locale) => i18ncp("pt: points", "%1pt", "%1pts", value)
+            valueFromText: (text, locale) => Number.fromLocaleString(locale, text.replace(/\D/g, ''))
+            QQC.ToolTip.text: i18nc("@info:tooltip", "Font Size")
+            QQC.ToolTip.visible: hovered
+            QQC.ToolTip.delay: Kirigami.Units.toolTipDelay
+            onValueModified: options.setFontPointSize(value, false)
+            SpinBoxAlignment {
+                target: fontSizeSpinBox.contentItem
+            }
+            TextContextMenuConnection {
+                target: fontSizeSpinBox.contentItem
+            }
+        }
+
+        ToolButton {
+            anchors.verticalCenter: parent.verticalCenter
+            display: QQC.ToolButton.IconOnly
+            checkable: true
+            checked: options.font.bold
+            icon.name: "format-text-bold"
+            text: i18nc("@action:button", "Bold")
+            onToggled: options.setFontBold(checked)
+        }
+
+        ToolButton {
+            anchors.verticalCenter: parent.verticalCenter
+            display: QQC.ToolButton.IconOnly
+            checkable: true
+            checked: options.font.italic
+            icon.name: "format-text-italic"
+            text: i18nc("@action:button", "Italic")
+            onToggled: options.setFontItalic(checked)
+        }
+
+        ColourButton {
+            option: AnnotationTool.FontOption
+            colour: options.fontColour
+            QQC.ToolTip.text: i18n("Font Color")
+        }
+    }
+
+    Separator {
+        visible: orientationRow.visible
+    }
+
+    Row { // text orientation (D35)
+        id: orientationRow
+        anchors.verticalCenter: parent.verticalCenter
+        visible: options.hasTextOrientation
+        enabled: options.canEditProperties
+        spacing: 0
+
+        ToolButton {
+            anchors.verticalCenter: parent.verticalCenter
+            display: QQC.ToolButton.IconOnly
+            checkable: true
+            autoExclusive: true
+            checked: options.textOrientation === AnnotationTool.HorizontalText
+            icon.name: "format-text-direction-horizontal"
+            text: i18nc("@option:radio text orientation", "Horizontal Text")
+            onClicked: options.setTextOrientation(AnnotationTool.HorizontalText)
+        }
+
+        ToolButton {
+            anchors.verticalCenter: parent.verticalCenter
+            display: QQC.ToolButton.IconOnly
+            checkable: true
+            autoExclusive: true
+            checked: options.textOrientation === AnnotationTool.VerticalText
+            icon.name: "format-text-direction-vertical"
+            text: i18nc("@option:radio text orientation", "Vertical Text")
+            onClicked: options.setTextOrientation(AnnotationTool.VerticalText)
+        }
+    }
+
+    Separator {
+        visible: numberRow.visible
+    }
+
+    Row { // number
+        id: numberRow
+        anchors.verticalCenter: parent.verticalCenter
+        visible: options.hasNumber
+        enabled: options.canEditProperties
+        spacing: root.spacing
+
+        QQC.Label {
+            width: contextWindow.dprRound(implicitWidth)
+            anchors.verticalCenter: parent.verticalCenter
+            text: i18n("Number:")
+        }
+
+        QQC.SpinBox {
+            id: numberSpinBox
+            anchors.verticalCenter: parent.verticalCenter
+            editable: true
+            from: Math.min(-99, options.number)
+            to: Math.max(99999, options.number)
+            stepSize: 1
+            value: options.number
+            QQC.ToolTip.text: i18n("Number for number annotations")
+            QQC.ToolTip.visible: hovered
+            QQC.ToolTip.delay: Kirigami.Units.toolTipDelay
+            onValueModified: options.setNumber(value, false)
+            SpinBoxAlignment {
+                target: numberSpinBox.contentItem
+            }
+            TextContextMenuConnection {
+                target: numberSpinBox.contentItem
             }
         }
     }
 
-    QQC.ToolSeparator {
-        anchors.verticalCenter: parent.verticalCenter
-        visible: fillLoader.visible && (root.options & ~AnnotationTool.FillOption) > AnnotationTool.FillOption
-        height: QmlUtils.iconTextButtonHeight
-    }
-
-    Loader { // strength
-        id: strengthLoader
-        anchors.verticalCenter: parent.verticalCenter
-        visible: active
-        active: root.options & AnnotationTool.StrengthOption
-        sourceComponent: Row {
-            spacing: root.spacing
-            leftPadding: spacing
-            rightPadding: spacing
-
-            QQC.Label {
-                width: dprRound(implicitWidth)
-                anchors.verticalCenter: parent.verticalCenter
-                text: i18nc("@label:slider strength of effect", "Strength:")
-            }
-
-            QQC.Slider {
-                id: slider
-                readonly property real strength: root.useSelectionOptions ? root.selectedItem.strength : root.tool.strength
-                anchors.verticalCenter: parent.verticalCenter
-                function setStrength() {
-                    if (root.useSelectionOptions && root.selectedItem.strength !== slider.value) {
-                        root.selectedItem.strength = slider.value
-                        root.scheduleSelectionCommit()
-                    } else if (!root.useSelectionOptions) {
-                        root.tool.strength = slider.value
-                    }
-                }
-                height: QmlUtils.iconTextButtonHeight
-                from: 0
-                to: 1
-                value: strength
-                QQC.ToolTip.text: i18nc("@info:tooltip", "The strength of the effect.")
-                QQC.ToolTip.visible: hovered
-                QQC.ToolTip.delay: Kirigami.Units.toolTipDelay
-                onMoved: setStrength()
-            }
-        }
-    }
-
-    QQC.ToolSeparator {
-        anchors.verticalCenter: parent.verticalCenter
-        visible: strengthLoader.visible && (root.options & ~AnnotationTool.StrengthOption) > AnnotationTool.StrengthOption
-        height: QmlUtils.iconTextButtonHeight
-    }
-
-    Loader { // font
-        id: fontLoader
-        anchors.verticalCenter: parent.verticalCenter
-        visible: active
-        active: root.options & AnnotationTool.FontOption
-        sourceComponent: Row {
-            spacing: root.spacing
-
-            QQC.Label {
-                leftPadding: root.mirrored ? 0 : parent.spacing
-                rightPadding: root.mirrored ? parent.spacing : 0
-                width: contextWindow.dprRound(implicitWidth)
-                anchors.verticalCenter: parent.verticalCenter
-                text: i18n("Font:")
-            }
-
-            ToolButton {
-                anchors.verticalCenter: parent.verticalCenter
-                implicitWidth: contextWindow.dprRound(implicitContentWidth)
-                display: QQC.ToolButton.TextOnly
-                contentItem: QQC.Label {
-                    readonly property font currentFont: root.useSelectionOptions ? root.selectedItem.font : root.tool.font
-                    leftPadding: Kirigami.Units.mediumSpacing
-                    rightPadding: leftPadding
-                    font.family: currentFont.family
-                    font.styleName: currentFont.styleName
-                    text: font.styleName !== "" ?
-                        i18ncp("%2 font family, %3 font style name, %1 font point size", "%2 %3 %1pt", "%2 %3 %1pts", currentFont.pointSize, font.family, font.styleName) :
-                        i18ncp("%2 font family %1 font point size", "%2 %1pt", "%2 %1pts", currentFont.pointSize, font.family)
-                    elide: Text.ElideNone
-                    wrapMode: Text.NoWrap
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
-                }
-                onClicked: contextWindow.showFontDialog()
-            }
-
-            ToolButton {
-                anchors.verticalCenter: parent.verticalCenter
-                display: QQC.ToolButton.IconOnly
-                QQC.ToolTip.text: i18n("Font Color")
-                Rectangle {
-                    id: colorRect
-                    anchors.centerIn: parent
-                    width: Kirigami.Units.gridUnit
-                    height: Kirigami.Units.gridUnit
-                    radius: height / 2
-                    color: root.useSelectionOptions ? root.selectedItem.fontColor : root.tool.fontColor
-                    border.color: Qt.rgba(parent.palette.windowText.r,
-                                          parent.palette.windowText.g,
-                                          parent.palette.windowText.b, 0.5)
-                    border.width: 1
-                }
-                onClicked: {
-                    contextWindow.showColorDialog(AnnotationTool.FontOption)
-                }
-            }
-        }
-    }
-
-    QQC.ToolSeparator {
-        anchors.verticalCenter: parent.verticalCenter
-        visible: fontLoader.visible && (root.options & ~AnnotationTool.FontOption) > AnnotationTool.FontOption
-        height: QmlUtils.iconTextButtonHeight
-    }
-
-    Loader { // stroke
-        id: numberLoader
-        anchors.verticalCenter: parent.verticalCenter
-        visible: active
-        active: root.options & AnnotationTool.NumberOption
-        sourceComponent: Row {
-            spacing: root.spacing
-
-            QQC.Label {
-                leftPadding: root.mirrored ? 0 : parent.spacing
-                rightPadding: root.mirrored ? parent.spacing : 0
-                width: contextWindow.dprRound(implicitWidth)
-                anchors.verticalCenter: parent.verticalCenter
-                text: i18n("Number:")
-            }
-
-            QQC.SpinBox {
-                id: spinBox
-                readonly property int number: root.useSelectionOptions ? root.selectedItem.number : root.tool.number
-                anchors.verticalCenter: parent.verticalCenter
-                function setNumber() {
-                    if (root.useSelectionOptions && root.selectedItem.number !== spinBox.value) {
-                        root.selectedItem.number = spinBox.value
-                        root.scheduleSelectionCommit()
-                    } else if (!root.useSelectionOptions) {
-                        root.tool.number = spinBox.value
-                    }
-                }
-                from: -99
-                to: Math.max(999, number + 1)
-                stepSize: 1
-                value: number
-                QQC.ToolTip.text: i18n("Number for number annotations")
-                QQC.ToolTip.visible: hovered
-                QQC.ToolTip.delay: Kirigami.Units.toolTipDelay
-                // not using onValueModified because of https://bugreports.qt.io/browse/QTBUG-91281
-                onValueChanged: Qt.callLater(setNumber)
-                Binding {
-                    target: spinBox.contentItem
-                    property: "horizontalAlignment"
-                    value: Text.AlignRight
-                    restoreMode: Binding.RestoreNone
-                }
-                TextContextMenuConnection {
-                    target: spinBox.contentItem
-                }
-            }
-        }
-    }
-
-    QQC.ToolSeparator {
-        anchors.verticalCenter: parent.verticalCenter
-        visible: numberLoader.visible && (root.options & ~AnnotationTool.NumberOption) > AnnotationTool.NumberOption
-        height: QmlUtils.iconTextButtonHeight
+    Separator {
+        visible: shadowCheckBox.visible
     }
 
     QQC.CheckBox {
         id: shadowCheckBox
         anchors.verticalCenter: parent.verticalCenter
-        visible: root.options & AnnotationTool.ShadowOption
+        visible: options.hasShadow
+        enabled: options.canEditProperties
         text: i18n("Shadow")
-        checked: root.useSelectionOptions ? root.selectedItem.shadow : root.tool.shadow
-        onToggled: {
-            if (root.useSelectionOptions) {
-                if (root.selectedItem.shadow !== checked) {
-                    root.selectedItem.shadow = checked
-                    root.scheduleSelectionCommit()
-                }
-            } else {
-                root.tool.shadow = checked
-            }
-        }
+        checked: options.shadow
+        onToggled: options.setShadow(checked)
+    }
+
+    Separator {
+        visible: strokeLayersCheckBox.visible
+    }
+
+    QQC.CheckBox {
+        id: strokeLayersCheckBox
+        anchors.verticalCenter: parent.verticalCenter
+        visible: options.hasStrokeLayers
+        text: i18nc("@option:check", "Each stroke as its own layer")
+        checked: options.strokesAsLayers
+        onToggled: options.setStrokesAsLayers(checked)
+    }
+
+    Separator {
+        visible: transformButton.visible
+    }
+
+    ToolButton {
+        id: transformButton
+        anchors.verticalCenter: parent.verticalCenter
+        visible: options.hasSelection || options.transformActive
+        enabled: options.canTransform
+        icon.name: options.transformActive ? "dialog-ok-apply" : "transform-scale"
+        text: options.transformActive
+            ? i18nc("@action:button", "Finish Transform")
+            : i18nc("@action:button", "Transform")
+        onClicked: options.toggleTransform()
     }
 }

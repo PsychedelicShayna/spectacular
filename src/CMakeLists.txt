@@ -158,6 +158,7 @@ qt_target_qml_sources(spectacular
     QML_FILES
     Gui/AcceptAction.qml
     Gui/AnimatedLoader.qml
+    Gui/AnnotationOptions.qml
     Gui/AnnotationEditor.qml
     Gui/AnnotationOptionsToolBarContents.qml
     Gui/AnnotationsToolBarContents.qml
@@ -184,6 +185,7 @@ qt_target_qml_sources(spectacular
     Gui/HistoryView.qml
     Gui/InlineMessageList.qml
     Gui/Magnifier.qml
+    Gui/InlineColourPicker.qml
     Gui/NewScreenshotToolButton.qml
     Gui/OcrAction.qml
     Gui/OptionsMenuButton.qml

@@ -5,6 +5,7 @@
 import QtQuick
 import QtQuick.Controls as QQC2
 import org.kde.kirigami as Kirigami
+import io.github.psychedelicshayna.spectacular
 
 Item {
     id: root
@@ -23,6 +24,10 @@ Item {
         popup.open()
     }
 
+    AnnotationOptions.Palette {
+        id: colourPalette
+    }
+
     QQC2.Popup {
         id: popup
 
@@ -36,11 +41,7 @@ Item {
         background: Item {}
 
         Repeater {
-            model: [
-                "#ef4444", "#f97316", "#facc15", "#22c55e",
-                "#06b6d4", "#3b82f6", "#8b5cf6", "#ec4899",
-                "#ffffff", "#000000"
-            ]
+            model: colourPalette.presets
 
             delegate: Rectangle {
                 required property color modelData
@@ -56,7 +57,7 @@ Item {
                 y: popup.height / 2 + Math.sin(angle) * orbit - height / 2
                 color: modelData
                 border.width: mouseArea.containsMouse ? 3 : 1
-                border.color: modelData === "#000000" ? "#ffffff" : "#202020"
+                border.color: colourPalette.contrastColour(modelData)
 
                 MouseArea {
                     id: mouseArea
