@@ -4,7 +4,7 @@
 # and installed locally, so the version is derived from the committed git state.
 
 pkgname=spectacular-local
-pkgver=6.7.80.r3321.g11c8f75543d4
+pkgver=6.7.80.r3326.g1eae1c22386f
 pkgrel=1
 pkgdesc='Spectacular screenshot and annotation utility (local committed fork)'
 arch=('x86_64')
