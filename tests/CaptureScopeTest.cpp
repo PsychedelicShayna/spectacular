@@ -19,6 +19,7 @@ private Q_SLOTS:
     void allScreensLoopsBackToWindow();
     void monitorToWindowOnAnotherMonitor();
     void missingWindowFallsBackToMonitor();
+    void sharedEdgesBelongToTheNextScreen();
 };
 
 void CaptureScopeTest::topmostFrozenWindowWins()
@@ -143,6 +144,23 @@ void CaptureScopeTest::missingWindowFallsBackToMonitor()
     QVERIFY(result.available);
     QCOMPARE(result.scope, CaptureScopeKind::Monitor);
     QCOMPARE(result.rect, QRectF(100, 0, 100, 100));
+}
+
+void CaptureScopeTest::sharedEdgesBelongToTheNextScreen()
+{
+    FrozenCaptureState state;
+    state.monitors = {{0, 0, 100, 100}, {100, 0, 100, 100}, {0, 100, 100, 100}};
+    const QRectF screens(0, 0, 200, 200);
+    const auto right = resolveCaptureScope(CaptureScopeKind::Monitor, {100, 50}, state.monitors[0], screens, state);
+    QCOMPARE(right.scope, CaptureScopeKind::Monitor);
+    QCOMPARE(right.rect, state.monitors[1]);
+    const auto below = resolveCaptureScope(CaptureScopeKind::Monitor, {50, 100}, state.monitors[0], screens, state);
+    QCOMPARE(below.rect, state.monitors[2]);
+
+    state.windows = {{1, 0, state.monitors[0], {}, true}, {2, 0, state.monitors[1], {}, true}};
+    const auto window = resolveCaptureScope(CaptureScopeKind::Window, {100, 50}, state.monitors[0], screens, state);
+    QCOMPARE(window.scope, CaptureScopeKind::Window);
+    QCOMPARE(window.rect, state.monitors[1]);
 }
 
 QTEST_MAIN(CaptureScopeTest)
