@@ -40,6 +40,9 @@ EmptyPage {
 
     signal imageInsertRequested(url url, point center)
 
+    // The viewport size the current position was made for, so a resize can keep the centre.
+    property size shownViewportSize: Qt.size(0, 0)
+
     function clampContentX(x) {
         return Math.max(-flickable.leftMargin, Math.min(x, flickable.contentWidth - flickable.width + flickable.rightMargin));
     }
@@ -69,19 +72,40 @@ EmptyPage {
         }
         viewStateRestorePending = false;
         restoringViewState = true;
+        viewSession = null;
         const remembered = session.zoom > 0;
         annotationEditor.scale = remembered ? Math.max(minZoom, Math.min(session.zoom, maxZoom)) : fitZoom;
-        if (remembered) {
-            flickable.contentX = clampContentX(session.viewportPosition.x);
-            flickable.contentY = clampContentY(session.viewportPosition.y);
-        } else {
-            flickable.contentX = -(flickable.width - flickable.contentWidth) / 2;
-            flickable.contentY = -(flickable.height - flickable.contentHeight) / 2;
-        }
-        shownCanvasOrigin = Qt.point(canvasRect.x, canvasRect.y);
-        viewSession = session;
-        restoringViewState = false;
-        writeViewState();
+        // The margins follow the new content size only after this frame's bindings settle, and
+        // the Flickable snaps an offset outside its old bounds; position once they have.
+        Qt.callLater(() => {
+            if (SpectacleCore.currentSession !== session || session.document !== annotationEditor.document) {
+                restoringViewState = false;
+                return;
+            }
+            if (remembered) {
+                flickable.contentX = clampContentX(session.viewportPosition.x);
+                flickable.contentY = clampContentY(session.viewportPosition.y);
+            } else {
+                flickable.contentX = -(flickable.width - flickable.contentWidth) / 2;
+                flickable.contentY = -(flickable.height - flickable.contentHeight) / 2;
+            }
+            shownCanvasOrigin = Qt.point(canvasRect.x, canvasRect.y);
+            shownViewportSize = Qt.size(flickable.width, flickable.height);
+            viewSession = session;
+            restoringViewState = false;
+            writeViewState();
+        });
+    }
+
+    // A resized viewport keeps the canvas point at its centre where it was.
+    function keepCentreOnResize() {
+        if (!viewSession || restoringViewState)
+            return;
+        const dx = (flickable.width - shownViewportSize.width) / 2;
+        const dy = (flickable.height - shownViewportSize.height) / 2;
+        shownViewportSize = Qt.size(flickable.width, flickable.height);
+        flickable.contentX = clampContentX(flickable.contentX - dx);
+        flickable.contentY = clampContentY(flickable.contentY - dy);
     }
 
     function visibleDocumentCenter() {
@@ -222,6 +246,8 @@ EmptyPage {
         bottomMargin: topMargin
         onContentXChanged: root.writeViewState()
         onContentYChanged: root.writeViewState()
+        onWidthChanged: root.keepCentreOnResize()
+        onHeightChanged: root.keepCentreOnResize()
 
         Kirigami.WheelHandler {
             target: flickable

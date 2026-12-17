@@ -394,6 +394,8 @@ QQC.Pane {
                     visible: !options.hasProperties && !options.hasStrokeLayers
                         && !options.multipleSelection
                     text: {
+                        if (options.showsImageObject)
+                            return i18nc("@info", "Images have no style to edit. Use Transform to resize or rotate them.");
                         if (options.hasSelection)
                             return i18nc("@info", "Raster layers have no editable properties");
                         if (options.toolType === AnnotationTool.SelectTool)

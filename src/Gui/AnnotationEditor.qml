@@ -124,7 +124,10 @@ AnnotationViewport {
 
         parent: QQC.Overlay.overlay
         anchors.centerIn: parent
-        width: Math.min(Kirigami.Units.gridUnit * 20, parent ? parent.width - Kirigami.Units.largeSpacing * 2 : Kirigami.Units.gridUnit * 20)
+        // A width bound to the overlay while closed makes the style's implicit size loop;
+        // fit it to the window once, each time the question opens.
+        width: Kirigami.Units.gridUnit * 20
+        onAboutToShow: width = Math.min(Kirigami.Units.gridUnit * 20, parent.width - Kirigami.Units.largeSpacing * 2)
         modal: true
         focus: true
         closePolicy: QQC.Popup.CloseOnEscape
