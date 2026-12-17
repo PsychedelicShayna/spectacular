@@ -1159,6 +1159,16 @@ QImage SpectacleCore::loadLocalImage(const QUrl &url, QString *error)
     if (image.isNull() && error) {
         *error = i18nc("@info", "Could not open the selected image: %1", reader.errorString());
     }
+    // Text chunks in a file on disk are not capture metadata: they must not name exports or scale them.
+    for (const auto &key : {ImageMetaData::Keys::windowTitle,
+                            ImageMetaData::Keys::screen,
+                            ImageMetaData::Keys::logicalX,
+                            ImageMetaData::Keys::logicalY,
+                            ImageMetaData::Keys::subGeometryList}) {
+        if (!image.text(key).isEmpty()) {
+            image.setText(key, {});
+        }
+    }
     return image;
 }
 
@@ -1376,7 +1386,9 @@ void SpectacleCore::acceptCapture(std::unique_ptr<AnnotationDocument> document, 
     const bool terminal =
         actions.testFlag(ExportManager::UserAction) && actions.testAnyFlags(ExportManager::AnyAction) && !actions.testFlag(ExportManager::SaveAs);
     if (terminal) {
-        const ExportManager::ExportTarget target{CaptureMetadata::render(*document, metadata), timestamp};
+        const ExportManager::ExportTarget target{CaptureMetadata::render(*document, metadata), timestamp, nullptr, 0, [core = QPointer(this)](const QUrl &url) {
+                                                     return core && core->saveDestinationAllowed(url, nullptr);
+                                                 }};
         m_terminalCaptureExport = true;
         m_terminalSaveFailed = false;
         m_terminalCaptureError.clear();
@@ -1391,7 +1403,6 @@ void SpectacleCore::acceptCapture(std::unique_ptr<AnnotationDocument> document, 
             }
             // The closing overlay still binds to this document until its deferred deletion.
             document.release()->deleteLater();
-            Q_EMIT currentSessionChanged();
             return;
         }
         // The file could not be written: keep the capture as an unsaved tab rather than lose it.
