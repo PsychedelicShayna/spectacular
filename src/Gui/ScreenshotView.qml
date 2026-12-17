@@ -97,23 +97,26 @@ EmptyPage {
         annotationEditor.scale = remembered ? Math.max(minZoom, Math.min(session.zoom, maxZoom)) : fitZoom;
         // The margins follow the new content size only after this frame's bindings settle, and
         // the Flickable snaps an offset outside its old bounds; position once they have.
-        Qt.callLater(() => {
-            if (SpectacleCore.currentSession !== session || session.document !== annotationEditor.document) {
-                restoringViewState = false;
-                return;
-            }
-            if (remembered) {
-                showCentre(session.viewportPosition);
-            } else {
-                flickable.contentX = -(flickable.width - flickable.contentWidth) / 2;
-                flickable.contentY = -(flickable.height - flickable.contentHeight) / 2;
-            }
-            shownCanvasOrigin = Qt.point(canvasRect.x, canvasRect.y);
-            shownViewportSize = Qt.size(flickable.width, flickable.height);
-            viewSession = session;
+        // A method of this view, unlike a closure, is dropped if the view is destroyed first.
+        Qt.callLater(root.finishRestore, session, remembered);
+    }
+
+    function finishRestore(session, remembered) {
+        if (SpectacleCore.currentSession !== session || session.document !== annotationEditor.document) {
             restoringViewState = false;
-            writeViewState();
-        });
+            return;
+        }
+        if (remembered) {
+            showCentre(session.viewportPosition);
+        } else {
+            flickable.contentX = -(flickable.width - flickable.contentWidth) / 2;
+            flickable.contentY = -(flickable.height - flickable.contentHeight) / 2;
+        }
+        shownCanvasOrigin = Qt.point(canvasRect.x, canvasRect.y);
+        shownViewportSize = Qt.size(flickable.width, flickable.height);
+        viewSession = session;
+        restoringViewState = false;
+        writeViewState();
     }
 
     // A resized viewport keeps the canvas point at its centre in place. The Flickable adjusts
@@ -122,17 +125,19 @@ EmptyPage {
         if (!viewSession || restoringViewState || resizePending)
             return;
         resizePending = true;
-        Qt.callLater(() => {
-            if (!viewSession || viewSession.document !== annotationEditor.document) {
-                resizePending = false;
-                return;
-            }
-            shownViewportSize = Qt.size(flickable.width, flickable.height);
-            // Still pending while both offsets move, so neither write saves a half-moved view.
-            showCentre(viewSession.viewportPosition);
+        Qt.callLater(root.finishResize);
+    }
+
+    function finishResize() {
+        if (!viewSession || viewSession.document !== annotationEditor.document) {
             resizePending = false;
-            writeViewState();
-        });
+            return;
+        }
+        shownViewportSize = Qt.size(flickable.width, flickable.height);
+        // Still pending while both offsets move, so neither write saves a half-moved view.
+        showCentre(viewSession.viewportPosition);
+        resizePending = false;
+        writeViewState();
     }
 
     function visibleDocumentCenter() {
