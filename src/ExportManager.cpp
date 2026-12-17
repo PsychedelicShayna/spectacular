@@ -263,24 +263,28 @@ inline static void removePlaceholderAndSeparators(const QString &placeholder, QS
 static QString numberingPattern(const QString &segment, bool timestampValid)
 {
     static const QRegularExpression tokenRE(u"<([^<>/]+)>"_s);
-    static const QStringList numericTokens{u"d"_s,
-                                           u"dd"_s,
-                                           u"M"_s,
-                                           u"MM"_s,
-                                           u"yy"_s,
-                                           u"yyyy"_s,
-                                           u"H"_s,
-                                           u"HH"_s,
-                                           u"h"_s,
-                                           u"hh"_s,
-                                           u"m"_s,
-                                           u"mm"_s,
-                                           u"s"_s,
-                                           u"ss"_s,
-                                           u"z"_s,
-                                           u"zz"_s,
-                                           u"zzz"_s,
-                                           u"UnixTime"_s};
+    // Digits each numeric token can produce. Fixed widths keep a neighbouring counter from absorbing
+    // date digits: with <yyyy><#>, "20262113" must read as year 2026, counter 2113.
+    static const QHash<QString, QString> numericTokens{
+        {u"d"_s, u"\\d{1,2}"_s},
+        {u"dd"_s, u"\\d{2}"_s},
+        {u"M"_s, u"\\d{1,2}"_s},
+        {u"MM"_s, u"\\d{2}"_s},
+        {u"yy"_s, u"\\d{2}"_s},
+        {u"yyyy"_s, u"\\d{4}"_s},
+        {u"H"_s, u"\\d{1,2}"_s},
+        {u"HH"_s, u"\\d{2}"_s},
+        {u"h"_s, u"\\d{1,2}"_s},
+        {u"hh"_s, u"\\d{2}"_s},
+        {u"m"_s, u"\\d{1,2}"_s},
+        {u"mm"_s, u"\\d{2}"_s},
+        {u"s"_s, u"\\d{1,2}"_s},
+        {u"ss"_s, u"\\d{2}"_s},
+        {u"z"_s, u"\\d{1,3}"_s},
+        {u"zz"_s, u"\\d{1,3}"_s}, // same as <z> in Qt 6
+        {u"zzz"_s, u"\\d{3}"_s},
+        {u"UnixTime"_s, u"\\d+"_s},
+    };
     QString pattern;
     bool haveCounter = false;
     qsizetype position = 0;
@@ -303,7 +307,7 @@ static QString numberingPattern(const QString &segment, bool timestampValid)
             pattern += (haveCounter ? u"\\d{%1,}"_s : u"(\\d{%1,})"_s).arg(key.size());
             haveCounter = true;
         } else {
-            pattern += numericTokens.contains(key) ? u"\\d+"_s : u".+?"_s;
+            pattern += numericTokens.value(key, u".+?"_s);
         }
     }
     pattern += QRegularExpression::escape(segment.mid(position));
@@ -528,6 +532,7 @@ static QImage exportedImage(const QImage &image)
     pixels.setDotsPerMeterX(scaled.dotsPerMeterX());
     pixels.setDotsPerMeterY(scaled.dotsPerMeterY());
     pixels.setDevicePixelRatio(scaled.devicePixelRatio());
+    pixels.setColorSpace(scaled.colorSpace());
     return pixels.copy();
 }
 

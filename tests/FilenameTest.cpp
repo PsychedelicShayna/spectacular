@@ -144,6 +144,10 @@ void FilenameTest::testNumberingAcrossDates_data()
     QTest::newRow("title before counter, title present") << u"Editor_2113.png"_s << u"<title>_<#>"_s << u"Editor"_s << u"Editor_2114"_s;
     QTest::newRow("title before counter, title absent") << u"2113.png"_s << u"<title>_<#>"_s << QString() << u"2114"_s;
     QTest::newRow("month names and padding") << u"0041_Mar_x.png"_s << u"<####>_<MMM>_x"_s << QString() << u"0042_"_s;
+    QTest::newRow("counter right after a compact date") << u"20252113.png"_s << u"<yyyy><#>"_s << QString() << u"20262114"_s;
+    QTest::newRow("counter right before a compact date") << u"21132025.png"_s << u"<#><yyyy>"_s << QString() << u"21142026"_s;
+    QTest::newRow("counter between date and time") << u"20251201211310.png"_s << u"<yyyy><MM><dd><#><HH>"_s << QString() << u"202612172114"_s;
+    QTest::newRow("counter before short milliseconds") << u"2113_1.png"_s << u"<#>_<zz>"_s << QString() << u"2114_"_s;
 }
 
 void FilenameTest::testNumberingAcrossDates()

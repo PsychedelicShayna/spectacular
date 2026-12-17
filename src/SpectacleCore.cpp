@@ -139,6 +139,8 @@ SpectacleCore::SpectacleCore(QObject *parent)
     // then, and the process hangs on exit while still owning the D-Bus name.
     connect(qApp, &QCoreApplication::aboutToQuit, this, [this] {
         deleteWindows();
+        // Windows are deleted later; their QML contexts must go before the engine does.
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
         m_engine.reset();
     });
     // History problems (a file that cannot be trashed, an unwritable index) are inline, never modal.
@@ -156,13 +158,21 @@ SpectacleCore::SpectacleCore(QObject *parent)
     });
     connect(historyModel, &HistoryModel::copyImageRequested, this, [this](const QString &id) {
         if (const auto record = m_historyStore->findById(id)) {
-            ExportManager::instance()->exportImage(historyTarget(*record), ExportManager::CopyImage | ExportManager::UserAction);
+            // historyTarget() reports a file it cannot read; there is nothing to copy then.
+            if (const auto target = historyTarget(*record); !target.image.isNull()) {
+                ExportManager::instance()->exportImage(target, ExportManager::CopyImage | ExportManager::UserAction);
+            }
         }
     });
     connect(historyModel, &HistoryModel::copyPathRequested, this, [this](const QString &id) {
-        if (const auto record = m_historyStore->findById(id)) {
-            ExportManager::instance()->exportImage(historyTarget(*record), ExportManager::CopyPath | ExportManager::UserAction);
+        const auto record = m_historyStore->findById(id);
+        if (!record || !QFileInfo(record->url.toLocalFile()).isFile()) {
+            InlineMessageModel::instance()->push(InlineMessageModel::Error, i18nc("@info", "The selected history image is unavailable."));
+            return;
         }
+        auto data = new QMimeData();
+        data->setText(record->url.toLocalFile());
+        QApplication::clipboard()->setMimeData(data, QClipboard::Clipboard);
     });
     connect(historyModel, &HistoryModel::showInFolderRequested, this, [this](const QString &id) {
         if (const auto record = m_historyStore->findById(id)) {
@@ -1437,9 +1447,11 @@ void SpectacleCore::acceptCapture(std::unique_ptr<AnnotationDocument> document, 
 #endif
             return;
         }
-        // The file could not be written: keep the capture as an unsaved tab rather than lose it.
+        // The file could not be written: keep the capture as an unsaved tab rather than lose it,
+        // whatever mode the process started in, since nothing else holds the image.
         exportActions = {};
-        m_returnToViewer = m_startMode == StartMode::Gui;
+        m_startMode = StartMode::Gui;
+        m_returnToViewer = true;
     }
 
     const bool userAction = exportActions.testFlag(ExportManager::UserAction);
@@ -1454,14 +1466,14 @@ void SpectacleCore::acceptCapture(std::unique_ptr<AnnotationDocument> document, 
     if (!m_terminalCaptureError.isEmpty()) {
         showErrorMessage(std::exchange(m_terminalCaptureError, {}));
     }
+    const auto target = sessionTarget(session);
+    ExportManager::instance()->scanQRCode(target);
     if (!exportActions) {
         return;
     }
     // With auto-save on (the default) this writes the capture into the library: the tab then
     // carries that file as its save URL and the index lists it. A failed write leaves the tab
     // unsaved and the history untouched.
-    const auto target = sessionTarget(session);
-    ExportManager::instance()->scanQRCode(target);
     ExportManager::instance()->exportImage(target, exportActions, outputUrl());
 }
 

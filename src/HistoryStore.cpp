@@ -258,7 +258,25 @@ std::optional<HistoryRecord> HistoryStore::addFile(HistoryRecord::Origin origin,
         return std::nullopt;
     }
     if (const auto existing = findByUrl(canonical)) {
-        return *existing;
+        // A new capture written over an indexed file replaces it: same entry, now a capture taken at
+        // this time and listed first. Re-saving the same capture or file keeps its place.
+        const bool replacedByCapture = origin == HistoryRecord::Origin::Capture && timestamp.isValid()
+            && (existing->origin != HistoryRecord::Origin::Capture || existing->timestamp != timestamp);
+        if (!replacedByCapture) {
+            return *existing;
+        }
+        HistoryRecord record = *existing;
+        record.origin = origin;
+        record.timestamp = timestamp;
+        auto staged = m_records;
+        staged.removeIf([&record](const auto &other) {
+            return other.id == record.id;
+        });
+        staged.prepend(record);
+        if (!update(std::move(staged))) {
+            return std::nullopt;
+        }
+        return record;
     }
 
     HistoryRecord record;

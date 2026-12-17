@@ -55,6 +55,7 @@ private Q_SLOTS:
     void init();
     void filesPersistNewestFirstWithoutDuplicates();
     void nonCaptureOriginsAreFilteredWithoutDeletion();
+    void captureWrittenOverIndexedFileReplacesItsEntry();
     void missingFilesArePrunedOnLoad();
     void externalDeletionIsPrunedWhileRunning();
     void forgetKeepsTheFile();
@@ -122,6 +123,34 @@ void HistoryStoreTest::nonCaptureOriginsAreFilteredWithoutDeletion()
     Settings::setIncludeNonCaptureHistory(false);
     QCOMPARE(store.model()->rowCount(), 0);
     QCOMPARE(store.records().size(), 1);
+}
+
+void HistoryStoreTest::captureWrittenOverIndexedFileReplacesItsEntry()
+{
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const QString opened = writeImage(root.filePath(u"shared.png"_s), Qt::green);
+    const QString other = writeImage(root.filePath(u"other.png"_s), Qt::blue);
+    HistoryStore store(root.path());
+    const auto openedRecord = store.addFile(HistoryRecord::Origin::OpenedFile, QUrl::fromLocalFile(opened), {}, QDateTime::fromMSecsSinceEpoch(1000));
+    QVERIFY(openedRecord);
+    QVERIFY(store.addFile(HistoryRecord::Origin::Capture, QUrl::fromLocalFile(other), {}, QDateTime::fromMSecsSinceEpoch(2000)));
+    QCOMPARE(store.model()->rowCount(), 1); // the opened file is filtered out
+
+    // A new capture saved to the opened file's path (`-r -o shared.png`) is a capture now.
+    const auto captured = QDateTime::fromMSecsSinceEpoch(3000);
+    const auto replaced = store.addFile(HistoryRecord::Origin::Capture, QUrl::fromLocalFile(opened), {}, captured);
+    QVERIFY(replaced);
+    QCOMPARE(replaced->id, openedRecord->id);
+    QCOMPARE(store.records().size(), 2);
+    QCOMPARE(store.records().at(0).id, openedRecord->id);
+    QCOMPARE(store.records().at(0).origin, HistoryRecord::Origin::Capture);
+    QCOMPARE(store.records().at(0).timestamp, captured);
+    QCOMPARE(store.model()->rowCount(), 2);
+
+    // Saving the same capture again keeps its entry where it is.
+    QVERIFY(store.addFile(HistoryRecord::Origin::Capture, QUrl::fromLocalFile(other), {}, QDateTime::fromMSecsSinceEpoch(2000)));
+    QCOMPARE(store.records().at(0).id, openedRecord->id);
 }
 
 void HistoryStoreTest::missingFilesArePrunedOnLoad()
