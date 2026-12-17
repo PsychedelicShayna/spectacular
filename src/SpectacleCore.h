@@ -233,6 +233,9 @@ private:
     bool m_terminalSaveFailed = false;
     // Keeps a windowless process with open tabs running after an overlay Copy or Save.
     std::unique_ptr<QEventLoopLocker> m_worksetLocker;
+    // Whether the editor had keyboard focus when the capture started, so an overlay Copy or Save can
+    // hand it back without taking focus from another application.
+    bool m_viewerHadFocus = false;
     QString m_terminalCaptureError;
     QString m_previewHistoryId;
     CaptureMetadata m_pendingMetadata;

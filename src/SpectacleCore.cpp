@@ -42,6 +42,8 @@
 #include <KWindowSystem>
 #if WITH_X11
 #include <KX11Extras>
+#include <private/qtx11extras_p.h>
+#include <xcb/xcb.h>
 #endif
 #include <LayerShellQt/Shell>
 #include <LayerShellQt/Window>
@@ -248,6 +250,8 @@ SpectacleCore::SpectacleCore(QObject *parent)
         setVideoMode(false);
     });
     connect(imagePlatform, &ImagePlatform::newCroppableScreenshotTaken, this, [this](const QImage &image) {
+        // Sampled just before the overlay takes keyboard focus, after any capture delay.
+        m_viewerHadFocus = ViewerWindow::instance() && QGuiApplication::focusWindow() == ViewerWindow::instance();
         SelectionEditor::instance()->setFrozenCaptureState(m_imagePlatform->frozenCaptureState());
         InlineMessageModel::instance()->clear();
         setVideoMode(false);
@@ -1415,6 +1419,22 @@ void SpectacleCore::acceptCapture(std::unique_ptr<AnnotationDocument> document, 
             if (m_currentSession) {
                 Q_EMIT currentSessionChanged();
             }
+#if WITH_X11
+            // The overlay sets X input focus itself, bypassing the window manager, so closing it leaves
+            // focus with no window while the window manager still thinks the editor is active. Hand it
+            // back the same way, only to an editor the user was in when the overlay opened, and only
+            // while no other window has taken focus since.
+            if (m_viewerHadFocus && viewer && viewer->isVisible() && viewer->visibility() != QWindow::Minimized && KWindowSystem::isPlatformX11()) {
+                auto connection = QX11Info::connection();
+                const auto reply = xcb_get_input_focus_reply(connection, xcb_get_input_focus(connection), nullptr);
+                const xcb_window_t focus = reply ? reply->focus : xcb_window_t(XCB_NONE);
+                free(reply);
+                if (focus == XCB_NONE || focus == XCB_INPUT_FOCUS_POINTER_ROOT || focus == QX11Info::appRootWindow()) {
+                    xcb_set_input_focus(connection, XCB_INPUT_FOCUS_PARENT, viewer->winId(), XCB_TIME_CURRENT_TIME);
+                    xcb_flush(connection);
+                }
+            }
+#endif
             return;
         }
         // The file could not be written: keep the capture as an unsaved tab rather than lose it.
