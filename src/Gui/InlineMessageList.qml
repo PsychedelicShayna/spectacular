@@ -90,24 +90,45 @@ ListView {
         visible: true
         position: Kirigami.InlineMessage.Position.Header
         width: root.width
-        actions: {
-            const data = model.data
-            const dataString = data !== null && data !== undefined && data.toString !== undefined ? data.toString() : ""
-            let actions = []
-            if (dataString !== "") {
-                try {
-                    let url = new URL(data)
-                    if (url.protocol === "file:") {
-                        actions.push(openFolderActionComponent.createObject(this, {"url": url}))
-                    }
-                } catch (error) { }
-                actions.push(copyActionComponent.createObject(this, {"data": data}))
-            }
+        // Declared rather than created on demand: this binding re-runs while a replaced
+        // window's delegates are being torn down, where creating objects is not possible.
+        readonly property var messageData: model.data
+        readonly property string dataString: messageData !== null && messageData !== undefined && messageData.toString !== undefined
+            ? messageData.toString() : ""
+        readonly property bool isFileUrl: dataString.startsWith("file:")
+        // A removed delegate stays alive for its exit transition with index -1, and
+        // pop(-1) would remove whichever message is newest.
+        function close() {
+            if (index >= 0)
+                InlineMessageModel.pop(index)
+        }
+        actions: [
+            Kirigami.Action {
+                visible: delegate.isFileUrl
+                icon.name: "document-open-folder"
+                text: i18nc("@action:button", "Open Containing Folder")
+                onTriggered: InlineMessageModel.openContainingFolder(delegate.messageData)
+            },
+            Kirigami.Action {
+                visible: delegate.dataString !== ""
+                displayHint: Kirigami.DisplayHint.IconOnly
+                icon.name: "edit-copy"
+                text: i18nc("@action:button", "Copy to Clipboard")
+                onTriggered: InlineMessageModel.copyToClipboard(delegate.messageData)
+            },
             // Not using showCloseButton because it toggles visible on this item.
             // This makes it not work as well with animations from the list view.
-            actions.push(closeActionComponent.createObject(this, {"index": index}))
-            return actions
-        }
+            Kirigami.Action {
+                id: closeAction
+                icon.name: "dialog-close"
+                text: i18nc("@action:button close inline notification", "Close")
+                onTriggered: delegate.close()
+                displayComponent: QQC.ToolButton {
+                    display: QQC.AbstractButton.IconOnly
+                    action: closeAction
+                }
+            }
+        ]
         onLinkActivated: (link) => Qt.openUrlExternally(link)
         Timer {
             running: switch (delegate.model.type) {
@@ -118,41 +139,7 @@ ListView {
                 return false
             }
             interval: 10000
-            onTriggered: InlineMessageModel.pop(delegate.index)
-        }
-    }
-
-    Component {
-        id: openFolderActionComponent
-        Kirigami.Action {
-            required property url url
-            icon.name: "document-open-folder"
-            text: i18nc("@action:button", "Open Containing Folder")
-            onTriggered: InlineMessageModel.openContainingFolder(url)
-        }
-    }
-    Component {
-        id: copyActionComponent
-        Kirigami.Action {
-            required property var data
-            displayHint: Kirigami.DisplayHint.IconOnly
-            icon.name: "edit-copy"
-            text: i18nc("@action:button", "Copy to Clipboard")
-            onTriggered: InlineMessageModel.copyToClipboard(data)
-        }
-    }
-    Component {
-        id: closeActionComponent
-        Kirigami.Action {
-            id: kirigamiAction
-            required property int index
-            icon.name: "dialog-close"
-            text: i18nc("@action:button close inline notification", "Close")
-            onTriggered: InlineMessageModel.pop(index)
-            displayComponent: QQC.ToolButton {
-                display: QQC.AbstractButton.IconOnly
-                action: kirigamiAction
-            }
+            onTriggered: delegate.close()
         }
     }
 }
