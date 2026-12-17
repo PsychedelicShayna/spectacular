@@ -15,9 +15,9 @@ depends=('kollage-local' 'kconfig' 'kcoreaddons' 'kcrash' 'kdbusaddons' 'kglobal
          'kstatusnotifieritem' 'kwidgetsaddons' 'kwindowsystem' 'kxmlgui' 'layer-shell-qt'
          'libxcb' 'purpose' 'qt6-base' 'qt6-declarative' 'qt6-multimedia' 'qt6-wayland'
          'tesseract')
-makedepends=('cmake' 'ninja' 'extra-cmake-modules' 'git' 'plasma-wayland-protocols')
-# The startup test runs spectacular on its own session bus.
-checkdepends=('dbus')
+# dbus: configuring the tests looks up dbus-run-session, which runs the startup test
+# on its own session bus.
+makedepends=('cmake' 'ninja' 'extra-cmake-modules' 'git' 'plasma-wayland-protocols' 'dbus')
 # Deliberately coinstallable with the system spectacle: this fork uses its own binary
 # name, application id and config file, so neither package clobbers the other.
 options=('!strip')
