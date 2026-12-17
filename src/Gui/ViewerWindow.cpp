@@ -35,10 +35,30 @@ ViewerWindow::ViewerWindow(Mode mode, QQmlEngine *engine, QWindow *parent)
     s_viewerWindowInstance = this;
 
     // Set up shortcuts. We won't need to access these again and the memory will be managed by Qt.
-    new QShortcut(QKeySequence::Save, this, this, &ViewerWindow::save);
-    new QShortcut(QKeySequence::SaveAs, this, this, &ViewerWindow::saveAs);
-    new QShortcut(QKeySequence::Copy, this, this, &ViewerWindow::copyImage);
-    new QShortcut(QKeySequence::Print, this, this, &ViewerWindow::showPrintDialog);
+    // Image exports need an image to act on: an empty viewer, or one showing a recording, ignores
+    // them instead of acting on a tab that is not on screen. Save As also saves a recording.
+    const auto whenImage = [this](void (ViewerWindow::*action)(), bool videoToo) {
+        return [this, action, videoToo] {
+            auto core = SpectacleCore::instance();
+            if (core->videoMode() ? videoToo : core->hasExportSubject()) {
+                (this->*action)();
+            }
+        };
+    };
+    new QShortcut(QKeySequence::Save, this, this, whenImage(&ViewerWindow::save, false));
+    new QShortcut(QKeySequence::SaveAs, this, this, whenImage(&ViewerWindow::saveAs, true));
+    new QShortcut(QKeySequence::Copy, this, this, whenImage(&ViewerWindow::copyImage, false));
+    new QShortcut(QKeySequence::Print, this, this, whenImage(&ViewerWindow::showPrintDialog, false));
+    // Closing a tab and quitting share the core's one close path, which asks about unsaved work.
+    new QShortcut(QKeySequence::Close, this, this, [] {
+        auto core = SpectacleCore::instance();
+        if (auto session = core->currentSession(); session && !core->videoMode()) {
+            core->requestCloseSession(session->sessionId());
+        }
+    });
+    new QShortcut(QKeySequence::Quit, this, this, [] {
+        SpectacleCore::instance()->requestQuit();
+    });
 
     m_context->setContextObject(this); // Must be before QML is initialized
 
@@ -248,6 +268,12 @@ bool ViewerWindow::event(QEvent *event)
 {
     if (event->type() == QEvent::ApplicationPaletteChange) {
         updateColor();
+    }
+    if (m_mode == Viewer && event->type() == QEvent::Close && !SpectacleCore::instance()->quitApproved()) {
+        // The window closes only once every tab is saved or discarded; the core closes it then.
+        event->ignore();
+        SpectacleCore::instance()->requestQuit();
+        return true;
     }
     // Save window state when the window closes
     if (m_mode == Viewer && (event->type() == QEvent::Hide || event->type() == QEvent::Close)) {

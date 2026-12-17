@@ -4,8 +4,10 @@
 
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QLocale>
 #include <QTemporaryDir>
+#include <QSignalSpy>
 #include <QTest>
 #include <QUuid>
 
@@ -34,6 +36,8 @@ private Q_SLOTS:
     void testNumberingAcrossDates();
     void testCombined();
     void testWrittenImageUsesSourceScaleWithoutMetadata();
+    void testTemporaryFileFollowsTabRevision();
+    void testFailedSaveReportsOnlyFailure();
 };
 
 void FilenameTest::initTestCase()
@@ -195,6 +199,84 @@ void FilenameTest::testWrittenImageUsesSourceScaleWithoutMetadata()
     const QImage written(url.toLocalFile());
     QCOMPARE(written.size(), QSize(100, 50));
     QVERIFY2(written.textKeys().isEmpty(), qPrintable(written.textKeys().join(u", "_s)));
+}
+
+void FilenameTest::testTemporaryFileFollowsTabRevision()
+{
+    QImage image(10, 10, QImage::Format_ARGB32_Premultiplied);
+    image.fill(Qt::blue);
+    ExportManager::ExportTarget target;
+    target.image = image;
+    target.timestamp = timestamp;
+    target.sessionId = 4242;
+    target.revision = 1;
+    target.suggestedSaveUrl = QUrl::fromLocalFile(u"/pictures/12_flamesnip_2026-12-17_16-55-41.png"_s);
+
+    auto reader = mExportManager->tempLease(target);
+    QVERIFY(reader);
+    const QString firstPath = reader->fileName();
+    // Dropped or shared copies carry the tab's own name, never a freshly numbered one.
+    QCOMPARE(QFileInfo(firstPath).fileName(), u"12_flamesnip_2026-12-17_16-55-41.png"_s);
+    // The same revision is shared, not written again.
+    QCOMPARE(mExportManager->tempSave(target).toLocalFile(), firstPath);
+
+    // While a consumer still reads revision 1, revision 2 gets no second file and the first stays.
+    target.revision = 2;
+    QSignalSpy errors(mExportManager, &ExportManager::errorMessage);
+    QVERIFY(!mExportManager->tempLease(target));
+    QCOMPARE(errors.count(), 1);
+    QVERIFY(QFile::exists(firstPath));
+
+    // Once it is done, the new revision replaces the old file.
+    reader.reset();
+    const QString secondPath = mExportManager->tempSave(target).toLocalFile();
+    QVERIFY(!secondPath.isEmpty());
+    QVERIFY(!QFile::exists(firstPath));
+
+    // Save As renames the tab without a new revision; the next copy follows the new name.
+    target.saveUrl = QUrl::fromLocalFile(u"/pictures/renamed.jpg"_s);
+    const QString renamedPath = mExportManager->tempSave(target).toLocalFile();
+    QCOMPARE(QFileInfo(renamedPath).fileName(), u"renamed.png"_s);
+    QVERIFY(!QFile::exists(secondPath));
+    QCOMPARE(mExportManager->tempSave(target).toLocalFile(), renamedPath);
+
+    // Closing the tab removes its file.
+    mExportManager->releaseTemporaryFile(target.sessionId);
+    QVERIFY(!QFile::exists(renamedPath));
+}
+
+void FilenameTest::testFailedSaveReportsOnlyFailure()
+{
+    QImage image(10, 10, QImage::Format_ARGB32_Premultiplied);
+    image.fill(Qt::green);
+    ExportManager::ExportTarget target;
+    target.image = image;
+    target.timestamp = timestamp;
+    target.sessionId = 7;
+    target.revision = 3;
+    int completions = 0;
+    bool reportedSaved = true;
+    QUrl reportedUrl = QUrl(u"file:///placeholder"_s);
+    target.completion = [&](bool saved, const QUrl &url) {
+        ++completions;
+        reportedSaved = saved;
+        reportedUrl = url;
+    };
+    QSignalSpy exported(mExportManager, &ExportManager::imageTargetExported);
+    QSignalSpy failed(mExportManager, &ExportManager::imageTargetExportFailed);
+    QSignalSpy finished(mExportManager, &ExportManager::imageExported);
+
+    // A folder that cannot be created: the tab must stay unsaved and nothing may report success.
+    mExportManager->exportImage(target, ExportManager::Save, QUrl::fromLocalFile(u"/proc/spectacular-test/never.png"_s));
+
+    QCOMPARE(completions, 1);
+    QVERIFY(!reportedSaved);
+    QVERIFY(reportedUrl.isEmpty());
+    QCOMPARE(exported.count(), 0);
+    QCOMPARE(finished.count(), 0);
+    QCOMPARE(failed.count(), 1);
+    QCOMPARE(failed.constFirst().at(0).toULongLong(), 7ULL);
+    QCOMPARE(failed.constFirst().at(1).toULongLong(), 3ULL);
 }
 
 QTEST_GUILESS_MAIN(FilenameTest)

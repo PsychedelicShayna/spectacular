@@ -7,6 +7,9 @@
 
 #include <QFileInfo>
 
+// Sessions and their model live on the GUI thread. Zero denotes an export without a tab.
+static quint64 nextSessionId = 1;
+
 CaptureMetadata CaptureMetadata::fromImage(const QImage &image)
 {
     return {ImageMetaData::windowTitle(image), ImageMetaData::logicalXY(image), ImageMetaData::subGeometryList(image)};
@@ -33,6 +36,7 @@ DocumentSession::DocumentSession(DocumentOrigin origin,
                                  const QDateTime &timestamp,
                                  QObject *parent)
     : QObject(parent)
+    , m_sessionId(nextSessionId++)
     , m_origin(origin)
     , m_document(std::move(document))
     , m_sourceUrl(sourceUrl)
@@ -53,6 +57,16 @@ DocumentSession::DocumentSession(DocumentOrigin origin,
         ++m_revision;
         Q_EMIT revisionChanged();
     });
+}
+
+quint64 DocumentSession::sessionId() const
+{
+    return m_sessionId;
+}
+
+QUrl DocumentSession::ownedUrl() const
+{
+    return m_saveUrl.isEmpty() ? m_sourceUrl : m_saveUrl;
 }
 
 DocumentSession::DocumentOrigin DocumentSession::origin() const
@@ -256,6 +270,17 @@ DocumentSession *DocumentSessionModel::at(int index) const
     return index >= 0 && index < m_sessions.size() ? m_sessions.at(index) : nullptr;
 }
 
+DocumentSession *DocumentSessionModel::sessionById(quint64 id) const
+{
+    for (auto session : m_sessions) {
+        if (session->sessionId() == id) {
+            return session;
+        }
+    }
+    qWarning() << "Ignoring operation for closed document" << id;
+    return nullptr;
+}
+
 int DocumentSessionModel::indexOf(const DocumentSession *session) const
 {
     return m_sessions.indexOf(const_cast<DocumentSession *>(session));
@@ -274,7 +299,7 @@ DocumentSession *DocumentSessionModel::findBySourceUrl(const QUrl &url) const
 DocumentSession *DocumentSessionModel::findByOwnedUrl(const QUrl &url, const DocumentSession *except) const
 {
     for (auto session : m_sessions) {
-        if (session != except && !url.isEmpty() && (session->sourceUrl() == url || session->saveUrl() == url)) {
+        if (session != except && !url.isEmpty() && session->ownedUrl() == url) {
             return session;
         }
     }

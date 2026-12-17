@@ -115,7 +115,8 @@ public:
     /**
      * Indexes an existing local file once per URL. Without a timestamp, an existing
      * record keeps its position. Pass the capture time when replacing the file with
-     * a new capture so it appears first without losing its history ID.
+     * a new capture so it appears first without losing its history ID. Either way the
+     * model refreshes, so overwriting a file reloads its thumbnail.
      */
     std::optional<HistoryRecord>
     addFile(HistoryRecord::Origin origin, const QUrl &url, const QString &title, const QDateTime &timestamp = {});

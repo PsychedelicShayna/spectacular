@@ -68,6 +68,23 @@ private Q_SLOTS:
         QVERIFY(!session.dirty());
     }
 
+    void closedSessionCannotBeResolvedOrReused()
+    {
+        DocumentSessionModel model;
+        auto first = model.append(new DocumentSession(DocumentSession::DocumentOrigin::Capture, makeDocument()));
+        const auto id = first->sessionId();
+        auto second = model.append(new DocumentSession(DocumentSession::DocumentOrigin::Capture, makeDocument(Qt::blue)));
+        QCOMPARE(model.sessionById(id), first);
+        QVERIFY(model.remove(first));
+        // remove() uses deleteLater: even before deferred deletion the old ID must be dead.
+        QCOMPARE(model.sessionById(id), nullptr);
+        QCOMPARE(model.sessionById(second->sessionId()), model.at(0));
+        QVERIFY(second->sessionId() > id);
+        auto third = model.append(new DocumentSession(DocumentSession::DocumentOrigin::Capture, makeDocument()));
+        QVERIFY(third->sessionId() > second->sessionId());
+        QCOMPARE(model.sessionById(id), nullptr);
+    }
+
     void modelOwnsSourceAndSaveDestinations()
     {
         DocumentSessionModel model;
@@ -84,6 +101,8 @@ private Q_SLOTS:
         session->setSaveUrl(destination);
         QCOMPARE(session->title(), QStringLiteral("destination.png"));
         QCOMPARE(model.findByOwnedUrl(destination), session);
+        QCOMPARE(session->sourceUrl(), source);
+        QCOMPARE(model.findByOwnedUrl(source), nullptr);
         QVERIFY(!changed.isEmpty());
 
         QVERIFY(model.remove(session));

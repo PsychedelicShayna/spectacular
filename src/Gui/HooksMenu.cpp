@@ -25,9 +25,6 @@ HooksMenu::HooksMenu(QWidget *parent)
     setTitle(i18nc("@title:menu", "Hooks"));
     setIcon(QIcon::fromTheme(u"system-run"_s));
 
-    connect(ExportHookRunner::instance(), &ExportHookRunner::failed, this, [](const QString &message) {
-        InlineMessageModel::instance()->push(InlineMessageModel::Error, message);
-    });
     connect(this, &QMenu::aboutToShow, this, &HooksMenu::rebuildHooks);
     rebuildHooks();
 }
@@ -63,23 +60,40 @@ void HooksMenu::rebuildHooks()
     const bool hadHooks = hasHooks();
     qDeleteAll(std::exchange(m_hookActions, {}));
 
+    // Each hook acts on the tab or history file being shown, so with nothing shown there is
+    // nothing to run it on.
+    const bool hasSubject = SpectacleCore::instance()->hasExportSubject() && !SpectacleCore::instance()->videoMode();
     const auto hooks = ExportHookStore::enabledHooks();
     for (const auto &hook : hooks) {
         auto action = new QAction(QIcon::fromTheme(hook.iconName.isEmpty() ? u"system-run"_s : hook.iconName), hook.name, this);
+        action->setEnabled(hasSubject);
         connect(action, &QAction::triggered, this, [this, hook] {
-            auto captureWindow = qobject_cast<CaptureWindow *>(getWidgetTransientParent(this));
-            if (captureWindow && !captureWindow->accept()) {
+            auto core = SpectacleCore::instance();
+            std::optional<ExportManager::ExportTarget> target;
+            if (qobject_cast<CaptureWindow *>(getWidgetTransientParent(this))) {
+                target = core->acceptOverlayForExport();
+            } else if (core->hasExportSubject()) {
+                target = core->exportTarget();
+            }
+            if (!target || target->image.isNull()) {
                 return;
             }
-            const auto target = SpectacleCore::instance()->exportTarget();
-            QUrl url = !target.dirty ? target.saveUrl : QUrl();
-            if (url.isEmpty() || !url.isLocalFile()) {
-                url = ExportManager::instance()->tempSave(target);
+            // A saved, unchanged file is handed over as it is; otherwise the hook reads a
+            // temporary copy that stays until the hook has finished.
+            std::shared_ptr<QFile> lease;
+            QString path = !target->dirty && target->saveUrl.isLocalFile() ? target->saveUrl.toLocalFile() : QString();
+            if (path.isEmpty()) {
+                lease = ExportManager::instance()->tempLease(*target);
+                if (!lease) {
+                    return;
+                }
+                path = lease->fileName();
             }
-            if (!url.isLocalFile()) {
-                return;
-            }
-            ExportHookRunner::instance()->run(hook, url.toLocalFile());
+            // A hook still running when its tab closes reports nothing about that tab.
+            auto isLive = [sessionId = target->sessionId] {
+                return !sessionId || SpectacleCore::instance()->documents()->sessionById(sessionId);
+            };
+            ExportHookRunner::instance()->run(hook, path, isLive, std::move(lease));
         });
         addAction(action);
         m_hookActions.append(action);

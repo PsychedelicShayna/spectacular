@@ -14,6 +14,7 @@
 #include <QClipboard>
 #include <QColorSpace>
 #include <QDir>
+#include <QDirIterator>
 #include <QFileDialog>
 #include <QImageWriter>
 #include <QLocale>
@@ -47,16 +48,10 @@ using namespace Qt::StringLiterals;
 
 ExportManager::ExportManager(QObject *parent)
     : QObject(parent)
-    , m_imageSavedNotInTemp(false)
-    , m_saveImage(QImage())
-    , m_tempFile(QUrl())
 {
     connect(this, &ExportManager::imageExported, this, [](Actions actions, const QUrl &url) {
         if (actions & AnySave) {
             Settings::setLastImageSaveLocation(url);
-            if (actions & SaveAs) {
-                Settings::setLastImageSaveAsLocation(url);
-            }
         }
     });
 }
@@ -69,31 +64,6 @@ ExportManager *ExportManager::instance()
     // Ensure the SystemClipboard is instantiated early enough
     KSystemClipboard::instance();
     return &instance;
-}
-
-// screenshot image setter and getter
-
-QImage ExportManager::image() const
-{
-    return m_saveImage;
-}
-
-void ExportManager::setImage(const QImage &image)
-{
-    m_saveImage = image;
-
-    // reset our saved tempfile
-    if (m_tempFile.isValid()) {
-        m_usedTempFileNames.append(m_tempFile);
-        QFile file(m_tempFile.toLocalFile());
-        file.remove();
-        m_tempFile = QUrl();
-    }
-
-    // since the image was modified, we now consider the image unsaved
-    m_imageSavedNotInTemp = false;
-
-    Q_EMIT imageChanged();
 }
 
 void ExportManager::updateTimestamp()
@@ -140,12 +110,14 @@ QString ExportManager::defaultVideoSaveLocation()
     return ensureDefaultLocationExists(Settings::videoSaveLocation());
 }
 
-QUrl ExportManager::getAutosaveFilename() const
+QUrl ExportManager::getAutosaveFilename(const ExportTarget &target) const
 {
     const QString baseDir = saveLocationPath(Settings::imageSaveLocation());
     const QDir baseDirPath(baseDir);
-    const QString filename =
-        formattedFilename(Settings::imageFilenameTemplate(), m_timestamp, ImageMetaData::windowTitle(m_saveImage), Settings::imageSaveLocation());
+    const QString filename = formattedFilename(Settings::imageFilenameTemplate(),
+                                               target.timestamp,
+                                               ImageMetaData::windowTitle(target.image),
+                                               Settings::imageSaveLocation());
     const QString fullpath = autoIncrementFilename(baseDirPath.filePath(filename), Settings::preferredImageFormat().toLower(), &ExportManager::isFileExists);
 
     const QUrl fileNameUrl = QUrl::fromUserInput(fullpath);
@@ -154,6 +126,17 @@ QUrl ExportManager::getAutosaveFilename() const
     } else {
         return QUrl();
     }
+}
+
+static const QStringList s_temporaryDirPatterns{u"Spectacle.??????"_s, u"Spectacular.??????"_s};
+// "<recording>.keep" exists while a temporary folder may hold the only copy of that recording.
+// Such a folder is never removed automatically, so a recording that could not be saved survives
+// quitting and later launches.
+static constexpr auto s_keepSuffix = ".keep"_L1;
+
+static bool holdsRecording(const QString &path)
+{
+    return QDirIterator(path, {u"*"_s + s_keepSuffix}, QDir::Files | QDir::Hidden, QDirIterator::Subdirectories).hasNext();
 }
 
 QUrl ExportManager::tempVideoUrl(const QString &filename)
@@ -172,17 +155,35 @@ QUrl ExportManager::tempVideoUrl(const QString &filename)
     if (!baseDir.isEmpty() && !baseDir.endsWith(u'/')) {
         baseDir += u'/';
     }
-    filepath = tempDir->path() + u'/' + filepath.right(filepath.size() - baseDir.size());
+    const QString relativePath = filepath.right(filepath.size() - baseDir.size());
+    filepath = tempDir->path() + u'/' + relativePath;
+    // An earlier recording that could not be saved may still occupy the name.
+    for (int suffix = 1; QFileInfo::exists(filepath); ++suffix) {
+        const QFileInfo info(tempDir->path() + u'/' + relativePath);
+        filepath = info.path() + u'/' + info.completeBaseName() + u'-' + QString::number(suffix) + u'.' + info.suffix();
+    }
+    // Marked before anything is recorded, so no later failure can leave it unprotected.
+    QFile marker(filepath + s_keepSuffix);
+    if (!QDir().mkpath(QFileInfo(filepath).path()) || !marker.open(QIODevice::WriteOnly)) {
+        Q_EMIT errorMessage(i18nc("@info", "Cannot record: the temporary folder %1 is not writable.", tempDir->path()));
+        return {};
+    }
     return QUrl::fromLocalFile(filepath);
 }
 
-void removeUnlockedDirs(const QStringList &oldDirs)
+void ExportManager::removeStaleTemporaryDirs()
 {
-    for (const auto &dirStr : oldDirs) {
-        QDir dir(QDir::tempPath() + u'/' + dirStr);
+    const auto filters = QDir::Filter::Dirs | QDir::NoDotAndDotDot | QDir::CaseSensitive | QDir::NoSymLinks;
+    const auto now = QDateTime::currentDateTime();
+    for (const auto &name : QDir::temp().entryList(s_temporaryDirPatterns, filters)) {
+        QDir dir(QDir::temp().filePath(name));
+        // Another instance creates its folder a moment before it locks it, so young folders stay.
+        if (QFileInfo(dir.path()).lastModified().secsTo(now) < 60 || holdsRecording(dir.path())) {
+            continue;
+        }
         QLockFile lockFile(dir.filePath(u"lockfile"_s));
-        if (dir.exists() && lockFile.tryLock()) {
-            lockFile.unlock();
+        // The lock is held until the folder is gone, so its owner cannot come back mid-removal.
+        if (lockFile.tryLock()) {
             dir.removeRecursively();
         }
     }
@@ -191,10 +192,6 @@ void removeUnlockedDirs(const QStringList &oldDirs)
 const QTemporaryDir *ExportManager::temporaryDir()
 {
     if (!m_tempDir) {
-        // Cleanup Spectacle's temp dirs after startup instead of while quitting.
-        const auto filters = QDir::Filter::Dirs | QDir::NoDotAndDotDot | QDir::CaseSensitive | QDir::NoSymLinks;
-        // Get old dirs before the async stuff to avoid race conditions when making the new dir.
-        const auto oldDirs = QDir::temp().entryList({u"Spectacle.??????"_s}, filters);
         m_tempDir = std::make_unique<QTemporaryDir>(QDir::tempPath() + u"/Spectacle.XXXXXX"_s);
         m_tempDir->setAutoRemove(false);
         if (m_tempDir->isValid()) {
@@ -202,7 +199,6 @@ const QTemporaryDir *ExportManager::temporaryDir()
             m_tempDirLock->setStaleLockTime(0);
             m_tempDirLock->tryLock();
         }
-        auto future = QtConcurrent::run(removeUnlockedDirs, oldDirs);
     }
     return m_tempDir->isValid() ? m_tempDir.get() : nullptr;
 }
@@ -537,7 +533,7 @@ static QImage exportedImage(const QImage &image)
     return pixels.copy();
 }
 
-bool ExportManager::writeImage(QIODevice *device, const QByteArray &suffix, QByteArrayView encodedImage)
+bool ExportManager::writeImage(QIODevice *device, const QByteArray &suffix, const QImage &image, QByteArrayView encodedImage)
 {
     if (!encodedImage.isNull()) {
         return device->write(encodedImage.data(), encodedImage.size()) == encodedImage.size();
@@ -565,10 +561,10 @@ bool ExportManager::writeImage(QIODevice *device, const QByteArray &suffix, QByt
     }
     // Scale image to original scale if possible.
     // This is done here because we need the highest resolution version in the rest of the app.
-    return imageWriter.write(exportedImage(m_saveImage));
+    return imageWriter.write(exportedImage(image));
 }
 
-bool ExportManager::localSave(const QUrl &url, const QString &suffix, QByteArrayView encodedImage)
+bool ExportManager::localSave(const QUrl &url, const QString &suffix, const QImage &image, QByteArrayView encodedImage)
 {
     // Create save directory if it doesn't exist
     const QUrl dirPath(url.adjusted(QUrl::RemoveFilename));
@@ -588,14 +584,14 @@ bool ExportManager::localSave(const QUrl &url, const QString &suffix, QByteArray
         Q_EMIT errorMessage(i18n("Cannot save screenshot. Error while opening file."));
         return false;
     }
-    if (!writeImage(&outputFile, suffix.toLatin1(), encodedImage) || !outputFile.commit()) {
+    if (!writeImage(&outputFile, suffix.toLatin1(), image, encodedImage) || !outputFile.commit()) {
         Q_EMIT errorMessage(i18n("Cannot save screenshot. Error while writing file."));
         return false;
     }
     return true;
 }
 
-bool ExportManager::remoteSave(const QUrl &url, const QString &suffix, QByteArrayView encodedImage)
+bool ExportManager::remoteSave(const QUrl &url, const QString &suffix, const QImage &image, QByteArrayView encodedImage)
 {
     // Check if remote save directory exists
     const QUrl dirPath(url.adjusted(QUrl::RemoveFilename));
@@ -619,7 +615,7 @@ bool ExportManager::remoteSave(const QUrl &url, const QString &suffix, QByteArra
     QTemporaryFile tmpFile;
 
     if (tmpFile.open()) {
-        if (!writeImage(&tmpFile, suffix.toLatin1(), encodedImage) || !tmpFile.flush()) {
+        if (!writeImage(&tmpFile, suffix.toLatin1(), image, encodedImage) || !tmpFile.flush()) {
             Q_EMIT errorMessage(i18n("Cannot save screenshot. Error while writing temporary local file."));
             return false;
         }
@@ -638,56 +634,84 @@ bool ExportManager::remoteSave(const QUrl &url, const QString &suffix, QByteArra
     return false;
 }
 
-QUrl ExportManager::tempSave()
+std::shared_ptr<QFile> ExportManager::tempLease(const ExportTarget &target)
 {
-    ExportTarget target;
-    target.image = m_saveImage;
-    target.timestamp = m_timestamp;
-    return tempSave(target);
+    if (target.image.isNull()) {
+        Q_EMIT errorMessage(i18n("Cannot save an empty screenshot image."));
+        return {};
+    }
+    // The copy carries the name the tab's file has or would get when saved (Save As renames a
+    // tab without changing its revision). Only a subject without one formats the template.
+    const QUrl ownUrl = !target.saveUrl.isEmpty() ? target.saveUrl : target.suggestedSaveUrl;
+    const QString ownName = ownUrl.fileName().isEmpty() ? QString() : QFileInfo(ownUrl.fileName()).completeBaseName();
+    // A tab's file stays valid until its revision or name changes; other subjects are told apart by pixels.
+    const quint64 version = target.sessionId ? target.revision : quint64(target.image.cacheKey());
+    if (const auto slot = m_temporaryFiles.constFind(target.sessionId); slot != m_temporaryFiles.cend()) {
+        const bool sameName = ownName.isEmpty() || QFileInfo(slot->file->fileName()).completeBaseName() == ownName;
+        if (slot->version == version && sameName && slot->file->exists()) {
+            return slot->file;
+        }
+        // One file per tab: while a hook or drop target still reads the previous copy, no
+        // second copy is written next to it.
+        if (slot->file.use_count() > 1) {
+            Q_EMIT errorMessage(i18n("The previous copy of this image is still being used by another program. Try again when it has finished."));
+            return {};
+        }
+        m_temporaryFiles.erase(slot);
+    }
+
+    if (auto tempDir = temporaryDir()) {
+        // Each file has a folder of its own, so it carries exactly that name.
+        const QString folder = tempDir->filePath(QString::number(++m_temporaryFileCount));
+        const QString baseName = !ownName.isEmpty() ? ownName
+                                                    : QUrl::fromLocalFile(formattedFilename(Settings::imageFilenameTemplate(),
+                                                                                            target.timestamp,
+                                                                                            ImageMetaData::windowTitle(target.image),
+                                                                                            Settings::imageSaveLocation()))
+                                                          .fileName();
+        const QString path = folder + u'/' + baseName + u".png"_s;
+        QSaveFile file(path);
+        if (QDir().mkpath(folder) && file.open(QFile::WriteOnly) && writeImage(&file, "png", target.image) && file.commit()) {
+            // Consumers that get the file's URL should treat it as read-only; it is hidden from other users.
+            QFile::setPermissions(path, QFile::ReadUser);
+            std::shared_ptr<QFile> lease(new QFile(path), [folder](QFile *file) {
+                file->remove();
+                QDir().rmdir(folder);
+                delete file;
+            });
+            m_temporaryFiles.insert(target.sessionId, {version, lease});
+            return lease;
+        }
+        QDir(folder).removeRecursively();
+    }
+
+    Q_EMIT errorMessage(i18n("Cannot save screenshot. Error while writing temporary local file."));
+    return {};
 }
 
 QUrl ExportManager::tempSave(const ExportTarget &target)
 {
-    if (target.image.cacheKey() != m_saveImage.cacheKey()) {
-        setImage(target.image);
-    }
-    m_timestamp = target.timestamp;
-    // if we already have a temp file saved, use that
-    if (m_tempFile.isValid()) {
-        if (QFile(m_tempFile.toLocalFile()).exists()) {
-            return m_tempFile;
-        }
-    }
-
-    auto tempDir = this->temporaryDir();
-    if (tempDir) {
-        // create the temporary file itself with normal file name and also unique one for this session
-        // supports the use-case of creating multiple screenshots in a row
-        // and exporting them to the same destination e.g. via clipboard,
-        // where the temp file name is used as filename suggestion
-        const auto formattedFilename =
-            this->formattedFilename(Settings::imageFilenameTemplate(), m_timestamp, ImageMetaData::windowTitle(m_saveImage), Settings::imageSaveLocation());
-        const QString baseFileName = m_tempDir->path() + u'/' + QUrl::fromLocalFile(formattedFilename).fileName();
-
-        QString suffix = imageFileSuffix(QUrl(baseFileName));
-        const QString fileName = autoIncrementFilename(baseFileName, suffix, &ExportManager::isTempFileAlreadyUsed);
-        QSaveFile tmpFile(fileName);
-        if (tmpFile.open(QFile::WriteOnly)) {
-            if (writeImage(&tmpFile, suffix.toLatin1()) && tmpFile.commit()) {
-                m_tempFile = QUrl::fromLocalFile(tmpFile.fileName());
-                // try to make sure 3rd-party which gets the url of the temporary file e.g. on export
-                // properly treats this as readonly, also hide from other users
-                tmpFile.setPermissions(QFile::ReadUser);
-                return m_tempFile;
-            }
-        }
-    }
-
-    Q_EMIT errorMessage(i18n("Cannot save screenshot. Error while writing temporary local file."));
-    return QUrl();
+    const auto lease = tempLease(target);
+    return lease ? QUrl::fromLocalFile(lease->fileName()) : QUrl();
 }
 
-bool ExportManager::save(const QUrl &url, QByteArrayView encodedImage)
+void ExportManager::releaseTemporaryFile(quint64 sessionId)
+{
+    m_temporaryFiles.remove(sessionId);
+}
+
+void ExportManager::releaseTemporaryFiles()
+{
+    m_temporaryFiles.clear();
+    // A recording that could not be saved stays where the error message said it is.
+    if (m_tempDir && m_tempDir->isValid() && !holdsRecording(m_tempDir->path())) {
+        QDir(m_tempDir->path()).removeRecursively();
+        m_tempDirLock.reset();
+        m_tempDir.reset();
+    }
+}
+
+bool ExportManager::save(const QUrl &url, const QImage &image, QByteArrayView encodedImage)
 {
     if (!(url.isValid())) {
         Q_EMIT errorMessage(i18n("Cannot save screenshot. The save filename is invalid."));
@@ -697,12 +721,11 @@ bool ExportManager::save(const QUrl &url, QByteArrayView encodedImage)
     const QString suffix = imageFileSuffix(url);
     bool saveSucceded = false;
     if (url.isLocalFile()) {
-        saveSucceded = localSave(url, suffix, encodedImage);
+        saveSucceded = localSave(url, suffix, image, encodedImage);
     } else {
-        saveSucceded = remoteSave(url, suffix, encodedImage);
+        saveSucceded = remoteSave(url, suffix, image, encodedImage);
     }
     if (saveSucceded) {
-        m_imageSavedNotInTemp = true;
         KRecentDocument::add(url, QGuiApplication::desktopFileName());
     }
     return saveSucceded;
@@ -721,37 +744,18 @@ bool ExportManager::isFileExists(const QUrl &url) const
     return (existsJob->error() == KJob::NoError);
 }
 
-bool ExportManager::isImageSavedNotInTemp() const
-{
-    return m_imageSavedNotInTemp;
-}
-
-bool ExportManager::isTempFileAlreadyUsed(const QUrl &url) const
-{
-    return m_usedTempFileNames.contains(url);
-}
-
-void ExportManager::exportImage(ExportManager::Actions actions, QUrl url)
-{
-    ExportTarget target;
-    target.image = m_saveImage;
-    target.timestamp = m_timestamp;
-    exportImage(target, actions, url);
-}
-
 void ExportManager::exportImage(const ExportTarget &target, ExportManager::Actions actions, QUrl url)
 {
-    if (target.image.cacheKey() != m_saveImage.cacheKey()) {
-        setImage(target.image);
-    }
     m_timestamp = target.timestamp;
-    if (m_saveImage.isNull() && actions & (Save | SaveAs | CopyImage)) {
+    if (target.image.isNull() && actions & (Save | SaveAs | CopyImage)) {
         Q_EMIT errorMessage(i18n("Cannot save an empty screenshot image."));
-        Q_EMIT imageTargetExportFailed(target.sessionObject.data(), target.revision);
+        Q_EMIT imageTargetExportFailed(target.sessionId, target.revision);
+        if (target.completion) {
+            target.completion(false, {});
+        }
         return;
     }
 
-    bool success = false;
     if (actions & SaveAs) {
         QStringList supportedFilters;
 
@@ -768,31 +772,47 @@ void ExportManager::exportImage(const ExportTarget &target, ExportManager::Actio
         dialog->setFileMode(QFileDialog::AnyFile);
         const QUrl initialUrl = url.isValid() ? url : (!target.saveUrl.isEmpty() ? target.saveUrl : target.suggestedSaveUrl);
         QUrl dirUrl = initialUrl.adjusted(QUrl::RemoveFilename);
-        if (!dirUrl.isValid()) {
-            dirUrl = Settings::imageSaveLocation();
+        if (!dirUrl.isValid() || dirUrl.isEmpty()) {
+            const QUrl lastSaveAs = Settings::lastImageSaveAsLocation();
+            dirUrl = lastSaveAs.isValid() && !lastSaveAs.isEmpty() ? lastSaveAs.adjusted(QUrl::RemoveFilename) : Settings::imageSaveLocation();
         }
         dialog->setDirectoryUrl(dirUrl);
         const QString suggestedFilename = initialUrl.fileName().isEmpty()
-            ? formattedFilename(Settings::imageFilenameTemplate(), m_timestamp, ImageMetaData::windowTitle(m_saveImage), dirUrl) + u'.' + filenameExtension
+            ? formattedFilename(Settings::imageFilenameTemplate(), m_timestamp, ImageMetaData::windowTitle(target.image), dirUrl) + u'.' + filenameExtension
             : initialUrl.fileName();
         dialog->selectFile(suggestedFilename);
         dialog->setDefaultSuffix(u"."_s + filenameExtension);
         dialog->setMimeTypeFilters(supportedFilters);
         dialog->selectMimeTypeFilter(mimetype);
 
-        connect(dialog, &QFileDialog::finished, this, [this, target, actions, url, dialog](int result) mutable {
+        connect(dialog, &QFileDialog::finished, this, [this, target, actions, dialog](int result) mutable {
             dialog->deleteLater();
             const bool accepted = result == QDialog::Accepted;
             const auto selectedUrl = dialog->selectedUrls().value(0, QUrl());
-            if (!accepted || selectedUrl.fileName().isEmpty()) {
-                Q_EMIT imageTargetExportFailed(target.sessionObject.data(), target.revision);
+            // The dialog does not block editing: write what the document holds now, and nothing
+            // at all if its tab was closed meanwhile.
+            ExportTarget current = target.refresh ? target.refresh() : target;
+            if (!accepted || selectedUrl.fileName().isEmpty() || current.image.isNull()) {
+                if (accepted && current.image.isNull()) {
+                    qWarning() << "Ignoring Save As for a closed document" << target.sessionId;
+                }
+                Q_EMIT imageTargetExportFailed(target.sessionId, target.revision);
+                if (target.completion) {
+                    target.completion(false, {});
+                }
                 return;
             }
-            url = selectedUrl;
+            current.completion = [completion = target.completion](bool saved, const QUrl &url) {
+                if (saved) {
+                    Settings::setLastImageSaveAsLocation(url);
+                }
+                if (completion) {
+                    completion(saved, url);
+                }
+            };
             actions.setFlag(SaveAs, false);
             actions.setFlag(Save, true);
-            Settings::setLastImageSaveAsLocation(url);
-            exportImage(target, actions, url);
+            exportImage(current, actions, selectedUrl);
         });
         dialog->open();
         return;
@@ -801,13 +821,18 @@ void ExportManager::exportImage(const ExportTarget &target, ExportManager::Actio
     const auto preferredFormat = Settings::preferredImageFormat().toLower();
     QByteArray sharedImageData;
     bool hasSharedImageData = false;
-    bool saved = actions & AnySave;
-    if (saved) {
+    const bool saveRequested = actions & AnySave;
+    bool saved = false;
+    bool success = false;
+    if (saveRequested) {
         if (!url.isValid()) {
-            url = getAutosaveFilename();
+            url = getAutosaveFilename(target);
         }
         if (target.destinationAllowed && !target.destinationAllowed(url)) {
-            Q_EMIT imageTargetExportFailed(target.sessionObject.data(), target.revision);
+            Q_EMIT imageTargetExportFailed(target.sessionId, target.revision);
+            if (target.completion) {
+                target.completion(false, {});
+            }
             return;
         }
 
@@ -817,31 +842,31 @@ void ExportManager::exportImage(const ExportTarget &target, ExportManager::Actio
         if (actions & CopyImage && (saveFormat == preferredFormat || saveFormat == canonicalPreferredFormat)) {
             QBuffer buffer(&sharedImageData);
             if (buffer.open(QIODevice::WriteOnly)) {
-                hasSharedImageData = writeImage(&buffer, saveFormat.toLatin1());
+                hasSharedImageData = writeImage(&buffer, saveFormat.toLatin1(), target.image);
             }
         }
 
         const QByteArrayView encodedImage = hasSharedImageData ? QByteArrayView(sharedImageData) : QByteArrayView();
-        saved = success = save(url, encodedImage);
-        if (!success) {
-            Q_EMIT imageTargetExportFailed(target.sessionObject.data(), target.revision);
+        saved = success = save(url, target.image, encodedImage);
+        if (!saved) {
+            Q_EMIT imageTargetExportFailed(target.sessionId, target.revision);
             actions.setFlag(Save, false);
             actions.setFlag(SaveAs, false);
+            // Nothing was written there, so nothing may point at it.
+            url.clear();
         }
     }
 
     if (actions & CopyImage) {
         if (!url.isValid() && !target.dirty && !target.saveUrl.isEmpty()) {
             url = target.saveUrl;
-        } else if (!url.isValid() && !target.sessionObject && m_imageSavedNotInTemp) {
-            url = Settings::self()->lastImageSaveLocation();
         }
         auto data = new QMimeData();
         // TODO: Maybe copy a temp file URL instead? That way we could reliably
         // paste as the preferred format without decompression. The issue with
         // that is that some apps like Discord won't copy temp files when in a
         // Flatpak even if you use KUrlMimeData::exportUrlsToPortal().
-        const auto image = exportedImage(m_saveImage);
+        const auto image = exportedImage(target.image);
         QByteArray encodedImage;
         if (hasSharedImageData) {
             encodedImage = sharedImageData;
@@ -867,7 +892,7 @@ void ExportManager::exportImage(const ExportTarget &target, ExportManager::Actio
         data->setData(u"x-kde-force-image-copy"_s, QByteArray());
         QString fileName = url.fileName();
         if (fileName.isEmpty()) {
-            fileName = getAutosaveFilename().fileName();
+            fileName = getAutosaveFilename(target).fileName();
         }
         fileName.truncate(fileName.lastIndexOf(u'.'));
         if (!fileName.isEmpty()) {
@@ -886,56 +911,49 @@ void ExportManager::exportImage(const ExportTarget &target, ExportManager::Actio
         // https://bugs.kde.org/show_bug.cgi?id=357423
         || (saved && Settings::clipboardGroup() == Settings::PostScreenshotCopyLocation)) {
         if (!url.isValid()) {
-            if (!target.dirty && !target.saveUrl.isEmpty()) {
-                url = target.saveUrl;
-            } else if (!target.sessionObject && m_imageSavedNotInTemp) {
-                // Legacy callers without a session use the last successful path.
-                url = Settings::self()->lastImageSaveLocation();
-            } else {
-                // Use a temporary save path and copy that to the clipboard instead.
-                url = ExportManager::instance()->tempSave(target);
-            }
+            // A clean file is its own location; anything else is shared through a temporary copy.
+            url = !target.dirty && !target.saveUrl.isEmpty() ? target.saveUrl : tempSave(target);
         }
-
-        // will be deleted for us by the platform's clipboard manager.
-        auto data = new QMimeData();
-        data->setText(url.toLocalFile());
-        KSystemClipboard::instance()->setMimeData(data, QClipboard::Clipboard);
-        success = true;
+        if (url.isValid()) {
+            // will be deleted for us by the platform's clipboard manager.
+            auto data = new QMimeData();
+            data->setText(url.isLocalFile() ? url.toLocalFile() : url.toString());
+            KSystemClipboard::instance()->setMimeData(data, QClipboard::Clipboard);
+            success = true;
+        }
     }
 
+    // The originating document learns the outcome before any window or quit reacts to it.
+    if (success) {
+        Q_EMIT imageTargetExported(actions, url, target.sessionId, target.revision);
+    }
+    if (target.completion) {
+        target.completion(saveRequested ? saved : success, saved ? url : QUrl());
+    }
     if (success) {
         // when copying to the clipboard, make sure the process stays long enough for transfer to be seen by klipper and start
         QSharedPointer<QEventLoopLocker> lock(new QEventLoopLocker);
         QTimer::singleShot(2000, [lock]() { });
 
         Q_EMIT imageExported(actions, url);
-        Q_EMIT imageTargetExported(actions, url, target.sessionObject.data(), target.revision);
     }
-}
-
-void ExportManager::scanQRCode()
-{
-    ExportTarget target;
-    target.image = m_saveImage;
-    target.timestamp = m_timestamp;
-    scanQRCode(target);
 }
 
 void ExportManager::scanQRCode(const ExportTarget &target)
 {
     const QImage image = target.image;
-    auto scan = [this, image] {
+    auto scan = [this, image, sessionId = target.sessionId, revision = target.revision] {
         const auto result = Prison::ImageScanner::scan(image);
 
         if (result.hasText()) {
-            Q_EMIT qrCodeScanned(result.text());
+            Q_EMIT qrCodeScanned(result.text(), sessionId, revision);
         } else if (result.hasBinaryData()) {
-            Q_EMIT qrCodeScanned(result.binaryData());
+            Q_EMIT qrCodeScanned(result.binaryData(), sessionId, revision);
         }
     };
     auto future = QtConcurrent::run(scan);
 }
+
 void ExportManager::exportVideo(ExportManager::Actions actions, const QUrl &inputUrl, QUrl outputUrl)
 {
     // input can be empty or nonexistent, but not if we're saving
@@ -949,7 +967,9 @@ void ExportManager::exportVideo(ExportManager::Actions actions, const QUrl &inpu
     // output can be empty, but not invalid or with an empty name when not empty and saving
     const auto &outputName = outputUrl.fileName();
     if (!outputUrl.isEmpty() && (!outputUrl.isValid() || outputName.isEmpty()) && actions & (Save | SaveAs)) {
-        Q_EMIT errorMessage(i18nc("@info:shell", "Failed to export video: Output file URL must be a valid URL with a file name"));
+        Q_EMIT errorMessage(xi18nc("@info:shell, %1 is a file path",
+                                   "Failed to export video: Output file URL must be a valid URL with a file name. The recording was kept at <filename>%1</filename>",
+                                   inputFile));
         return;
     }
 
@@ -1035,9 +1055,16 @@ void ExportManager::exportVideo(ExportManager::Actions actions, const QUrl &inpu
         }
         if (!saved) {
             actions.setFlag(AnySave, false);
-            Q_EMIT errorMessage(i18nc("@info, %1 is a file path", "Unable to save recording. Could not move file to location: %1", outputUrl.toString()));
+            Q_EMIT errorMessage(xi18nc("@info, %1 is the destination, %2 where the recording was kept",
+                                       "Unable to save recording. Could not move file to location: %1<nl/>The recording was kept at <filename>%2</filename>",
+                                       outputUrl.toDisplayString(QUrl::PreferLocalFile),
+                                       inputFile));
             return;
         }
+    }
+    // The recording has left the temporary folder, so it no longer needs protecting there.
+    if (saved && inputFromTemp && inputUrl != outputUrl) {
+        QFile::remove(inputFile + s_keepSuffix);
     }
 
     bool copiedPath = false;
@@ -1056,14 +1083,6 @@ void ExportManager::exportVideo(ExportManager::Actions actions, const QUrl &inpu
     if (saved || copiedPath) {
         Q_EMIT videoExported(actions, outputUrl);
     }
-}
-
-void ExportManager::doPrint(QPrinter *printer)
-{
-    ExportTarget target;
-    target.image = m_saveImage;
-    target.timestamp = m_timestamp;
-    doPrint(target, printer);
 }
 
 void ExportManager::doPrint(const ExportTarget &target, QPrinter *printer)

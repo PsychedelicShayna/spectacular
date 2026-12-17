@@ -33,27 +33,30 @@ EmptyPage {
     readonly property real minimumWidth: Math.max(header.implicitWidth, annotationsToolBar.implicitWidth + separator.implicitWidth + footerLoader.implicitWidth, 480)
     readonly property real minimumHeight: header.implicitHeight + Math.max(annotationsToolBar.implicitHeight, footerLoader.implicitHeight)
 
-    function requestClose(index, dirty) {
-        if (dirty) {
-            closeDialog.sessionIndex = index;
-            closeDialog.open();
-        } else {
-            SpectacleCore.closeSession(index);
-        }
+    // The tab a dialog or a pending image insert was started for; 0 when there is none.
+    function currentSessionId() {
+        return SpectacleCore.currentSession ? SpectacleCore.currentSession.sessionId : 0;
+    }
+
+    // A dialog that finishes later acts only if its tab is still the one being edited.
+    function isCurrentEditorSession(sessionId) {
+        return root.editorActive && sessionId !== 0 && root.currentSessionId() === sessionId;
     }
 
     function requestImageInsert(url, center) {
         imageInsertProbe.pendingUrl = url;
         imageInsertProbe.pendingCenter = center;
+        imageInsertProbe.pendingSessionId = root.currentSessionId();
         imageInsertProbe.source = "";
         imageInsertProbe.source = url;
     }
 
     function completeImageInsert(resizeCanvas) {
         const document = SpectacleCore.annotationDocument;
-        if (!document)
+        if (!document || !root.isCurrentEditorSession(imageInsertProbe.pendingSessionId)) {
+            imageInsertProbe.source = "";
             return;
-
+        }
         if (resizeCanvas) {
             const canvas = document.canvasRect;
             const width = imageInsertProbe.sourceSize.width;
@@ -92,10 +95,15 @@ EmptyPage {
     Dialogs.FileDialog {
         id: insertImageDialog
 
+        property var sessionId: 0
+
         title: i18nc("@title:window", "Insert Image")
         fileMode: Dialogs.FileDialog.OpenFile
         nameFilters: [i18nc("@item:inlistbox", "Images (*.png *.jpg *.jpeg *.webp *.bmp *.gif *.tif *.tiff)"), i18nc("@item:inlistbox", "All Files (*)")]
-        onAccepted: contentLoader.item.insertImage(selectedFile)
+        onAccepted: {
+            if (root.isCurrentEditorSession(sessionId))
+                contentLoader.item.insertImage(selectedFile)
+        }
     }
 
     Image {
@@ -103,6 +111,7 @@ EmptyPage {
 
         property url pendingUrl
         property point pendingCenter
+        property var pendingSessionId: 0
 
         visible: false
         asynchronous: true
@@ -110,8 +119,9 @@ EmptyPage {
             if (status === Image.Ready)
                 imageInsertChoiceDialog.open();
             else if (status === Image.Error) {
-                SpectacleCore.insertImage(pendingUrl, pendingCenter,
-                                          contentLoader.item.visibleDocumentSize());
+                if (root.isCurrentEditorSession(pendingSessionId))
+                    SpectacleCore.insertImage(pendingUrl, pendingCenter,
+                                              contentLoader.item.visibleDocumentSize());
                 source = "";
             }
         }
@@ -137,10 +147,15 @@ EmptyPage {
     Dialogs.FileDialog {
         id: embedImageDialog
 
+        property var sessionId: 0
+
         title: i18nc("@title:window", "Embed Image")
         fileMode: Dialogs.FileDialog.OpenFile
         nameFilters: [i18nc("@item:inlistbox", "Images (*.png *.jpg *.jpeg *.webp *.bmp *.gif *.tif *.tiff)"), i18nc("@item:inlistbox", "All Files (*)")]
-        onAccepted: contentLoader.item.embedImageFile(selectedFile)
+        onAccepted: {
+            if (root.isCurrentEditorSession(sessionId))
+                contentLoader.item.embedImageFile(selectedFile)
+        }
     }
 
     Dialogs.ColorDialog {
@@ -211,16 +226,21 @@ EmptyPage {
     QQC.Dialog {
         id: canvasSizeDialog
 
+        property var sessionId: 0
+
         title: i18nc("@title:window", "Canvas Size")
         modal: true
         anchors.centerIn: parent
         standardButtons: QQC.Dialog.Ok | QQC.Dialog.Cancel
         onAboutToShow: {
+            sessionId = root.currentSessionId();
             const canvas = SpectacleCore.annotationDocument.canvasRect;
             resizedCanvasWidth.value = Math.round(canvas.width);
             resizedCanvasHeight.value = Math.round(canvas.height);
         }
         onAccepted: {
+            if (!root.isCurrentEditorSession(sessionId))
+                return;
             const document = SpectacleCore.annotationDocument;
             const canvas = document.canvasRect;
             document.resizeCanvas(Qt.rect(canvas.x, canvas.y,
@@ -261,13 +281,17 @@ EmptyPage {
         id: rasterizeDialog
 
         property var layerId
+        property var sessionId: 0
 
         title: i18nc("@title:window", "Rasterize Layer")
         modal: true
         anchors.centerIn: parent
         standardButtons: QQC.Dialog.Yes | QQC.Dialog.No
         onOpened: standardButton(QQC.Dialog.Yes).forceActiveFocus()
-        onAccepted: SpectacleCore.annotationDocument.rasterizeLayer(layerId)
+        onAccepted: {
+            if (root.isCurrentEditorSession(sessionId))
+                SpectacleCore.annotationDocument.rasterizeLayer(layerId)
+        }
 
         contentItem: QQC.Label {
             text: i18nc("@info", "This is not a raster layer. Rasterize it?")
@@ -280,37 +304,9 @@ EmptyPage {
 
         function onRasterizeRequired(id) {
             rasterizeDialog.layerId = id;
+            rasterizeDialog.sessionId = root.currentSessionId();
             rasterizeDialog.open();
         }
-    }
-
-    QQC.Dialog {
-        id: closeDialog
-
-        property int sessionIndex: -1
-
-        title: i18nc("@title:window", "Save Changes?")
-        modal: true
-        anchors.centerIn: parent
-        width: Math.min(parent.width - Kirigami.Units.largeSpacing * 2, Kirigami.Units.gridUnit * 24)
-
-        contentItem: QQC.Label {
-            text: i18nc("@info", "This document has unsaved changes.")
-            wrapMode: Text.Wrap
-        }
-
-        footer: QQC.DialogButtonBox {
-            standardButtons: QQC.DialogButtonBox.Save | QQC.DialogButtonBox.Discard | QQC.DialogButtonBox.Cancel
-            onClicked: (button) => {
-                const standard = standardButton(button);
-                if (standard === QQC.DialogButtonBox.Save)
-                    SpectacleCore.saveAndCloseSession(closeDialog.sessionIndex);
-                else if (standard === QQC.DialogButtonBox.Discard)
-                    SpectacleCore.closeSession(closeDialog.sessionIndex, true);
-                closeDialog.close();
-            }
-        }
-
     }
 
     QQC.TabBar {
@@ -345,6 +341,7 @@ EmptyPage {
                 required property int index
                 required property string title
                 required property bool dirty
+                required property var session
 
                 readonly property bool current: QQC.TabBar.tabBar.currentIndex === index
 
@@ -371,7 +368,7 @@ EmptyPage {
                     QQC.ToolButton {
                         text: qsTr("×")
                         display: QQC.AbstractButton.TextOnly
-                        onClicked: root.requestClose(index, dirty)
+                        onClicked: SpectacleCore.requestCloseSession(tabButton.session.sessionId)
                         QQC.ToolTip.text: i18nc("@info:tooltip", "Close")
                         QQC.ToolTip.visible: hovered
                     }
@@ -460,7 +457,10 @@ EmptyPage {
                     icon.name: "document-import"
                     shortcut: "I"
                     enabled: root.editorActive && (SpectacleCore.annotationDocument.selectedItem.options & AnnotationTool.TextOption) === 0
-                    onTriggered: insertImageDialog.open()
+                    onTriggered: {
+                        insertImageDialog.sessionId = root.currentSessionId();
+                        insertImageDialog.open();
+                    }
                 }
 
             }
@@ -489,7 +489,10 @@ EmptyPage {
                     text: i18nc("@action:button", "Embed Image")
                     icon.name: "insert-image"
                     enabled: root.editorActive && (SpectacleCore.annotationDocument.selectedItem.options & AnnotationTool.TextOption) === 0
-                    onTriggered: embedImageDialog.open()
+                    onTriggered: {
+                        embedImageDialog.sessionId = root.currentSessionId();
+                        embedImageDialog.open();
+                    }
                 }
             }
 

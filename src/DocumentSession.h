@@ -37,6 +37,7 @@ class DocumentSession : public QObject
     Q_OBJECT
     QML_ELEMENT
     QML_UNCREATABLE("Document sessions are owned by Spectacular")
+    Q_PROPERTY(quint64 sessionId READ sessionId CONSTANT FINAL)
     Q_PROPERTY(DocumentOrigin origin READ origin CONSTANT FINAL)
     Q_PROPERTY(AnnotationDocument *document READ document CONSTANT FINAL)
     Q_PROPERTY(QUrl sourceUrl READ sourceUrl CONSTANT FINAL)
@@ -68,6 +69,8 @@ public:
                              const QDateTime &timestamp = QDateTime::currentDateTime(),
                              QObject *parent = nullptr);
 
+    quint64 sessionId() const;
+    QUrl ownedUrl() const;
     DocumentOrigin origin() const;
     AnnotationDocument *document() const;
     QUrl sourceUrl() const;
@@ -104,6 +107,7 @@ Q_SIGNALS:
     void viewportPositionChanged();
 
 private:
+    const quint64 m_sessionId;
     DocumentOrigin m_origin;
     std::unique_ptr<AnnotationDocument> m_document;
     QUrl m_sourceUrl;
@@ -144,6 +148,7 @@ public:
     QHash<int, QByteArray> roleNames() const override;
 
     DocumentSession *at(int index) const;
+    Q_INVOKABLE DocumentSession *sessionById(quint64 id) const;
     int indexOf(const DocumentSession *session) const;
     DocumentSession *findBySourceUrl(const QUrl &url) const;
     DocumentSession *findByOwnedUrl(const QUrl &url, const DocumentSession *except = nullptr) const;
