@@ -21,11 +21,18 @@ AnnotationViewport {
     property bool captureMode: false
     readonly property bool keysEnabled: enabled && !textTool.shouldShow && !fitPrompt.visible
 
+    // True only while this editor's own paste runs. The capture overlay has one editor per
+    // screen on the same document, and only the one that placed the image asks about it.
+    property bool placingImage: false
+
     // Places the clipboard image centred on a document point, as a new layer in a
     // placement session. Only this editor's document receives it.
     function placeClipboardImage(documentPoint) {
-        if (document && document === SpectacleCore.annotationDocument)
-            SpectacleCore.pasteImage(documentPoint);
+        if (!document || document !== SpectacleCore.annotationDocument)
+            return;
+        placingImage = true;
+        SpectacleCore.pasteImage(documentPoint);
+        placingImage = false;
     }
 
     // The question belongs to one document; switching tabs settles it there (the viewport
@@ -172,7 +179,8 @@ AnnotationViewport {
 
     Connections {
         function onImageFitRequested(document, layerId) {
-            if (document === root.document && root.enabled && !fitPrompt.visible)
+            if (document === root.document && root.enabled && !fitPrompt.visible
+                && (!root.captureMode || root.placingImage))
                 fitPrompt.ask(document, layerId);
         }
 
@@ -231,13 +239,13 @@ AnnotationViewport {
     }
 
     Shortcut {
-        enabled: root.enabled && !fitPrompt.visible
+        enabled: root.enabled && root.document !== null && !fitPrompt.visible
         sequences: [StandardKey.Undo]
         onActivated: root.document.undo()
     }
 
     Shortcut {
-        enabled: root.enabled && !fitPrompt.visible
+        enabled: root.enabled && root.document !== null && !fitPrompt.visible
         sequences: [StandardKey.Redo]
         onActivated: root.document.redo()
     }

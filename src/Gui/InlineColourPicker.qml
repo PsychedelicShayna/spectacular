@@ -41,7 +41,16 @@ ColumnLayout {
     }
 
     function report(final) {
+        discardHexEdit();
         emitEdit(pickedColour, final);
+    }
+
+    // A colour picked any other way wins over hex digits typed but not yet confirmed; the
+    // field shows the picked colour again, so losing focus later applies nothing stale.
+    function discardHexEdit() {
+        hexField.text = Qt.binding(() => root.hexName(root.pickedColour));
+        if (hexField.activeFocus)
+            hexField.focus = false;
     }
 
     // After a complete edit the picker shows what the owner actually holds, which is the old
@@ -288,7 +297,10 @@ ColumnLayout {
                         : Qt.alpha(palette.windowText, 0.4)
                 }
 
-                onClicked: root.emitEdit(Qt.rgba(modelData.r, modelData.g, modelData.b, 1), true)
+                onClicked: {
+                    root.discardHexEdit();
+                    root.emitEdit(Qt.rgba(modelData.r, modelData.g, modelData.b, 1), true);
+                }
             }
         }
     }

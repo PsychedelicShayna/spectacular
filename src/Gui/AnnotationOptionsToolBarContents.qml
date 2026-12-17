@@ -122,6 +122,7 @@ Row {
             MouseArea {
                 anchors.fill: parent
                 acceptedButtons: Qt.RightButton
+                enabled: root.document !== null
                 cursorShape: Qt.PointingHandCursor
                 onClicked: {
                     const current = root.document.canvasBackground;

@@ -24,8 +24,9 @@ EmptyPage {
     readonly property AnnotationDocument document: SpectacleCore.currentSession ? SpectacleCore.currentSession.document : null
     readonly property rect canvasRect: document ? document.canvasRect : Qt.rect(0, 0, 0, 0)
     readonly property bool viewportReady: flickable.width > 0 && flickable.height > 0 && canvasRect.width > 0 && canvasRect.height > 0
-    // Small images are shown at their own size rather than enlarged.
-    readonly property real fitZoom: viewportReady ? Math.min(1, flickable.width / canvasRect.width, flickable.height / canvasRect.height) : 1
+    // Small images are shown at their own size rather than enlarged; huge ones no smaller
+    // than the zoom floor, so the first zoom-out never enlarges them.
+    readonly property real fitZoom: viewportReady ? Math.max(minZoom, Math.min(1, flickable.width / canvasRect.width, flickable.height / canvasRect.height)) : 1
     readonly property real minZoom: 0.01
     readonly property real maxZoom: 8
     readonly property real currentZoom: annotationEditor.scale
@@ -91,6 +92,10 @@ EmptyPage {
             return;
         }
         viewStateRestorePending = false;
+        // A restore positions the view from scratch; a resize still pending for the previous
+        // position would otherwise move it again afterwards.
+        resizeTimer.stop();
+        resizePending = false;
         restoringViewState = true;
         viewSession = null;
         const remembered = session.zoom > 0;
