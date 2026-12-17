@@ -1224,7 +1224,8 @@ bool SpectacleCore::insertImage(const QImage &image, const QPointF &center)
     }
 
     const auto size = image.deviceIndependentSize();
-    const auto topLeft = center - QPointF(size.width() / 2, size.height() / 2);
+    // Whole pixels, so the image stays sharp and a fitted canvas does not gain a pixel.
+    const QPointF topLeft(qRound(center.x() - size.width() / 2), qRound(center.y() - size.height() / 2));
     const auto layerId = document->insertImage(image, topLeft);
     if (!layerId) {
         showErrorMessage(i18nc("@info", "Could not insert the image."));

@@ -40,8 +40,10 @@ EmptyPage {
 
     signal imageInsertRequested(url url, point center)
 
-    // The viewport size the current position was made for, so a resize can keep the centre.
+    // The viewport size the current position was made for. While the actual size differs, a
+    // resize is settling and the offsets are not yet meaningful.
     property size shownViewportSize: Qt.size(0, 0)
+    property bool resizePending: false
 
     function clampContentX(x) {
         return Math.max(-flickable.leftMargin, Math.min(x, flickable.contentWidth - flickable.width + flickable.rightMargin));
@@ -51,11 +53,25 @@ EmptyPage {
         return Math.max(-flickable.topMargin, Math.min(y, flickable.contentHeight - flickable.height + flickable.bottomMargin));
     }
 
+    // The session remembers the canvas point at the viewport centre, in canvas pixels, so a tab
+    // shown again in a differently sized window comes back centred on the same spot.
+    function viewCentre() {
+        return Qt.point((flickable.contentX + flickable.width / 2) / annotationEditor.scale,
+                        (flickable.contentY + flickable.height / 2) / annotationEditor.scale);
+    }
+
+    function showCentre(centre) {
+        flickable.contentX = clampContentX(centre.x * annotationEditor.scale - flickable.width / 2);
+        flickable.contentY = clampContentY(centre.y * annotationEditor.scale - flickable.height / 2);
+    }
+
     function writeViewState() {
-        if (restoringViewState || !viewSession || viewSession.document !== annotationEditor.document)
+        if (restoringViewState || resizePending || !viewSession || viewSession.document !== annotationEditor.document)
+            return;
+        if (flickable.width !== shownViewportSize.width || flickable.height !== shownViewportSize.height)
             return;
         viewSession.zoom = annotationEditor.scale;
-        viewSession.viewportPosition = Qt.point(flickable.contentX, flickable.contentY);
+        viewSession.viewportPosition = viewCentre();
     }
 
     function restoreViewState() {
@@ -83,8 +99,7 @@ EmptyPage {
                 return;
             }
             if (remembered) {
-                flickable.contentX = clampContentX(session.viewportPosition.x);
-                flickable.contentY = clampContentY(session.viewportPosition.y);
+                showCentre(session.viewportPosition);
             } else {
                 flickable.contentX = -(flickable.width - flickable.contentWidth) / 2;
                 flickable.contentY = -(flickable.height - flickable.contentHeight) / 2;
@@ -97,15 +112,20 @@ EmptyPage {
         });
     }
 
-    // A resized viewport keeps the canvas point at its centre where it was.
+    // A resized viewport keeps the canvas point at its centre in place. The Flickable adjusts
+    // its offsets while the size settles, so the remembered centre is applied once it has.
     function keepCentreOnResize() {
-        if (!viewSession || restoringViewState)
+        if (!viewSession || restoringViewState || resizePending)
             return;
-        const dx = (flickable.width - shownViewportSize.width) / 2;
-        const dy = (flickable.height - shownViewportSize.height) / 2;
-        shownViewportSize = Qt.size(flickable.width, flickable.height);
-        flickable.contentX = clampContentX(flickable.contentX - dx);
-        flickable.contentY = clampContentY(flickable.contentY - dy);
+        resizePending = true;
+        Qt.callLater(() => {
+            resizePending = false;
+            if (!viewSession || viewSession.document !== annotationEditor.document)
+                return;
+            shownViewportSize = Qt.size(flickable.width, flickable.height);
+            showCentre(viewSession.viewportPosition);
+            writeViewState();
+        });
     }
 
     function visibleDocumentCenter() {

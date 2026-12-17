@@ -298,7 +298,9 @@ EmptyPage {
         width: Kirigami.Units.gridUnit * 20
         standardButtons: QQC.Dialog.Yes | QQC.Dialog.No
         onAboutToShow: width = root.messageDialogWidth
-        onOpened: standardButton(QQC.Dialog.Yes).forceActiveFocus()
+        // A focused Button only clicks on Space, so Enter is taken here: Enter answers Yes,
+        // Escape answers No, as in the capture overlay's copy of this question.
+        onOpened: contentItem.forceActiveFocus()
         onAccepted: {
             if (targetDocument && targetDocument === root.sessionDocument)
                 targetDocument.rasterizeLayer(layerId);
@@ -307,6 +309,8 @@ EmptyPage {
         contentItem: QQC.Label {
             text: i18nc("@info", "This is not a raster layer. Rasterize it?")
             wrapMode: Text.Wrap
+            Keys.onReturnPressed: rasterizeDialog.accept()
+            Keys.onEnterPressed: rasterizeDialog.accept()
         }
     }
 
