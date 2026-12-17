@@ -604,7 +604,6 @@ EmptyPage {
                         displayMode: QQC.AbstractButton.IconOnly
                         flow: Grid.TopToBottom
                         showUndoRedo: false
-                        showNoneButton: false
                     }
                 }
             }

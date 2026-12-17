@@ -3,20 +3,34 @@
  */
 
 import QtQuick
+import QtQuick.Layouts
 import QtQuick.Templates as T
 import QtQuick.Controls as QQC
+import org.kde.kirigami as Kirigami
 import io.github.psychedelicshayna.spectacular
 import org.kollage
 
 ButtonGrid {
     id: root
     property bool showUndoRedo: true
-    property bool showNoneButton: false
-    property alias checkedButton: toolGroup.checkedButton
+    // The highlighted slot button, derived from the bindings rather than an exclusive
+    // ButtonGroup: a group assigns `checked` directly and would break those bindings.
+    readonly property Item checkedButton: {
+        for (let index = 0; index < slotRepeater.count; ++index) {
+            const button = slotRepeater.itemAt(index)
+            if (button && button.checked) {
+                return button
+            }
+        }
+        return null
+    }
     property bool isFullscreenCapture: false
 
-    readonly property AnnotationTool tool: SpectacleCore.annotationDocument.tool
-    readonly property int toolType: tool?.type ?? AnnotationTool.NoTool
+    AnnotationTools {
+        id: tools
+        document: SpectacleCore.annotationDocument
+        captureMode: root.isFullscreenCapture
+    }
 
     Loader {
         visible: active
@@ -27,11 +41,6 @@ ButtonGrid {
             flow: root.flow
             spacing: root.spacing
         }
-    }
-
-    QQC.ButtonGroup {
-        id: toolGroup
-        exclusive: true
     }
 
     QQC.ToolTip {
@@ -70,12 +79,46 @@ ButtonGrid {
         }
     }
 
-    component ToolButton: QQC.ToolButton {
+    component SlotButton: QQC.ToolButton {
         id: button
-        property string extraHelp: ""
+        required property var modelData
+        readonly property var slot: modelData
+        readonly property bool grouped: slot.members.length > 1
+        readonly property var shownMember: tools.shownMember(slot)
+        readonly property string extraHelp: {
+            const keys = [String(slot.number)].concat(shownMember.letters).join(", ")
+            let help = i18nc("@info:tooltip %1 is a list of keys", "Shortcut: %1", keys)
+            if (shownMember.extraHelp) {
+                help += "\n" + shownMember.extraHelp
+            }
+            if (grouped) {
+                help += "\n" + i18nc("@info:tooltip", "Right-click or press and hold for more tools")
+            }
+            return help
+        }
+        // The icon is centred; the number sits left of it and the triangle right of it.
+        readonly property real iconExtent: Math.max(icon.width, icon.height, Kirigami.Units.iconSizes.smallMedium)
+        readonly property real cornerMargin: Kirigami.Units.smallSpacing / 2
+        readonly property real triangleSize: Kirigami.Units.smallSpacing + Kirigami.Units.smallSpacing / 2
+        readonly property real cornerReserve: Math.max(numberLabel.implicitWidth, triangleSize) + cornerMargin * 2
+
+        implicitWidth: Math.max(display === QQC.AbstractButton.IconOnly
+                                    ? implicitHeight : implicitBackgroundWidth + leftInset + rightInset,
+                                implicitContentWidth + leftPadding + rightPadding,
+                                iconExtent + cornerReserve * 2)
         focusPolicy: root.focusPolicy
         display: root.displayMode
         checkable: true
+        checked: tools.activeIndex(slot) >= 0
+        text: shownMember.text
+        icon.name: shownMember.icon
+        // A click toggles `checked` and so replaces the binding; restore it, or keys that
+        // change the tool later would no longer move the highlight here.
+        onClicked: {
+            tools.activate(shownMember)
+            checked = Qt.binding(() => tools.activeIndex(slot) >= 0)
+        }
+        onPressAndHold: if (grouped) groupPopup.open()
         containmentMask: Item {
             parent: button
             readonly property rect rect: root.flow === Grid.TopToBottom ?
@@ -93,45 +136,37 @@ ButtonGrid {
             when: tooltip.shouldShow(button)
             restoreMode: Binding.RestoreNone
         }
-    }
 
-    component GroupToolButton: ToolButton {
-        id: groupButton
-        required property var members
-        property int leaderIndex: 0
-        readonly property int activeIndex: {
-            for (let index = 0; index < members.length; ++index) {
-                if (members[index].tool === root.toolType) {
-                    return index;
-                }
-            }
-            return leaderIndex;
+        // Takes the press exclusively so a right-click never reaches what lies under the toolbar.
+        TapHandler {
+            acceptedButtons: Qt.RightButton
+            gesturePolicy: TapHandler.WithinBounds
+            onTapped: if (button.grouped) groupPopup.open()
         }
-        readonly property var activeMember: members[activeIndex]
 
-        text: activeMember.text
-        icon.name: activeMember.icon
-        extraHelp: activeMember.extraHelp ?? ""
-        enabled: members.some(member => member.enabled ?? true)
-        checked: members.some(member => member.tool === root.toolType)
-        onClicked: {
-            if (activeMember.enabled ?? true) {
-                root.tool.type = activeMember.tool;
-            }
+        QQC.Label {
+            id: numberLabel
+            x: button.cornerMargin
+            y: button.cornerMargin
+            text: String(button.slot.number)
+            font: Kirigami.Theme.smallFont
+            color: button.palette.buttonText
+            opacity: button.enabled ? 0.7 : 0.35
         }
-        onPressAndHold: groupPopup.open()
 
         Canvas {
-            anchors.right: parent.right
-            anchors.bottom: parent.bottom
-            anchors.margins: 3
-            width: 7
-            height: 7
-            opacity: groupButton.enabled ? 0.75 : 0.35
+            x: button.width - width - button.cornerMargin
+            y: button.height - height - button.cornerMargin
+            width: button.triangleSize
+            height: button.triangleSize
+            visible: button.grouped
+            opacity: button.enabled ? 0.75 : 0.35
+            readonly property color fillColor: button.palette.buttonText
+            onFillColorChanged: requestPaint()
             onPaint: {
                 const context = getContext("2d");
                 context.reset();
-                context.fillStyle = groupButton.palette.buttonText;
+                context.fillStyle = fillColor;
                 context.beginPath();
                 context.moveTo(width, 0);
                 context.lineTo(width, height);
@@ -139,35 +174,36 @@ ButtonGrid {
                 context.closePath();
                 context.fill();
             }
-
-            MouseArea {
-                anchors.fill: parent
-                anchors.margins: -5
-                onClicked: groupPopup.open()
-            }
         }
 
+        // Modal so a press outside only dismisses it, and focused so Escape closes only the
+        // flyout instead of reaching the host's cancel shortcut.
         QQC.Popup {
             id: groupPopup
-            parent: groupButton
-            x: root.flow === Grid.TopToBottom ? groupButton.width : 0
-            y: root.flow === Grid.TopToBottom ? 0 : groupButton.height
-            padding: 2
+            parent: button
+            focus: true
+            modal: true
+            dim: false
+            x: root.flow === Grid.TopToBottom ? (root.mirrored ? -width : button.width) : 0
+            y: root.flow === Grid.TopToBottom ? 0 : button.height
+            margins: 0
+            padding: Kirigami.Units.smallSpacing / 2
             closePolicy: QQC.Popup.CloseOnEscape | QQC.Popup.CloseOnPressOutside
 
-            contentItem: Column {
+            contentItem: ColumnLayout {
+                spacing: 0
                 Repeater {
-                    model: groupButton.members
+                    model: button.grouped ? button.slot.members : []
                     delegate: QQC.ToolButton {
                         required property var modelData
-                        width: implicitWidth
+                        Layout.fillWidth: true
                         display: QQC.AbstractButton.TextBesideIcon
+                        focusPolicy: Qt.StrongFocus
                         text: modelData.text
                         icon.name: modelData.icon
-                        enabled: modelData.enabled ?? true
-                        highlighted: modelData.tool === root.toolType
+                        highlighted: tools.matches(modelData)
                         onClicked: {
-                            root.tool.type = modelData.tool;
+                            tools.activate(modelData);
                             groupPopup.close();
                         }
                     }
@@ -176,125 +212,9 @@ ButtonGrid {
         }
     }
 
-    // Used in the image viewer where one might want to drag and drop or pan around a viewport
-    Loader {
-        active: root.showNoneButton
-        visible: active
-        sourceComponent: ToolButton {
-            QQC.ButtonGroup.group: toolGroup
-            text: i18nc("@action:intoolbar no tool, to allow dragging", "None")
-            icon.name: "transform-browse"
-            onClicked: root.tool.type = AnnotationTool.NoTool
-            // Crop represents NoTool during fullscreen captures.
-            checked: root.toolType === AnnotationTool.NoTool && !root.isFullscreenCapture
-        }
-    }
-    GroupToolButton {
-        QQC.ButtonGroup.group: toolGroup
-        leaderIndex: root.isFullscreenCapture ? 0 : 1
-        members: [
-            {
-                text: i18nc("@action:intoolbar crop image tool", "Crop"),
-                icon: "transform-crop",
-                tool: root.isFullscreenCapture ? AnnotationTool.NoTool : AnnotationTool.CropTool
-            },
-            {
-                text: i18nc("@action:intoolbar select annotation tool", "Select"),
-                icon: "edit-select",
-                tool: AnnotationTool.SelectTool,
-                enabled: SpectacleCore.annotationDocument.undoStackDepth > 0
-            }
-        ]
-    }
-    GroupToolButton {
-        id: shapeButton
-        QQC.ButtonGroup.group: toolGroup
-        members: [
-            {
-                text: i18nc("@action:intoolbar rectangle tool", "Rectangle"),
-                icon: "draw-rectangle",
-                tool: AnnotationTool.RectangleTool,
-                extraHelp: i18nc("@info:tooltip",
-                    "Shift: Snap to diagonal movements\nControl: Resize from center")
-            },
-            {
-                text: i18nc("@action:intoolbar ellipse tool", "Ellipse"),
-                icon: "draw-ellipse",
-                tool: AnnotationTool.EllipseTool,
-                extraHelp: i18nc("@info:tooltip",
-                    "Shift: Snap to diagonal movements\nControl: Resize from center")
-            }
-        ]
-    }
-    ToolButton {
-        QQC.ButtonGroup.group: toolGroup
-        text: i18nc("@action:intoolbar arrow line tool", "Arrow")
-        extraHelp: lineButton.extraHelp
-        icon.name: "draw-arrow"
-        checked: root.toolType === AnnotationTool.ArrowTool
-        onClicked: root.tool.type = AnnotationTool.ArrowTool
-    }
-    ToolButton {
-        id: lineButton
-        QQC.ButtonGroup.group: toolGroup
-        text: i18nc("@action:intoolbar straight line tool", "Line")
-        extraHelp: i18nc("@info:tooltip", "Shift: Snap to 45 degree increments")
-        icon.name: "draw-line"
-        checked: root.toolType === AnnotationTool.LineTool
-        onClicked: root.tool.type = AnnotationTool.LineTool
-    }
-    ToolButton {
-        id: freehandButton
-        QQC.ButtonGroup.group: toolGroup
-        text: i18nc("@action:intoolbar freehand line tool", "Freehand")
-        extraHelp: i18nc("@info:tooltip", "Shift: Snap to straight lines")
-        icon.name: "draw-freehand"
-        checked: root.toolType === AnnotationTool.FreehandTool
-        onClicked: root.tool.type = AnnotationTool.FreehandTool
-    }
-    ToolButton {
-        QQC.ButtonGroup.group: toolGroup
-        text: i18nc("@action:intoolbar text tool", "Text")
-        icon.name: "draw-text"
-        checked: root.toolType === AnnotationTool.TextTool
-        onClicked: root.tool.type = AnnotationTool.TextTool
-    }
-    ToolButton {
-        QQC.ButtonGroup.group: toolGroup
-        text: i18nc("@action:intoolbar image tool", "Image")
-        icon.name: "insert-image"
-        checked: root.toolType === AnnotationTool.ImageTool
-        onClicked: root.tool.type = AnnotationTool.ImageTool
-    }
-    ToolButton {
-        QQC.ButtonGroup.group: toolGroup
-        text: i18nc("@action:intoolbar number stamp tool", "Number")
-        icon.name: "draw-number"
-        checked: root.toolType === AnnotationTool.NumberTool
-        onClicked: root.tool.type = AnnotationTool.NumberTool
-    }
-    ToolButton {
-        QQC.ButtonGroup.group: toolGroup
-        text: i18nc("@action:intoolbar highlighter line tool", "Highlighter")
-        extraHelp: freehandButton.extraHelp
-        icon.name: "draw-highlight"
-        checked: root.toolType === AnnotationTool.HighlighterTool
-        onClicked: root.tool.type = AnnotationTool.HighlighterTool
-    }
-    ToolButton {
-        QQC.ButtonGroup.group: toolGroup
-        text: i18nc("@action:intoolbar pixelate tool", "Pixelate")
-        extraHelp: shapeButton.activeMember.extraHelp
-        icon.name: "pixelate"
-        checked: root.toolType === AnnotationTool.PixelateTool
-        onClicked: root.tool.type = AnnotationTool.PixelateTool
-    }
-    ToolButton {
-        QQC.ButtonGroup.group: toolGroup
-        text: i18nc("@action:intoolbar blur tool", "Blur")
-        extraHelp: shapeButton.activeMember.extraHelp
-        icon.name: "blur"
-        checked: root.toolType === AnnotationTool.BlurTool
-        onClicked: root.tool.type = AnnotationTool.BlurTool
+    Repeater {
+        id: slotRepeater
+        model: tools.toolSlots
+        delegate: SlotButton {}
     }
 }

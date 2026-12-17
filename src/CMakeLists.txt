@@ -161,6 +161,7 @@ qt_target_qml_sources(spectacular
     Gui/AnnotationEditor.qml
     Gui/AnnotationOptionsToolBarContents.qml
     Gui/AnnotationsToolBarContents.qml
+    Gui/AnnotationTools.qml
     Gui/ButtonGrid.qml
     Gui/CancelAction.qml
     Gui/CaptureModeButtonsColumn.qml
