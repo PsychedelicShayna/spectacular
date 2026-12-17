@@ -2673,8 +2673,11 @@ void SpectacleCore::unityLauncherUpdate(const QVariantMap &properties) const
 
 void SpectacleCore::startRecording(VideoPlatform::RecordingMode mode, bool withPointer)
 {
-    if (m_videoPlatform->isRecording() || m_recordingStarting || mode == VideoPlatform::NoRecordingModes) {
-        if (m_recordingStarting || m_videoPlatform->recordingState() == VideoPlatform::RecordingState::Rendering) {
+    // A finished recording that is still being encoded counts as busy as well: the platform
+    // reports it as not recording, but cannot start another one yet.
+    const bool rendering = m_videoPlatform->recordingState() == VideoPlatform::RecordingState::Rendering;
+    if (m_videoPlatform->isRecording() || rendering || m_recordingStarting || mode == VideoPlatform::NoRecordingModes) {
+        if (m_recordingStarting || rendering) {
             InlineMessageModel::instance()->push(InlineMessageModel::Error, i18nc("@info", "A recording is already starting or being saved."));
         }
         return;
@@ -2785,6 +2788,8 @@ void SpectacleCore::activateAction(const QString &actionName, const QVariant &pa
     } else if (actionName == ShortcutActions::self()->recordWindowAction()->objectName()) {
         startRecording(VideoPlatform::Window);
     } else if (actionName == ShortcutActions::self()->openWithoutScreenshotAction()->objectName()) {
+        // Opening the window replaces a pending delayed capture, which must not fire later.
+        retireCapture();
         initGuiNoScreenshot();
     }
 }
