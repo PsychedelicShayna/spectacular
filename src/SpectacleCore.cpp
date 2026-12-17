@@ -1588,15 +1588,18 @@ void SpectacleCore::acceptCapture(std::unique_ptr<AnnotationDocument> document, 
         m_returnToViewer = true;
     }
 
-    const bool userAction = exportActions.testFlag(ExportManager::UserAction);
-    const bool willQuit = exportActions.testAnyFlags(ExportManager::AnyAction) && userAction && Settings::quitAfterSaveCopyExport();
+    if (exportActions.testFlag(ExportManager::SaveAs)) {
+        // The dialog can be cancelled or the write refused. Keep the dirty capture accessible;
+        // imageExported applies quit-after-save only once the file has actually been written.
+        m_startMode = StartMode::Gui;
+        m_returnToViewer = true;
+    }
     // The editor first appears on the screen that holds the middle of the accepted selection.
     const QPointF selectionCenter = metadata.origin + document->canvasRect().center();
     auto session = appendSession(DocumentSession::DocumentOrigin::Capture, std::move(document), {}, {}, {}, i18nc("@title:tab", "Capture"), timestamp);
     session->setCaptureMetadata(metadata);
     m_acceptedSessionId = session->sessionId();
     setHistoryVisible(false);
-    m_returnToViewer &= !willQuit;
     showViewerIfGuiMode(false, selectionCenter);
     SpectacleWindow::setTitleForAll(SpectacleWindow::Unsaved);
     if (!m_terminalCaptureError.isEmpty()) {
