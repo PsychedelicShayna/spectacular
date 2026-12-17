@@ -2069,6 +2069,7 @@ void SpectacleCore::startRecording(VideoPlatform::RecordingMode mode, bool withP
         }
     }
     m_lastRecordingMode = mode;
+    setCurrentVideo({});
     setVideoMode(true);
     const auto &output = m_outputUrl.isLocalFile() ? videoOutputUrl() : QUrl();
     m_videoPlatform->startRecording(output, mode, {}, withPointer);
