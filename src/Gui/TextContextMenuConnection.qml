@@ -6,9 +6,14 @@ import QtQuick
 import io.github.psychedelicshayna.spectacular
 
 // Opens the text context menu on a right click inside `target`, a TextInput or TextEdit.
-// Text items have no pressed signal, so a tap handler on the item itself is used.
-TapHandler {
+// The right press is taken here before the text item sees it: a text item moves its cursor
+// on any press, which would drop the selection the menu's Copy and Cut act on.
+MouseArea {
+    required property Item target
+
     parent: target
+    anchors.fill: parent
     acceptedButtons: Qt.RightButton
-    onTapped: TextContextMenu.popup(target)
+    cursorShape: Qt.IBeamCursor
+    onPressed: TextContextMenu.popup(target)
 }
