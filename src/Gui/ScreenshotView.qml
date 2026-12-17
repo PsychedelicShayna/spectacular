@@ -26,7 +26,7 @@ EmptyPage {
     readonly property real currentZoom: annotationEditor.scale
     property bool restoringViewState: false
     property bool viewStateRestorePending: false
-    // Viewer mode is read-only: it keeps zoom, pan and drag-out but takes no edits.
+    // Viewer mode is read-only: it keeps zoom and pan but takes no edits.
     readonly property bool editable: !SpectacleCore.historyVisible
 
     background: Rectangle {
