@@ -73,3 +73,27 @@ ecm_add_test(
     TEST_NAME "export_hooks_test"
     LINK_LIBRARIES Qt::Test Qt::Gui Qt::Qml KF6::I18n KF6::ConfigCore KF6::ConfigGui
 )
+
+# Starts the built spectacular on an image under the offscreen platform and fails on any QML
+# warning or error, a crash, or a missing editor. The generic plugin from the same source is
+# loaded into the binary to tell when the editor shows the image and to close the window.
+if(BUILD_TESTING)
+    find_program(DBUS_RUN_SESSION dbus-run-session REQUIRED)
+    set(STARTUP_SMOKE_PLUGIN_DIR ${CMAKE_CURRENT_BINARY_DIR}/startup-smoke-plugins)
+    file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/StartupSmokePlugin.json "{ \"Keys\": [ \"startupsmoke\" ] }\n")
+
+    add_library(startup_smoke_plugin MODULE StartupSmokeTest.cpp)
+    target_compile_definitions(startup_smoke_plugin PRIVATE STARTUP_SMOKE_PLUGIN)
+    target_include_directories(startup_smoke_plugin PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+    target_link_libraries(startup_smoke_plugin PRIVATE Qt::Gui Qt::Qml Qt::Quick)
+    set_target_properties(startup_smoke_plugin PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${STARTUP_SMOKE_PLUGIN_DIR}/generic)
+
+    add_executable(startup_smoke_test StartupSmokeTest.cpp)
+    target_compile_definitions(startup_smoke_test PRIVATE
+        SPECTACULAR_BINARY="$<TARGET_FILE:spectacular>"
+        STARTUP_SMOKE_PLUGIN_DIR="${STARTUP_SMOKE_PLUGIN_DIR}")
+    target_link_libraries(startup_smoke_test PRIVATE Qt::Test Qt::Gui)
+    add_dependencies(startup_smoke_test spectacular startup_smoke_plugin)
+    # Its own session bus, so the single-instance service never reaches a running spectacular.
+    add_test(NAME startup_smoke_test COMMAND ${DBUS_RUN_SESSION} -- $<TARGET_FILE:startup_smoke_test>)
+endif()

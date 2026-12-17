@@ -16,6 +16,8 @@ depends=('kollage-local' 'kconfig' 'kcoreaddons' 'kcrash' 'kdbusaddons' 'kglobal
          'libxcb' 'purpose' 'qt6-base' 'qt6-declarative' 'qt6-multimedia' 'qt6-wayland'
          'tesseract')
 makedepends=('cmake' 'ninja' 'extra-cmake-modules' 'git' 'plasma-wayland-protocols')
+# The startup test runs spectacular on its own session bus.
+checkdepends=('dbus')
 # Deliberately coinstallable with the system spectacle: this fork uses its own binary
 # name, application id and config file, so neither package clobbers the other.
 options=('!strip')
