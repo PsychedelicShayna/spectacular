@@ -43,6 +43,11 @@ public:
     // Makes this overlay the one carrying the editor, e.g. when it is clicked while another has it.
     void claimInteraction();
 
+    /// While held, the interactive overlay keeps the editor and the other overlays ignore
+    /// pointer input. Used while a decision is pending on the interactive overlay.
+    Q_INVOKABLE void holdInteraction(bool held);
+    static bool isInteractionHeld();
+
 public Q_SLOTS:
     bool accept();
     void cancel();
@@ -78,4 +83,5 @@ private:
     static QList<CaptureWindow *> s_captureWindowInstances;
     static qreal s_maxDevicePixelRatio;
     static CaptureWindow *s_interactiveWindow;
+    static bool s_interactionHeld;
 };

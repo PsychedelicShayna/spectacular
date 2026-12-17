@@ -10,6 +10,7 @@
 #include "DebugUtils.h"
 #include "Geometry.h"
 #include "Selection.h"
+#include "SpectacleCore.h"
 #include "settings.h"
 
 #include <KLocalizedString>
@@ -56,6 +57,23 @@ QPointF mapSceneToLogicalGlobalPoint(const QPointF &point, QQuickItem *item)
     auto window = item ? item->window() : nullptr;
     Q_ASSERT(window != nullptr);
     return point + G::mapFromPlatformPoint(window->position(), window->devicePixelRatio());
+}
+
+// Crop is the overlay's NoTool. Only then does the overlay itself own left-button gestures
+// and plain right-clicks; with any other tool a press that reaches the overlay was refused by
+// the annotation editor and must not move the selection or change its scope.
+static bool cropOwnsPointer()
+{
+    const auto core = SpectacleCore::instance();
+    if (core->videoMode()) {
+        return true;
+    }
+    const auto document = core->annotationDocument();
+    if (!document) {
+        return true;
+    }
+    const auto type = document->tool()->type();
+    return type == AnnotationTool::NoTool || type == AnnotationTool::CropTool;
 }
 
 // SelectionEditorPrivate =====================
@@ -162,6 +180,12 @@ public:
     QPointer<QQuickItem> motionItem;
     QPointF pendingMousePos;
     bool motionPending = false;
+    // Whether the current left-button gesture belongs to the crop tool.
+    bool pointerOwned = false;
+    // Whether the owned gesture has moved since its press. Scope changes and release-to-capture
+    // wait for actual movement, so clicks and double-clicks keep a Window or Monitor selection.
+    bool dragStarted = false;
+    QPointF pressPos;
     // True until a sample has been applied for the frame being prepared. Reopened when that
     // frame is presented, or after one refresh interval when the sample changed nothing visible.
     bool frameOpen = true;
@@ -213,6 +237,8 @@ void SelectionEditorPrivate::clearInteraction()
     motionItem.clear();
     pressedKeys.clear();
     disableArrowKeys = false;
+    pointerOwned = false;
+    dragStarted = false;
     initialMouseOffset = {};
     setDragLocation(Location::None);
     setMagnifierLocation(Location::FollowMouse);
@@ -646,18 +672,25 @@ void SelectionEditor::reset()
 bool SelectionEditor::eventFilter(QObject *watched, QEvent *event)
 {
     if (const auto window = qobject_cast<CaptureWindow *>(watched)) {
-        if (event->type() == QEvent::MouseButtonPress) {
-            // A press on an overlay that is not interactive (entered mid-drag or while typing
-            // elsewhere) moves the editor here before the press is delivered.
-            window->claimInteraction();
-            auto mouseEvent = static_cast<QMouseEvent *>(event);
-            if (mouseEvent->button() == Qt::RightButton) {
-                mousePressEvent(window->contentItem(), mouseEvent);
+        switch (event->type()) {
+        case QEvent::MouseButtonPress:
+        case QEvent::MouseButtonRelease:
+        case QEvent::MouseButtonDblClick:
+        case QEvent::MouseMove:
+        case QEvent::Wheel:
+            // While a decision is pending on the interactive overlay, the others stay inert.
+            if (CaptureWindow::isInteractionHeld() && !window->isInteractive()) {
+                event->accept();
                 return true;
             }
-        } else if (event->type() == QEvent::MouseButtonRelease && static_cast<QMouseEvent *>(event)->button() == Qt::RightButton) {
-            event->accept();
-            return true;
+            if (event->type() == QEvent::MouseButtonPress) {
+                // A press on an overlay that is not interactive (entered mid-drag or while typing
+                // elsewhere) moves the editor here before the press is delivered.
+                window->claimInteraction();
+            }
+            break;
+        default:
+            break;
         }
         return false;
     }
@@ -699,12 +732,21 @@ bool SelectionEditor::eventFilter(QObject *watched, QEvent *event)
 void SelectionEditor::keyPressEvent(QQuickItem *item, QKeyEvent *event)
 {
     Q_UNUSED(item);
+    // A pending decision owns the keyboard; the overlay must not accept or nudge behind it.
+    if (CaptureWindow::isInteractionHeld()) {
+        return;
+    }
     d->flushMotion();
     d->pressedKeys.insert(event->keyCombination().key());
     switch (event->key()) {
     case Qt::Key_Return:
     case Qt::Key_Enter:
-        acceptSelection();
+        // Enter finishes a transform or placement before it can accept the capture.
+        if (const auto document = SpectacleCore::instance()->annotationDocument(); document && document->transformActive()) {
+            document->commitSelectionTransform();
+        } else if ((event->modifiers() & ~Qt::KeypadModifier) == Qt::NoModifier) {
+            acceptSelection();
+        }
         event->accept();
         break;
     case Qt::Key_Up:
@@ -767,20 +809,28 @@ void SelectionEditor::mousePressEvent(QQuickItem *item, QMouseEvent *event)
     }
 
     if (event->button() & (Qt::LeftButton | Qt::RightButton)) {
+        if (!cropOwnsPointer()) {
+            return;
+        }
         d->flushMotion();
-        item->setFocus(true);
         auto scenePosition = G::dprRound(event->scenePosition(), item->window()->devicePixelRatio());
         d->mousePos = mapSceneToLogicalGlobalPoint(scenePosition, item);
         Q_EMIT mousePositionChanged();
         if (event->button() & Qt::RightButton) {
-            d->cycleScope();
+            // Shift+right belongs to the editor's layer move, even when it misses every layer.
+            if (event->modifiers() == Qt::NoModifier) {
+                d->cycleScope();
+            }
             event->accept();
             return;
         }
-        if (d->scope != Region) {
-            d->setScope(Region, d->lastRegionRect);
-        }
-        d->setDragLocation(d->mouseLocation(d->mousePos));
+        item->setFocus(true);
+        d->pointerOwned = true;
+        d->dragStarted = false;
+        d->pressPos = d->mousePos;
+        // A Window, Monitor or All Screens selection stays until the pointer actually moves, so a
+        // click or double-click acts on it. A drag from it draws a new region.
+        d->setDragLocation(d->scope == Region ? d->mouseLocation(d->mousePos) : Location::Outside);
         d->setMagnifierLocation(d->dragLocation);
         d->initialMouseOffset = d->determineInitialMouseOffset();
         d->disableArrowKeys = true;
@@ -831,6 +881,15 @@ void SelectionEditorPrivate::applyMotion(QQuickItem *item, const QPointF &positi
     mousePos = position;
     Q_EMIT q->mousePositionChanged();
     if (dragLocation != Location::None) {
+        if (!dragStarted) {
+            if (position == pressPos) {
+                return;
+            }
+            dragStarted = true;
+            if (scope != SelectionEditor::Region) {
+                setScope(SelectionEditor::Region, {});
+            }
+        }
         setMagnifierLocation(dragLocation);
     }
     switch (dragLocation) {
@@ -891,6 +950,9 @@ void SelectionEditorPrivate::applyMotion(QQuickItem *item, const QPointF &positi
 void SelectionEditor::mouseReleaseEvent(QQuickItem *item, QMouseEvent *event)
 {
     d->flushMotion();
+    if (!d->pointerOwned || event->button() != Qt::LeftButton) {
+        return;
+    }
     if (d->dragLocation != Location::None && item->window()) {
         // The release carries the true end of the drag; a click without motion stays a click.
         const auto scenePosition = G::dprRound(event->scenePosition(), item->window()->devicePixelRatio());
@@ -900,25 +962,30 @@ void SelectionEditor::mouseReleaseEvent(QQuickItem *item, QMouseEvent *event)
         }
     }
     const auto releasedLocation = d->dragLocation;
+    const bool dragged = d->dragStarted;
+    d->pointerOwned = false;
+    d->dragStarted = false;
     d->disableArrowKeys = false;
     d->setDragLocation(Location::None);
     d->setMagnifierLocation(Location::FollowMouse);
     d->initialMouseOffset = {};
-    if (event->button() == Qt::LeftButton) {
-        if (releasedLocation == Location::Outside && (Settings::useReleaseToCapture() || d->forceReleaseCapture)) {
-            acceptSelection();
-        } else if (releasedLocation == Location::Inside) {
-            item->setCursor(Qt::OpenHandCursor);
-        }
+    if (releasedLocation == Location::Outside && dragged && (Settings::useReleaseToCapture() || d->forceReleaseCapture)) {
+        acceptSelection();
+    } else if (releasedLocation == Location::Inside) {
+        item->setCursor(Qt::OpenHandCursor);
     }
     event->accept();
 }
 
 void SelectionEditor::mouseDoubleClickEvent(QQuickItem *item, QMouseEvent *event)
 {
-    Q_UNUSED(item)
     d->flushMotion();
-    if (event->button() == Qt::LeftButton && (d->selection->contains(d->mousePos) || d->selection->isEmpty())) {
+    if (event->button() != Qt::LeftButton || !item->window() || !cropOwnsPointer()) {
+        return;
+    }
+    const auto scenePosition = G::dprRound(event->scenePosition(), item->window()->devicePixelRatio());
+    const auto position = mapSceneToLogicalGlobalPoint(scenePosition, item);
+    if (d->selection->contains(position)) {
         acceptSelection();
     }
     d->setMagnifierLocation(Location::FollowMouse);

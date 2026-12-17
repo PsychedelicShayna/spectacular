@@ -29,6 +29,7 @@ using namespace Qt::StringLiterals;
 QList<CaptureWindow *> CaptureWindow::s_captureWindowInstances = {};
 qreal CaptureWindow::s_maxDevicePixelRatio = 1;
 CaptureWindow *CaptureWindow::s_interactiveWindow = nullptr;
+bool CaptureWindow::s_interactionHeld = false;
 
 CaptureWindow::CaptureWindow(Mode mode, QScreen *screen, QQmlEngine *engine, QWindow *parent)
     : SpectacleWindow(engine, parent)
@@ -117,6 +118,7 @@ CaptureWindow::~CaptureWindow()
     s_captureWindowInstances.removeOne(this);
     if (s_interactiveWindow == this) {
         s_interactiveWindow = nullptr;
+        s_interactionHeld = false;
         // Hand the editor to a remaining visible overlay; during teardown none is visible.
         for (auto window : std::as_const(s_captureWindowInstances)) {
             if (window->isVisible()) {
@@ -161,7 +163,8 @@ bool CaptureWindow::isInteractive() const
 
 void CaptureWindow::setInteractiveWindow(CaptureWindow *window)
 {
-    if (s_interactiveWindow == window) {
+    // A pending decision keeps the editor where it was asked; only teardown may move it.
+    if (s_interactiveWindow == window || (s_interactionHeld && s_interactiveWindow)) {
         return;
     }
     auto previous = s_interactiveWindow;
@@ -199,6 +202,16 @@ bool CaptureWindow::isEditingText()
 void CaptureWindow::claimInteraction()
 {
     setInteractiveWindow(this);
+}
+
+void CaptureWindow::holdInteraction(bool held)
+{
+    s_interactionHeld = held && isInteractive();
+}
+
+bool CaptureWindow::isInteractionHeld()
+{
+    return s_interactionHeld;
 }
 
 void CaptureWindow::handOverToPointerScreen()
@@ -240,7 +253,7 @@ void CaptureWindow::setMode(CaptureWindow::Mode mode)
 
 bool CaptureWindow::accept()
 {
-    return SelectionEditor::instance()->acceptSelection();
+    return !s_interactionHeld && SelectionEditor::instance()->acceptSelection();
 }
 
 void CaptureWindow::cancel()
@@ -248,24 +261,34 @@ void CaptureWindow::cancel()
     SpectacleCore::instance()->cancelScreenshot();
 }
 
+// The window-level shortcuts below are not blocked by an open QML dialog, so they check
+// the pending decision themselves.
 void CaptureWindow::save()
 {
-    SelectionEditor::instance()->acceptSelection(ExportManager::Save | ExportManager::UserAction);
+    if (!s_interactionHeld) {
+        SelectionEditor::instance()->acceptSelection(ExportManager::Save | ExportManager::UserAction);
+    }
 }
 
 void CaptureWindow::saveAs()
 {
-    SelectionEditor::instance()->acceptSelection(ExportManager::SaveAs | ExportManager::UserAction);
+    if (!s_interactionHeld) {
+        SelectionEditor::instance()->acceptSelection(ExportManager::SaveAs | ExportManager::UserAction);
+    }
 }
 
 void CaptureWindow::copyImage()
 {
-    SelectionEditor::instance()->acceptSelection(ExportManager::CopyImage | ExportManager::UserAction);
+    if (!s_interactionHeld) {
+        SelectionEditor::instance()->acceptSelection(ExportManager::CopyImage | ExportManager::UserAction);
+    }
 }
 
 void CaptureWindow::copyLocation()
 {
-    SelectionEditor::instance()->acceptSelection(ExportManager::Save | ExportManager::CopyPath | ExportManager::UserAction);
+    if (!s_interactionHeld) {
+        SelectionEditor::instance()->acceptSelection(ExportManager::Save | ExportManager::CopyPath | ExportManager::UserAction);
+    }
 }
 
 void CaptureWindow::exposeEvent(QExposeEvent *event)
