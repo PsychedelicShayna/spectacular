@@ -112,11 +112,16 @@ QDateTime ExportManager::timestamp() const
 
 // native file save helpers
 
+// The local path a save location refers to. Naming never creates directories; only a real
+// write does (see localSave), so copying to the clipboard never touches the library.
+static QString saveLocationPath(const QUrl &saveUrl)
+{
+    return QDir::cleanPath(saveUrl.isRelative() ? saveUrl.toString() : saveUrl.toLocalFile());
+}
+
 static QString ensureDefaultLocationExists(const QUrl &saveUrl)
 {
-    QString savePath = saveUrl.isRelative() ? saveUrl.toString() : saveUrl.toLocalFile();
-    savePath = QDir::cleanPath(savePath);
-
+    const QString savePath = saveLocationPath(saveUrl);
     QDir savePathDir(savePath);
     if (!(savePathDir.exists())) {
         savePathDir.mkpath(u"."_s);
@@ -136,7 +141,7 @@ QString ExportManager::defaultVideoSaveLocation()
 
 QUrl ExportManager::getAutosaveFilename() const
 {
-    const QString baseDir = defaultSaveLocation();
+    const QString baseDir = saveLocationPath(Settings::imageSaveLocation());
     const QDir baseDirPath(baseDir);
     const QString filename =
         formattedFilename(Settings::imageFilenameTemplate(), m_timestamp, ImageMetaData::windowTitle(m_saveImage), Settings::imageSaveLocation());
@@ -251,13 +256,88 @@ inline static void removePlaceholderAndSeparators(const QString &placeholder, QS
     string.remove(placeholder);
 }
 
+// A regex matching every file name the last path segment of nameTemplate can produce, whatever
+// its date, time and window title were. Capture group 1 holds the first <#> counter. It has to
+// be built from the template: the formatted name already contains this capture's date, so
+// matching against it only finds files taken in the same second.
+static QString numberingPattern(const QString &segment, bool timestampValid)
+{
+    static const QRegularExpression tokenRE(u"<([^<>/]+)>"_s);
+    static const QStringList numericTokens{u"d"_s,
+                                           u"dd"_s,
+                                           u"M"_s,
+                                           u"MM"_s,
+                                           u"yy"_s,
+                                           u"yyyy"_s,
+                                           u"H"_s,
+                                           u"HH"_s,
+                                           u"h"_s,
+                                           u"hh"_s,
+                                           u"m"_s,
+                                           u"mm"_s,
+                                           u"s"_s,
+                                           u"ss"_s,
+                                           u"z"_s,
+                                           u"zz"_s,
+                                           u"zzz"_s,
+                                           u"UnixTime"_s};
+    QString pattern;
+    bool haveCounter = false;
+    qsizetype position = 0;
+    for (auto it = tokenRE.globalMatch(segment); it.hasNext();) {
+        const auto match = it.next();
+        const QString key = match.captured(1);
+        const bool isTitle = key == u"title"_s;
+        const bool isCounter = key.count(u'#') == key.size();
+        const bool isDateTime = std::any_of(ExportManager::filenamePlaceholders.cbegin(), ExportManager::filenamePlaceholders.cend(), [&key](const auto &p) {
+            return p.base == key && p.flags.testAnyFlags(ExportManager::Placeholder::Date | ExportManager::Placeholder::Time);
+        });
+        if (!isTitle && !isCounter && !(isDateTime && timestampValid)) {
+            continue; // Not a placeholder: it stays in the name literally.
+        }
+        pattern += QRegularExpression::escape(segment.mid(position, match.capturedStart() - position));
+        position = match.capturedEnd();
+        if (isTitle) {
+            pattern += u".+?"_s;
+        } else if (isCounter) {
+            pattern += (haveCounter ? u"\\d{%1,}"_s : u"(\\d{%1,})"_s).arg(key.size());
+            haveCounter = true;
+        } else {
+            pattern += numericTokens.contains(key) ? u"\\d+"_s : u".+?"_s;
+        }
+    }
+    pattern += QRegularExpression::escape(segment.mid(position));
+    if (!haveCounter) {
+        return {};
+    }
+    // autoIncrementFilename may append "-N" before the extension.
+    return u"^%1(?:-\\d+)?(?:\\.[^./]+)?$"_s.arg(pattern);
+}
+
+// One pattern for names written with a window title, one for names written without one, since
+// an absent title also takes the separators around it.
+static QList<QRegularExpression> numberingPatterns(const QString &nameTemplate, bool timestampValid)
+{
+    QString untitled = nameTemplate;
+    removePlaceholderAndSeparators(u"<title>"_s, untitled);
+    untitled.replace(QRegularExpression(u"/+"_s), u"/"_s);
+    QList<QRegularExpression> patterns;
+    for (const auto &segment : {nameTemplate.section(u'/', -1), untitled.section(u'/', -1)}) {
+        const QRegularExpression re(numberingPattern(segment, timestampValid));
+        if (!re.pattern().isEmpty() && re.isValid()) {
+            patterns.append(re);
+        }
+    }
+    return patterns;
+}
+
 QString ExportManager::formattedFilename(const QString &nameTemplate, const QDateTime &timestamp, const QString &windowTitle, const QUrl &saveLocation)
 {
     if (nameTemplate.isEmpty()) {
         return u"Screenshot"_s;
     }
     QString result = nameTemplate;
-    QString baseDir = saveLocation.isValid() ? ensureDefaultLocationExists(saveLocation) : QString{};
+    QString baseDir = saveLocation.isValid() ? saveLocationPath(saveLocation) : QString{};
 
     if (!windowTitle.isEmpty()) {
         QString title = windowTitle;
@@ -303,20 +383,9 @@ QString ExportManager::formattedFilename(const QString &nameTemplate, const QDat
     paddingRE.setPattern(u"<(#+)>"_s);
     QRegularExpressionMatchIterator it = paddingRE.globalMatch(result);
     if (it.hasNext()) {
-        // strip any subdirectories from the template to construct the filename matching regex
-        // we are matching filenames only, not paths
-        QString resultCopy = QRegularExpression::escape(result.section(u'/', -1));
         QList<QRegularExpressionMatch> matches;
         while (it.hasNext()) {
-            QRegularExpressionMatch paddingMatch = it.next();
-            matches.push_back(paddingMatch);
-            // determine padding value
-            int paddedLength = 1;
-            if (!paddingMatch.captured(1).isEmpty()) {
-                paddedLength = paddingMatch.captured(1).length();
-            }
-            QString escapedMatch = QRegularExpression::escape(paddingMatch.captured());
-            resultCopy.replace(escapedMatch, u"(\\d{%1,})"_s.arg(QString::number(paddedLength)));
+            matches.push_back(it.next());
         }
         if (result.contains(u'/')) {
             // In case the filename template contains a subdirectory,
@@ -324,25 +393,14 @@ QString ExportManager::formattedFilename(const QString &nameTemplate, const QDat
             // so let's add that to baseDir before we search for files.
             baseDir += u"/%1"_s.arg(result.section(u'/', 0, -2));
         }
-        // search save directory for files
-        QDir dir(baseDir);
-        const QStringList fileNames = dir.entryList(QDir::Files, QDir::Name);
         int highestFileNumber = 0;
-
-        // if there are files in the directory...
-        if (fileNames.length() > 0) {
-            QRegularExpression fileNumberRE;
-            fileNumberRE.setPattern(resultCopy);
-            // ... check the file names for string matching token with padding specified in result
-            const QStringList filteredFiles = fileNames.filter(fileNumberRE);
-            // if there are files in the directory that look like the file name with sequential numbering
-            if (filteredFiles.length() > 0) {
-                // loop through filtered file names looking for highest number
-                for (const QString &filteredFile : filteredFiles) {
-                    int currentFileNumber = fileNumberRE.match(filteredFile).captured(1).toInt();
-                    if (currentFileNumber > highestFileNumber) {
-                        highestFileNumber = currentFileNumber;
-                    }
+        const auto fileNumberPatterns = numberingPatterns(nameTemplate, timestamp.isValid());
+        const QStringList fileNames = fileNumberPatterns.isEmpty() ? QStringList() : QDir(baseDir).entryList(QDir::Files, QDir::Name);
+        for (const QString &fileName : fileNames) {
+            for (const auto &fileNumberRE : fileNumberPatterns) {
+                const auto fileMatch = fileNumberRE.match(fileName);
+                if (fileMatch.hasMatch()) {
+                    highestFileNumber = std::max(highestFileNumber, fileMatch.captured(1).toInt());
                 }
             }
         }
@@ -457,6 +515,22 @@ QImage scaledImageFromSubGeometry(const QImage &image)
                              fastScale ? Qt::FastTransformation : Qt::SmoothTransformation);
 }
 
+// The pixels to hand to an encoder or the clipboard. Capture metadata steers naming and scaling,
+// but PNG writers embed QImage text, and a window title must not leak into every shared file.
+static QImage exportedImage(const QImage &image)
+{
+    const QImage scaled = scaledImageFromSubGeometry(image);
+    if (scaled.textKeys().isEmpty()) {
+        return scaled;
+    }
+    QImage pixels(scaled.constBits(), scaled.width(), scaled.height(), scaled.bytesPerLine(), scaled.format());
+    pixels.setColorTable(scaled.colorTable());
+    pixels.setDotsPerMeterX(scaled.dotsPerMeterX());
+    pixels.setDotsPerMeterY(scaled.dotsPerMeterY());
+    pixels.setDevicePixelRatio(scaled.devicePixelRatio());
+    return pixels.copy();
+}
+
 bool ExportManager::writeImage(QIODevice *device, const QByteArray &suffix, QByteArrayView encodedImage)
 {
     if (!encodedImage.isNull()) {
@@ -485,7 +559,7 @@ bool ExportManager::writeImage(QIODevice *device, const QByteArray &suffix, QByt
     }
     // Scale image to original scale if possible.
     // This is done here because we need the highest resolution version in the rest of the app.
-    return imageWriter.write(scaledImageFromSubGeometry(m_saveImage));
+    return imageWriter.write(exportedImage(m_saveImage));
 }
 
 bool ExportManager::localSave(const QUrl &url, const QString &suffix, QByteArrayView encodedImage)
@@ -761,7 +835,7 @@ void ExportManager::exportImage(const ExportTarget &target, ExportManager::Actio
         // paste as the preferred format without decompression. The issue with
         // that is that some apps like Discord won't copy temp files when in a
         // Flatpak even if you use KUrlMimeData::exportUrlsToPortal().
-        auto image = scaledImageFromSubGeometry(m_saveImage);
+        const auto image = exportedImage(m_saveImage);
         QByteArray encodedImage;
         if (hasSharedImageData) {
             encodedImage = sharedImageData;

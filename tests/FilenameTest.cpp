@@ -5,10 +5,12 @@
 #include <QDir>
 #include <QFile>
 #include <QLocale>
+#include <QTemporaryDir>
 #include <QTest>
 #include <QUuid>
 
 #include "ExportManager.h"
+#include "ImageMetaData.h"
 
 using namespace Qt::StringLiterals;
 
@@ -28,7 +30,10 @@ private Q_SLOTS:
     void testDateTokens();
     void testWindowTitle();
     void testNumbering();
+    void testNumberingAcrossDates_data();
+    void testNumberingAcrossDates();
     void testCombined();
+    void testWrittenImageUsesSourceScaleWithoutMetadata();
 };
 
 void FilenameTest::initTestCase()
@@ -125,13 +130,67 @@ void FilenameTest::testNumbering()
     file.remove();
 }
 
+void FilenameTest::testNumberingAcrossDates_data()
+{
+    QTest::addColumn<QString>("existing");
+    QTest::addColumn<QString>("nameTemplate");
+    QTest::addColumn<QString>("windowTitle");
+    QTest::addColumn<QString>("expectedPrefix");
+
+    const auto flamesnip = u"<#>_flamesnip_<yyyy>-<MM>-<dd>_<HH>-<mm>-<ss>"_s;
+    QTest::newRow("flamesnip index continues on another day") << u"2113_flamesnip_2026-12-01_10-00-00.png"_s << flamesnip << QString() << u"2114_flamesnip_"_s;
+    QTest::newRow("auto-increment suffix still counts") << u"2113_flamesnip_2026-12-01_10-00-00-1.png"_s << flamesnip << QString() << u"2114_flamesnip_"_s;
+    QTest::newRow("unrelated names are ignored") << u"2113_other_2026-12-01_10-00-00.png"_s << flamesnip << QString() << u"1_flamesnip_"_s;
+    QTest::newRow("title before counter, title present") << u"Editor_2113.png"_s << u"<title>_<#>"_s << u"Editor"_s << u"Editor_2114"_s;
+    QTest::newRow("title before counter, title absent") << u"2113.png"_s << u"<title>_<#>"_s << QString() << u"2114"_s;
+    QTest::newRow("month names and padding") << u"0041_Mar_x.png"_s << u"<####>_<MMM>_x"_s << QString() << u"0042_"_s;
+}
+
+void FilenameTest::testNumberingAcrossDates()
+{
+    QFETCH(QString, existing);
+    QFETCH(QString, nameTemplate);
+    QFETCH(QString, windowTitle);
+    QFETCH(QString, expectedPrefix);
+
+    QTemporaryDir library;
+    QVERIFY(library.isValid());
+    QFile file(library.filePath(existing));
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.close();
+
+    const auto later = QDateTime::fromString(u"2026-12-17T09:30:15"_s, Qt::ISODate);
+    const auto name = mExportManager->formattedFilename(nameTemplate, later, windowTitle, QUrl::fromLocalFile(library.path()));
+    QVERIFY2(name.startsWith(expectedPrefix), qPrintable(name));
+}
+
 void FilenameTest::testCombined()
 {
     static const auto filenameTemplate = u"App_<title>/Date_<yyyy><MM><dd>_Time_<hh>:<mm>:<ss><AP><notaplaceholder>"_s;
-    QCOMPARE(mExportManager->formattedFilename(filenameTemplate, timestamp, defaultTitle),
-             u"App_Spectacle/Date_20190322_Time_08:43:25PM<notaplaceholder>"_s);
-    QCOMPARE(mExportManager->formattedFilename(filenameTemplate, timestamp),
-             u"App/Date_20190322_Time_08:43:25PM<notaplaceholder>"_s);
+    QCOMPARE(mExportManager->formattedFilename(filenameTemplate, timestamp, defaultTitle), u"App_Spectacle/Date_20190322_Time_08:43:25PM<notaplaceholder>"_s);
+    QCOMPARE(mExportManager->formattedFilename(filenameTemplate, timestamp), u"App/Date_20190322_Time_08:43:25PM<notaplaceholder>"_s);
+}
+
+void FilenameTest::testWrittenImageUsesSourceScaleWithoutMetadata()
+{
+    // A 2x render of a region that lies only on a 1x screen is written at 1x, and the
+    // capture metadata that decided this stays out of the file.
+    QImage image(200, 100, QImage::Format_ARGB32_Premultiplied);
+    image.fill(Qt::red);
+    image.setDevicePixelRatio(2);
+    ImageMetaData::setLogicalXY(image, 0, 0);
+    ImageMetaData::setWindowTitle(image, u"Private window title"_s);
+    ImageMetaData::setSubGeometryList(image, {ImageMetaData::subGeometryPropertyMap(QRectF(0, 0, 100, 50), 1.0)});
+
+    ExportManager::ExportTarget target;
+    target.image = image;
+    target.timestamp = timestamp;
+    const QUrl url = mExportManager->tempSave(target);
+    QVERIFY(url.isLocalFile());
+
+    const QImage written(url.toLocalFile());
+    QCOMPARE(written.size(), QSize(100, 50));
+    QVERIFY2(written.textKeys().isEmpty(), qPrintable(written.textKeys().join(u", "_s)));
 }
 
 QTEST_GUILESS_MAIN(FilenameTest)
