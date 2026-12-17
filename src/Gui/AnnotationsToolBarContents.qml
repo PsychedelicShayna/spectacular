@@ -150,6 +150,7 @@ ButtonGrid {
         QQC.Popup {
             id: groupPopup
             parent: groupButton
+            focus: true
             x: root.flow === Grid.TopToBottom ? groupButton.width : 0
             y: root.flow === Grid.TopToBottom ? 0 : groupButton.height
             padding: 2
