@@ -137,11 +137,15 @@ ButtonGrid {
             restoreMode: Binding.RestoreNone
         }
 
-        // Takes the press exclusively so a right-click never reaches what lies under the toolbar.
-        TapHandler {
+        // Takes the right button only, so left clicks still reach the button, and a
+        // right-click never reaches what lies under the toolbar.
+        MouseArea {
+            anchors.fill: parent
             acceptedButtons: Qt.RightButton
-            gesturePolicy: TapHandler.WithinBounds
-            onTapped: if (button.grouped) groupPopup.open()
+            onPressed: (mouse) => {
+                if (button.grouped)
+                    groupPopup.open()
+            }
         }
 
         QQC.Label {
