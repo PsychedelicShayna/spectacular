@@ -26,6 +26,8 @@ EmptyPage {
     readonly property real currentZoom: annotationEditor.scale
     property bool restoringViewState: false
     property bool viewStateRestorePending: false
+    // Viewer mode is read-only: it keeps zoom, pan and drag-out but takes no edits.
+    readonly property bool editable: !SpectacleCore.historyVisible
 
     background: Rectangle {
         color: annotationEditor.voidTone
@@ -234,7 +236,7 @@ EmptyPage {
             transformOrigin: Item.TopLeft
             scale: root.fitZoom
             visible: true
-            enabled: true
+            enabled: root.editable
             document: SpectacleCore.annotationDocument
             Keys.forwardTo: cropTool
             Keys.priority: Keys.AfterItem
@@ -301,7 +303,7 @@ EmptyPage {
             anchors.fill: parent
             acceptedButtons: Qt.RightButton
             z: 3
-            enabled: colourWheel.colourCapableTool
+            enabled: root.editable && colourWheel.colourCapableTool
             onPressed: (mouse) => {
                 const point = mapToItem(root, mouse.x, mouse.y);
                 colourWheel.open(point.x, point.y);
@@ -329,6 +331,7 @@ EmptyPage {
 
         DropArea {
             id: imageDropArea
+            enabled: root.editable
 
             anchors.fill: annotationEditor
             transformOrigin: annotationEditor.transformOrigin
@@ -357,7 +360,7 @@ EmptyPage {
             transformOrigin: annotationEditor.transformOrigin
             scale: annotationEditor.scale
             viewport: annotationEditor
-            active: SpectacleCore.annotationDocument?.tool.type === AnnotationTool.CropTool
+            active: root.editable && SpectacleCore.annotationDocument?.tool.type === AnnotationTool.CropTool
         }
 
         AnimatedLoader {

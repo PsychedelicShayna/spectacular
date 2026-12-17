@@ -72,11 +72,30 @@ EmptyPage {
         imageInsertProbe.source = url;
     }
 
+    // An insert lands only in the document it was requested for, and only while that
+    // document is being edited.
+    function imageInsertLive() {
+        return imageInsertProbe.originDocument !== null
+            && imageInsertProbe.originDocument === SpectacleCore.annotationDocument
+            && root.editorActive;
+    }
+
+    // Dropped for good, even while the image is still loading: returning to the tab or to
+    // edit mode must not bring the request back.
+    function cancelImageInsert() {
+        imageInsertProbe.originDocument = null;
+        imageInsertProbe.source = "";
+        imageInsertChoiceDialog.close();
+    }
+
+    onEditorActiveChanged: {
+        if (!editorActive && imageInsertProbe.originDocument !== null)
+            cancelImageInsert();
+    }
+
     function completeImageInsert(resizeCanvas) {
         const document = SpectacleCore.annotationDocument;
-        // The image goes to the document it was requested for; if that document is no
-        // longer the one being edited, the request is dropped rather than landing elsewhere.
-        if (!document || imageInsertProbe.originDocument !== document) {
+        if (!imageInsertLive()) {
             imageInsertProbe.source = "";
             return;
         }
@@ -94,6 +113,7 @@ EmptyPage {
                                       imageInsertProbe.pendingCenter,
                                       Qt.size(width / 0.8, height / 0.8));
         }
+        imageInsertProbe.originDocument = null;
         imageInsertProbe.source = "";
     }
 
@@ -155,12 +175,12 @@ EmptyPage {
         onStatusChanged: {
             if (status === Image.Ready) {
                 // A load that finishes after its tab lost focus asks nothing of the new one.
-                if (originDocument && originDocument === SpectacleCore.annotationDocument)
+                if (root.imageInsertLive())
                     imageInsertChoiceDialog.open();
                 else
                     source = "";
             } else if (status === Image.Error) {
-                if (originDocument && originDocument === SpectacleCore.annotationDocument && root.zoomView)
+                if (root.imageInsertLive() && root.zoomView)
                     SpectacleCore.insertImage(pendingUrl, pendingCenter, root.zoomView.visibleDocumentSize());
                 source = "";
             }
@@ -368,8 +388,8 @@ EmptyPage {
                 rasterizeDialog.close();
             if (canvasSizeDialog.visible && canvasSizeDialog.targetDocument !== document)
                 canvasSizeDialog.close();
-            if (imageInsertChoiceDialog.visible && imageInsertProbe.originDocument !== document)
-                imageInsertChoiceDialog.close();
+            if (imageInsertProbe.originDocument !== null && imageInsertProbe.originDocument !== document)
+                root.cancelImageInsert();
         }
     }
 
