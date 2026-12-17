@@ -69,6 +69,9 @@ QQC.Pane {
 
             title: i18nc("@title:menu", "Run Hook")
             icon.name: "system-run"
+            // A submenu's icon is otherwise drawn at its source size, far larger than its siblings'.
+            icon.width: Kirigami.Units.iconSizes.small
+            icon.height: Kirigami.Units.iconSizes.small
             enabled: entryMenu.available
 
             Instantiator {
@@ -168,7 +171,10 @@ QQC.Pane {
                     anchors.fill: parent
                     anchors.margins: Kirigami.Units.smallSpacing
                     checkable: false
-                    checked: delegateRoot.index === SpectacleCore.history.currentIndex
+                    // The viewer highlights what it shows, which may be a tab's own file; the
+                    // editor highlights its own selection.
+                    checked: root.editing ? delegateRoot.index === SpectacleCore.history.currentIndex
+                                          : delegateRoot.historyUrl.toString() === SpectacleCore.viewerSubjectUrl.toString()
                     // Right-click opens the entry menu without changing the selection.
                     TapHandler {
                         acceptedButtons: Qt.RightButton
