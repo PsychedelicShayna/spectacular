@@ -220,11 +220,14 @@ void StartupSmokeTest::editsAnExistingImage()
     QCOMPARE(app.exitCode(), 0);
     QVERIFY2(output.contains(u"STARTUP_SMOKE_READY"_s), "the editor never showed the image");
 
-    // QML engine warnings and errors arrive in the qml/js/qt.qml categories, or uncategorized
-    // with a file.qml:line location (also on the continuation lines of a multi-line message).
-    // Only console.log-style debug and info output is not a diagnostic.
+    // QML engine warnings and errors arrive in the qml/js/qt.qml categories, uncategorized with
+    // a file.qml:line location (also on the continuation lines of a multi-line message), or
+    // uncategorized and without a location from the engine's own classes (QQmlVMEMetaObject,
+    // "QML Component" and the like). Only console.log-style debug and info output is not a
+    // diagnostic.
     static const QRegularExpression quiet(u"^(debug|info)\\|"_s);
     static const QRegularExpression qmlCategory(u"^(warning|critical|fatal)\\|(qml|js|qt\\.qml[^|]*)\\|"_s);
+    static const QRegularExpression qmlEngine(u"^(warning|critical|fatal)\\|[^|]*\\|.*\\b(QQml\\w*|QML)\\b"_s);
     static const QRegularExpression qmlLocation(u"\\.qml:\\d+"_s);
     QStringList diagnostics;
     const auto lines = output.split(u'\n');
@@ -232,7 +235,7 @@ void StartupSmokeTest::editsAnExistingImage()
         if (quiet.match(line).hasMatch()) {
             continue;
         }
-        if (qmlCategory.match(line).hasMatch() || qmlLocation.match(line).hasMatch()) {
+        if (qmlCategory.match(line).hasMatch() || qmlEngine.match(line).hasMatch() || qmlLocation.match(line).hasMatch()) {
             diagnostics.append(line);
         }
     }
