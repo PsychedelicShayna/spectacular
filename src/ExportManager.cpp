@@ -171,6 +171,27 @@ QUrl ExportManager::tempVideoUrl(const QString &filename)
     return QUrl::fromLocalFile(filepath);
 }
 
+// Empties a locked temporary folder, then releases the lock and removes the folder. Deleting the
+// lock file while it is held would make the release complain, and unlocking first would let
+// another instance claim the folder mid-removal.
+static void removeLockedDir(const QString &path, QLockFile &lock)
+{
+    QDir dir(path);
+    const auto entries = dir.entryInfoList(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot);
+    for (const auto &entry : entries) {
+        if (entry.fileName() == u"lockfile"_s) {
+            continue;
+        }
+        if (entry.isDir() && !entry.isSymLink()) {
+            QDir(entry.filePath()).removeRecursively();
+        } else {
+            QFile::remove(entry.filePath());
+        }
+    }
+    lock.unlock();
+    QDir().rmdir(path);
+}
+
 void ExportManager::removeStaleTemporaryDirs()
 {
     const auto filters = QDir::Filter::Dirs | QDir::NoDotAndDotDot | QDir::CaseSensitive | QDir::NoSymLinks;
@@ -182,9 +203,9 @@ void ExportManager::removeStaleTemporaryDirs()
             continue;
         }
         QLockFile lockFile(dir.filePath(u"lockfile"_s));
-        // The lock is held until the folder is gone, so its owner cannot come back mid-removal.
+        // The lock is held while the folder empties, so its owner cannot come back mid-removal.
         if (lockFile.tryLock()) {
-            dir.removeRecursively();
+            removeLockedDir(dir.path(), lockFile);
         }
     }
 }
@@ -705,7 +726,7 @@ void ExportManager::releaseTemporaryFiles()
     m_temporaryFiles.clear();
     // A recording that could not be saved stays where the error message said it is.
     if (m_tempDir && m_tempDir->isValid() && !holdsRecording(m_tempDir->path())) {
-        QDir(m_tempDir->path()).removeRecursively();
+        removeLockedDir(m_tempDir->path(), *m_tempDirLock);
         m_tempDirLock.reset();
         m_tempDir.reset();
     }
