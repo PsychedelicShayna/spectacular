@@ -39,7 +39,7 @@ struct OcrEngine {
 
 namespace
 {
-std::optional<QString> processImage(const QImage &image, tesseract::TessBaseAPI &api);
+std::optional<QString> processImage(const QImage &image, tesseract::TessBaseAPI &api, const std::atomic<quint64> &liveEpoch, quint64 epoch);
 }
 
 OcrManager *OcrManager::s_instance = nullptr;
@@ -54,6 +54,8 @@ OcrManager::OcrManager(QObject *parent)
 
     connect(m_timeoutTimer, &QTimer::timeout, this, [this]() {
         qCWarning(SPECTACLE_LOG) << "OCR recognition timed out";
+        // Stop the worker too, or the next request would wait behind this one.
+        m_liveEpoch = 0;
         finishRecognition(m_pendingEpoch, {}, false);
     });
 
@@ -174,16 +176,21 @@ void OcrManager::recognize(const QImage &image, const QString &languageCode)
 
     const auto epoch = ++m_epoch;
     m_pendingEpoch = epoch;
+    m_liveEpoch = epoch;
     m_pendingLanguages = engine->languages;
-    m_timeoutTimer->start();
 
     // Published engines are never reinitialized. The queued job owns its engine,
     // and only this worker thread uses published engines for recognition.
     QMetaObject::invokeMethod(
         m_worker,
         [this, epoch, image, engine = std::move(engine)]() {
-            auto result = processImage(image, engine->api);
-            if (QThread::currentThread()->isInterruptionRequested()) {
+            if (m_liveEpoch != epoch) {
+                return;
+            }
+            // The timeout covers this request's own work, not time spent queued behind another.
+            QMetaObject::invokeMethod(this, [this, epoch] { startTimeout(epoch); }, Qt::QueuedConnection);
+            auto result = processImage(image, engine->api, m_liveEpoch, epoch);
+            if (QThread::currentThread()->isInterruptionRequested() || m_liveEpoch != epoch) {
                 return;
             }
             QMetaObject::invokeMethod(
@@ -197,6 +204,13 @@ void OcrManager::recognize(const QImage &image, const QString &languageCode)
     setStatus(OcrStatus::Processing);
 }
 
+void OcrManager::startTimeout(quint64 epoch)
+{
+    if (epoch != 0 && epoch == m_pendingEpoch) {
+        m_timeoutTimer->start();
+    }
+}
+
 void OcrManager::finishRecognition(quint64 epoch, const QString &text, bool success)
 {
     if (epoch == 0 || epoch != m_pendingEpoch) {
@@ -205,6 +219,7 @@ void OcrManager::finishRecognition(quint64 epoch, const QString &text, bool succ
 
     m_timeoutTimer->stop();
     m_pendingEpoch = 0;
+    m_liveEpoch = 0;
     const auto languages = std::exchange(m_pendingLanguages, {});
     m_status = success ? OcrStatus::Ready : OcrStatus::Error;
 
@@ -413,9 +428,17 @@ QString OcrManager::tesseractLangName(const QString &tesseractCode) const
 
 namespace
 {
-std::optional<QString> processImage(const QImage &image, tesseract::TessBaseAPI &api)
+std::optional<QString> processImage(const QImage &image, tesseract::TessBaseAPI &api, const std::atomic<quint64> &liveEpoch, quint64 epoch)
 {
-    if (QThread::currentThread()->isInterruptionRequested()) {
+    struct Request {
+        const std::atomic<quint64> &liveEpoch;
+        quint64 epoch;
+    } request{liveEpoch, epoch};
+    const auto cancelled = [](void *data, int) {
+        const auto request = static_cast<const Request *>(data);
+        return QThread::currentThread()->isInterruptionRequested() || request->liveEpoch != request->epoch;
+    };
+    if (cancelled(&request, 0)) {
         return std::nullopt;
     }
     try {
@@ -425,11 +448,11 @@ std::optional<QString> processImage(const QImage &image, tesseract::TessBaseAPI 
         }
 
         api.SetImage(rgbImage.constBits(), rgbImage.width(), rgbImage.height(), 3, rgbImage.bytesPerLine());
+        // Tesseract polls this during word recognition; layout analysis before it cannot be stopped.
         tesseract::ETEXT_DESC monitor;
-        monitor.cancel = [](void *, int) {
-            return QThread::currentThread()->isInterruptionRequested();
-        };
-        if (api.Recognize(&monitor) != 0) {
+        monitor.cancel = cancelled;
+        monitor.cancel_this = &request;
+        if (api.Recognize(&monitor) != 0 || cancelled(&request, 0)) {
             return std::nullopt;
         }
 

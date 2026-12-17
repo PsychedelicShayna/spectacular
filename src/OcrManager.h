@@ -14,6 +14,7 @@
 #include <QThread>
 #include <QTimer>
 
+#include <atomic>
 #include <memory>
 
 struct OcrEngine;
@@ -111,6 +112,7 @@ Q_SIGNALS:
 
 private:
     void finishRecognition(quint64 epoch, const QString &text, bool success);
+    void startTimeout(quint64 epoch);
 
     void recognize(const QImage &image, const QString &languageCode);
     void initializeTesseract();
@@ -130,6 +132,8 @@ private:
     OcrStatus m_status = OcrStatus::Error;
     quint64 m_epoch = 0;
     quint64 m_pendingEpoch = 0;
+    // The request the worker may still spend time on; the worker's Tesseract monitor reads it.
+    std::atomic<quint64> m_liveEpoch = 0;
     QStringList m_pendingLanguages;
     QStringList m_availableLanguages;
     QMap<QString, QString> m_languageNames;
