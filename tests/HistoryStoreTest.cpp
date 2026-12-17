@@ -56,6 +56,12 @@ private Q_SLOTS:
     void filesPersistNewestFirstWithoutDuplicates();
     void nonCaptureOriginsAreFilteredWithoutDeletion();
     void captureWrittenOverIndexedFileReplacesItsEntry();
+    void competingAddsAndForgetKeepFreshRecords();
+    void staleTrashCannotRemoveAReplacementEntry();
+    void stalePruneCannotResurrectForgottenEntries();
+    void competingCanonicalUrlsReuseTheFreshId();
+    void loadedAliasesAreDeduplicated();
+    void savingToTheSameUrlRefreshesThumbnails();
     void missingFilesArePrunedOnLoad();
     void externalDeletionIsPrunedWhileRunning();
     void forgetKeepsTheFile();
@@ -67,6 +73,7 @@ private Q_SLOTS:
     void failedMigrationKeepsVersion1Untouched();
     void failedIndexCommitDoesNotPublish();
     void corruptIndexIsNeverOverwritten();
+    void indexCorruptedWhileRunningIsNeverOverwritten();
 };
 
 void HistoryStoreTest::init()
@@ -151,6 +158,183 @@ void HistoryStoreTest::captureWrittenOverIndexedFileReplacesItsEntry()
     // Saving the same capture again keeps its entry where it is.
     QVERIFY(store.addFile(HistoryRecord::Origin::Capture, QUrl::fromLocalFile(other), {}, QDateTime::fromMSecsSinceEpoch(2000)));
     QCOMPARE(store.records().at(0).id, openedRecord->id);
+}
+
+void HistoryStoreTest::competingAddsAndForgetKeepFreshRecords()
+{
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    HistoryStore first(root.path());
+    HistoryStore second(root.path());
+    const auto added = first.addFile(HistoryRecord::Origin::Capture,
+                                     QUrl::fromLocalFile(writeImage(root.filePath(u"first.png"_s), Qt::red)),
+                                     {},
+                                     QDateTime::fromMSecsSinceEpoch(1000));
+    const auto competing = second.addFile(HistoryRecord::Origin::Capture,
+                                          QUrl::fromLocalFile(writeImage(root.filePath(u"second.png"_s), Qt::blue)),
+                                          {},
+                                          QDateTime::fromMSecsSinceEpoch(2000));
+    QVERIFY(added && competing);
+    QCOMPARE(second.model()->rowCount(), 2);
+    QVERIFY(second.findById(added->id));
+
+    first.model()->forget(0);
+    QCOMPARE(first.model()->rowCount(), 1);
+    QCOMPARE(first.model()->currentUrl(), competing->url);
+    QVERIFY(QFileInfo::exists(added->url.toLocalFile()));
+
+    const auto third = second.addFile(HistoryRecord::Origin::Capture,
+                                      QUrl::fromLocalFile(writeImage(root.filePath(u"third.png"_s), Qt::green)),
+                                      {},
+                                      QDateTime::fromMSecsSinceEpoch(3000));
+    QVERIFY(third);
+    QCOMPARE(second.model()->currentUrl(), competing->url);
+    QCOMPARE(second.model()->currentIndex(), 1);
+    QVERIFY(!second.findById(added->id));
+
+    HistoryStore reloaded(root.path());
+    QCOMPARE(reloaded.records().size(), 2);
+    QCOMPARE(reloaded.records().at(0).id, third->id);
+    QCOMPARE(reloaded.records().at(1).id, competing->id);
+}
+
+void HistoryStoreTest::staleTrashCannotRemoveAReplacementEntry()
+{
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const QString path = writeImage(root.filePath(u"capture.png"_s), Qt::red);
+    const QUrl url = QUrl::fromLocalFile(path);
+    HistoryStore first(root.path());
+    const auto original = first.addFile(HistoryRecord::Origin::Capture, url, {});
+    QVERIFY(original);
+    HistoryStore stale(root.path());
+    QVERIFY(first.forget(original->id));
+    const auto replacement = first.addFile(HistoryRecord::Origin::Capture, url, {});
+    QVERIFY(replacement);
+    QVERIFY(replacement->id != original->id);
+
+    QVERIFY(stale.model()->recordAt(0));
+    QVERIFY(!stale.moveToTrash(stale.model()->recordAt(0)->id));
+    QVERIFY(QFileInfo::exists(path));
+    QCOMPARE(stale.model()->rowCount(), 1);
+    QCOMPARE(stale.model()->recordAt(0)->id, replacement->id);
+
+    const auto competing = first.addFile(HistoryRecord::Origin::Capture,
+                                         QUrl::fromLocalFile(writeImage(root.filePath(u"other.png"_s), Qt::blue)),
+                                         {});
+    QVERIFY(competing);
+    stale.model()->moveToTrash(0);
+    QVERIFY(!QFileInfo::exists(path));
+    QCOMPARE(stale.model()->rowCount(), 1);
+    QCOMPARE(stale.model()->currentUrl(), competing->url);
+    HistoryStore reloaded(root.path());
+    QCOMPARE(reloaded.records().size(), 1);
+    QCOMPARE(reloaded.records().constFirst().id, competing->id);
+}
+
+void HistoryStoreTest::stalePruneCannotResurrectForgottenEntries()
+{
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    HistoryStore first(root.path());
+    const auto forgotten = first.addFile(HistoryRecord::Origin::Capture,
+                                         QUrl::fromLocalFile(writeImage(root.filePath(u"forgotten.png"_s), Qt::red)),
+                                         {});
+    const auto missing = first.addFile(HistoryRecord::Origin::Capture,
+                                       QUrl::fromLocalFile(writeImage(root.filePath(u"missing.png"_s), Qt::blue)),
+                                       {});
+    QVERIFY(forgotten && missing);
+    HistoryStore stale(root.path());
+    QVERIFY(first.forget(forgotten->id));
+    const auto competing = first.addFile(HistoryRecord::Origin::Capture,
+                                         QUrl::fromLocalFile(writeImage(root.filePath(u"other.png"_s), Qt::green)),
+                                         {});
+    QVERIFY(competing);
+    QVERIFY(QFile::remove(missing->url.toLocalFile()));
+    stale.pruneMissing();
+    QCOMPARE(stale.model()->rowCount(), 1);
+    QCOMPARE(stale.model()->currentUrl(), competing->url);
+    HistoryStore reloaded(root.path());
+    QCOMPARE(reloaded.records().size(), 1);
+    QCOMPARE(reloaded.records().constFirst().id, competing->id);
+}
+
+void HistoryStoreTest::competingCanonicalUrlsReuseTheFreshId()
+{
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    Settings::setIncludeNonCaptureHistory(true);
+    const auto path = writeImage(root.filePath(u"shared.png"_s), Qt::green);
+    const auto canonical = QUrl::fromLocalFile(path);
+    const auto alias = QUrl::fromLocalFile(QFileInfo(path).absolutePath() + u"/./shared.png"_s);
+    HistoryStore first(root.path());
+    HistoryStore second(root.path());
+    const auto added = first.addFile(HistoryRecord::Origin::OpenedFile, canonical, u"Original"_s);
+    QVERIFY(added);
+    const auto duplicate = second.addFile(HistoryRecord::Origin::OpenedFile, alias, u"Duplicate"_s);
+    QVERIFY(duplicate);
+    QCOMPARE(duplicate->id, added->id);
+    QCOMPARE(duplicate->title, added->title);
+    QCOMPARE(second.model()->currentUrl(), canonical);
+    QCOMPARE(second.model()->rowCount(), 1);
+    QCOMPARE(readIndex(root.path()).value(u"entries"_s).toArray().size(), 1);
+}
+
+void HistoryStoreTest::loadedAliasesAreDeduplicated()
+{
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const auto path = writeImage(root.filePath(u"shared.png"_s), Qt::red);
+    const auto canonical = QUrl::fromLocalFile(path);
+    QString newestId;
+    {
+        HistoryStore store(root.path());
+        const auto added = store.addFile(HistoryRecord::Origin::Capture, canonical, {}, QDateTime::fromMSecsSinceEpoch(2000));
+        QVERIFY(added);
+        newestId = added->id;
+    }
+
+    auto index = readIndex(root.path());
+    const auto existing = index.value(u"entries"_s).toArray().at(0).toObject();
+    auto newest = existing;
+    newest[u"url"_s] = QUrl::fromLocalFile(QFileInfo(path).absolutePath() + u"/./shared.png"_s).toString();
+    auto older = existing;
+    older[u"id"_s] = u"older"_s;
+    older[u"timestamp"_s] = QDateTime::fromMSecsSinceEpoch(1000).toUTC().toString(Qt::ISODateWithMs);
+    index[u"entries"_s] = QJsonArray{newest, older};
+    QFile file(root.filePath(u"history/index.json"_s));
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    const auto bytes = QJsonDocument(index).toJson();
+    QCOMPARE(file.write(bytes), bytes.size());
+    file.close();
+
+    HistoryStore reloaded(root.path());
+    QCOMPARE(reloaded.model()->rowCount(), 1);
+    QCOMPARE(reloaded.model()->recordAt(0)->id, newestId);
+    QCOMPARE(reloaded.model()->currentUrl(), canonical);
+    QCOMPARE(readIndex(root.path()).value(u"entries"_s).toArray().size(), 1);
+}
+
+void HistoryStoreTest::savingToTheSameUrlRefreshesThumbnails()
+{
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    Settings::setIncludeNonCaptureHistory(true);
+    const QString path = writeImage(root.filePath(u"capture.png"_s), Qt::red);
+    const QUrl url = QUrl::fromLocalFile(path);
+    HistoryStore store(root.path());
+    const auto original = store.addFile(HistoryRecord::Origin::OpenedFile, url, {});
+    QVERIFY(original);
+    QSignalSpy resets(store.model(), &QAbstractItemModel::modelReset);
+
+    QCOMPARE(writeImage(path, Qt::blue), path);
+    const auto saved = store.addFile(HistoryRecord::Origin::OpenedFile, url, {});
+    QVERIFY(saved);
+    QCOMPARE(saved->id, original->id);
+    QCOMPARE(saved->timestamp, original->timestamp);
+    QCOMPARE(resets.size(), 1);
+    QCOMPARE(store.model()->rowCount(), 1);
+    QCOMPARE(store.model()->currentUrl(), url);
 }
 
 void HistoryStoreTest::missingFilesArePrunedOnLoad()
@@ -398,12 +582,21 @@ void HistoryStoreTest::failedIndexCommitDoesNotPublish()
     QVERIFY(root.isValid());
     const QString path = writeImage(root.filePath(u"capture.png"_s), Qt::magenta);
     HistoryStore store(root.path());
-    QVERIFY(QDir().mkpath(root.filePath(u"history/index.json"_s)));
+    const auto original = store.addFile(HistoryRecord::Origin::Capture, QUrl::fromLocalFile(path), {});
+    QVERIFY(original);
+    const QString indexPath = root.filePath(u"history/index.json"_s);
+    const auto before = readIndex(root.path());
+    QVERIFY(QFile::setPermissions(indexPath, QFile::ReadOwner));
     QSignalSpy errors(&store, &HistoryStore::errorMessage);
-    QVERIFY(!store.addFile(HistoryRecord::Origin::Capture, QUrl::fromLocalFile(path), {}));
+    const QString second = writeImage(root.filePath(u"second.png"_s), Qt::blue);
+    const auto added = store.addFile(HistoryRecord::Origin::Capture, QUrl::fromLocalFile(second), {});
+    QVERIFY(QFile::setPermissions(indexPath, QFile::ReadOwner | QFile::WriteOwner));
+    QVERIFY(!added);
     QCOMPARE(errors.size(), 1);
-    QVERIFY(store.records().isEmpty());
-    QVERIFY(QFileInfo::exists(path));
+    QCOMPARE(store.model()->rowCount(), 1);
+    QCOMPARE(store.model()->currentUrl(), original->url);
+    QCOMPARE(readIndex(root.path()), before);
+    QVERIFY(QFileInfo::exists(second));
 }
 
 void HistoryStoreTest::corruptIndexIsNeverOverwritten()
@@ -423,6 +616,28 @@ void HistoryStoreTest::corruptIndexIsNeverOverwritten()
     const QString path = writeImage(root.filePath(u"external.png"_s), Qt::black);
     QVERIFY(!store.addFile(HistoryRecord::Origin::OpenedFile, QUrl::fromLocalFile(path), u"No overwrite"_s));
 
+    QVERIFY(index.open(QIODevice::ReadOnly));
+    QCOMPARE(index.readAll(), corrupt);
+}
+
+void HistoryStoreTest::indexCorruptedWhileRunningIsNeverOverwritten()
+{
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const QString path = writeImage(root.filePath(u"capture.png"_s), Qt::red);
+    HistoryStore store(root.path());
+    const auto original = store.addFile(HistoryRecord::Origin::Capture, QUrl::fromLocalFile(path), {});
+    QVERIFY(original);
+    QFile index(root.filePath(u"history/index.json"_s));
+    QVERIFY(index.open(QIODevice::WriteOnly));
+    const QByteArray corrupt("{ definitely not json");
+    QCOMPARE(index.write(corrupt), corrupt.size());
+    index.close();
+
+    QVERIFY(!store.moveToTrash(original->id));
+    QVERIFY(!store.forget(original->id));
+    QVERIFY(QFileInfo::exists(path));
+    QCOMPARE(store.model()->rowCount(), 1);
     QVERIFY(index.open(QIODevice::ReadOnly));
     QCOMPARE(index.readAll(), corrupt);
 }

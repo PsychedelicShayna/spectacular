@@ -137,11 +137,20 @@ private:
 
     static QString originName(HistoryRecord::Origin origin);
     static std::optional<HistoryRecord::Origin> originFromName(const QString &name);
-    bool load();
+    struct Index {
+        QList<HistoryRecord> records;
+        QSet<QString> managedIds;
+        bool needsMigration = false;
+    };
+
+    void load();
+    std::optional<Index> readIndex(QString &error) const;
     void migrateManagedFiles(QList<HistoryRecord> &records, const QSet<QString> &managedIds);
-    bool commit(const QList<HistoryRecord> &records, QString *error) const;
-    void publish(QList<HistoryRecord> records);
-    bool update(QList<HistoryRecord> records);
+    bool commit(const QList<HistoryRecord> &records, QString &error) const;
+    // Reads and changes the latest index under the same lock. The callback returns whether
+    // it changed the records, or sets an error to abort the transaction.
+    template<typename Change>
+    bool update(Change &&change, bool refresh = false);
     void watchLibrary();
     void fail(const QString &message);
 
