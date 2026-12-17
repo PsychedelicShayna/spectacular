@@ -193,7 +193,13 @@ void ViewerWindow::startDrag()
     const auto target = video ? ExportManager::ExportTarget{} : core->exportTarget();
     const auto &image = target.image;
     const bool hasCleanLocalFile = !target.dirty && target.saveUrl.isLocalFile();
-    const QUrl tempFile = video ? core->currentVideo() : hasCleanLocalFile ? target.saveUrl : exportManager->tempSave(target);
+    // The temporary copy stays leased until the drop has finished, so closing or editing the
+    // tab during the drag cannot delete the file the drop target was given.
+    std::shared_ptr<QFile> lease;
+    QUrl tempFile = video ? core->currentVideo() : hasCleanLocalFile ? target.saveUrl : QUrl();
+    if (!video && !hasCleanLocalFile && (lease = exportManager->tempLease(target))) {
+        tempFile = QUrl::fromLocalFile(lease->fileName());
+    }
     if (!tempFile.isValid()) {
         return;
     }
