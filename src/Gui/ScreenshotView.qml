@@ -60,9 +60,13 @@ EmptyPage {
                         (flickable.contentY + flickable.height / 2) / annotationEditor.scale);
     }
 
+    // `centre` may be a live reference to the session's property, which the first write below
+    // can replace through writeViewState; read both coordinates before moving anything.
     function showCentre(centre) {
-        flickable.contentX = clampContentX(centre.x * annotationEditor.scale - flickable.width / 2);
-        flickable.contentY = clampContentY(centre.y * annotationEditor.scale - flickable.height / 2);
+        const x = clampContentX(centre.x * annotationEditor.scale - flickable.width / 2);
+        const y = clampContentY(centre.y * annotationEditor.scale - flickable.height / 2);
+        flickable.contentX = x;
+        flickable.contentY = y;
     }
 
     function writeViewState() {
@@ -119,11 +123,14 @@ EmptyPage {
             return;
         resizePending = true;
         Qt.callLater(() => {
-            resizePending = false;
-            if (!viewSession || viewSession.document !== annotationEditor.document)
+            if (!viewSession || viewSession.document !== annotationEditor.document) {
+                resizePending = false;
                 return;
+            }
             shownViewportSize = Qt.size(flickable.width, flickable.height);
+            // Still pending while both offsets move, so neither write saves a half-moved view.
             showCentre(viewSession.viewportPosition);
+            resizePending = false;
             writeViewState();
         });
     }
