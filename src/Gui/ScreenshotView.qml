@@ -97,8 +97,9 @@ EmptyPage {
         annotationEditor.scale = remembered ? Math.max(minZoom, Math.min(session.zoom, maxZoom)) : fitZoom;
         // The margins follow the new content size only after this frame's bindings settle, and
         // the Flickable snaps an offset outside its old bounds; position once they have.
-        // A method of this view, unlike a closure, is dropped if the view is destroyed first.
-        Qt.callLater(root.finishRestore, session, remembered);
+        restoreTimer.session = session;
+        restoreTimer.remembered = remembered;
+        restoreTimer.restart();
     }
 
     function finishRestore(session, remembered) {
@@ -125,7 +126,7 @@ EmptyPage {
         if (!viewSession || restoringViewState || resizePending)
             return;
         resizePending = true;
-        Qt.callLater(root.finishResize);
+        resizeTimer.restart();
     }
 
     function finishResize() {
@@ -138,6 +139,26 @@ EmptyPage {
         showCentre(viewSession.viewportPosition);
         resizePending = false;
         writeViewState();
+    }
+
+    // The deferred steps above run from timers the view owns rather than Qt.callLater: a
+    // timer's handler is not evaluated once the view's QML context is gone (the editor view is
+    // destroyed on mode switches and at shutdown), while a queued call would still run.
+    Timer {
+        id: restoreTimer
+
+        property DocumentSession session: null
+        property bool remembered: false
+
+        interval: 0
+        onTriggered: root.finishRestore(session, remembered)
+    }
+
+    Timer {
+        id: resizeTimer
+
+        interval: 0
+        onTriggered: root.finishResize()
     }
 
     function visibleDocumentCenter() {
