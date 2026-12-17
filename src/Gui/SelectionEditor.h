@@ -99,6 +99,9 @@ public:
 
     void reset();
 
+    /// Called when a capture window presents a frame, so the next pointer sample can apply.
+    void framePresented();
+
     static SelectionEditor *create(QQmlEngine *engine, QJSEngine *)
     {
         auto inst = instance();
