@@ -16,8 +16,11 @@ EmptyPage {
     // The Flickable has no size until the first layout pass, and a document may
     // not have a canvas yet. Restoring view state before both are true would
     // compute a fit zoom of 0 and permanently scale the editor to nothing.
-    readonly property bool viewportReady: flickable.width > 0 && flickable.height > 0 && SpectacleCore.annotationDocument !== null && SpectacleCore.annotationDocument.canvasRect.width > 0 && SpectacleCore.annotationDocument.canvasRect.height > 0
-    readonly property real fitZoom: viewportReady ? Math.min(flickable.width / SpectacleCore.annotationDocument.canvasRect.width, flickable.height / SpectacleCore.annotationDocument.canvasRect.height) : 1
+    // The document goes away before this view does when the last tab closes, so geometry
+    // is read through one null-safe property.
+    readonly property rect canvasRect: SpectacleCore.annotationDocument ? SpectacleCore.annotationDocument.canvasRect : Qt.rect(0, 0, 0, 0)
+    readonly property bool viewportReady: flickable.width > 0 && flickable.height > 0 && canvasRect.width > 0 && canvasRect.height > 0
+    readonly property real fitZoom: viewportReady ? Math.min(flickable.width / canvasRect.width, flickable.height / canvasRect.height) : 1
     readonly property real minZoom: Math.min(fitZoom * 0.1, 0.1)
     readonly property real maxZoom: Math.max(minZoom, 8)
     readonly property real currentZoom: annotationEditor.scale
@@ -149,14 +152,14 @@ EmptyPage {
         id: flickable
 
         clip: true
-        interactive: SpectacleCore.annotationDocument.tool.type === AnnotationTool.NoTool
+        interactive: SpectacleCore.annotationDocument?.tool.type === AnnotationTool.NoTool
         boundsBehavior: Flickable.StopAtBounds
         leftMargin: width / 2
         rightMargin: width / 2
         topMargin: height / 2
         bottomMargin: height / 2
-        contentWidth: Math.max(width, SpectacleCore.annotationDocument.canvasRect.width * annotationEditor.scale)
-        contentHeight: Math.max(height, SpectacleCore.annotationDocument.canvasRect.height * annotationEditor.scale)
+        contentWidth: Math.max(width, root.canvasRect.width * annotationEditor.scale)
+        contentHeight: Math.max(height, root.canvasRect.height * annotationEditor.scale)
 
         // The void belongs behind the whole viewport, not just the content item; the
         // content excludes the Flickable's margins, so panning into them showed the bare
@@ -224,10 +227,10 @@ EmptyPage {
         AnnotationEditor {
             id: annotationEditor
 
-            x: dprRound((flickable.contentItem.width - SpectacleCore.annotationDocument.canvasRect.width * scale) / 2)
-            y: dprRound((flickable.contentItem.height - SpectacleCore.annotationDocument.canvasRect.height * scale) / 2)
-            implicitWidth: SpectacleCore.annotationDocument.canvasRect.width
-            implicitHeight: SpectacleCore.annotationDocument.canvasRect.height
+            x: dprRound((flickable.contentItem.width - root.canvasRect.width * scale) / 2)
+            y: dprRound((flickable.contentItem.height - root.canvasRect.height * scale) / 2)
+            implicitWidth: root.canvasRect.width
+            implicitHeight: root.canvasRect.height
             transformOrigin: Item.TopLeft
             scale: root.fitZoom
             visible: true
@@ -243,7 +246,7 @@ EmptyPage {
 
             target: null
             acceptedButtons: Qt.LeftButton
-            acceptedModifiers: SpectacleCore.annotationDocument.tool.type === AnnotationTool.NoTool ? Qt.NoModifier : Qt.ShiftModifier
+            acceptedModifiers: SpectacleCore.annotationDocument?.tool.type === AnnotationTool.NoTool ? Qt.NoModifier : Qt.ShiftModifier
             onActiveChanged: {
                 if (active)
                     contextWindow.startDrag();
@@ -253,7 +256,7 @@ EmptyPage {
 
         DragHandler {
             target: null
-            enabled: SpectacleCore.annotationDocument.tool.type !== AnnotationTool.NoTool
+            enabled: SpectacleCore.annotationDocument !== null && SpectacleCore.annotationDocument.tool.type !== AnnotationTool.NoTool
             acceptedButtons: Qt.LeftButton
             acceptedModifiers: Qt.ControlModifier | Qt.ShiftModifier
             onActiveChanged: {
@@ -354,7 +357,7 @@ EmptyPage {
             transformOrigin: annotationEditor.transformOrigin
             scale: annotationEditor.scale
             viewport: annotationEditor
-            active: SpectacleCore.annotationDocument.tool.type === AnnotationTool.CropTool
+            active: SpectacleCore.annotationDocument?.tool.type === AnnotationTool.CropTool
         }
 
         AnimatedLoader {

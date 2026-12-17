@@ -176,7 +176,6 @@ qt_target_qml_sources(spectacular
     Gui/DialogPage.qml
     Gui/EmptyPage.qml
     Gui/ExportMenuButton.qml
-    Gui/HooksMenuButton.qml
     Gui/FloatingBackground.qml
     Gui/FloatingToolBar.qml
     Gui/Handle.qml

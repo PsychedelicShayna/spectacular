@@ -4,10 +4,12 @@
  *  SPDX-License-Identifier: LGPL-2.0-or-later
  */
 
-import QtQuick.Templates as T
+import org.kde.kirigami as Kirigami
 import io.github.psychedelicshayna.spectacular
 
-T.Action {
+Kirigami.Action {
+    // Always listed so the bar's layout is stable; disabled while text extraction is unavailable.
+    tooltip: SpectacleCore.ocrAvailable ? "" : i18nc("@info:tooltip", "Text extraction is not available. Install Tesseract and its language data to use it.")
     enabled: !SpectacleCore.videoMode && 
              SpectacleCore.ocrAvailable && 
              SpectacleCore.ocrStatus !== 1

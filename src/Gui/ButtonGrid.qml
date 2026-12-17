@@ -10,7 +10,8 @@ import io.github.psychedelicshayna.spectacular
 Grid {
     id: root
     property int displayMode: QQC.AbstractButton.TextBesideIcon
-    property int focusPolicy: Qt.StrongFocus
+    // Item has had focusPolicy since Qt 6.7; redeclaring it shadowed the base property.
+    focusPolicy: Qt.StrongFocus
     readonly property bool mirrored: effectiveLayoutDirection === Qt.RightToLeft
     property bool animationsEnabled: false
 

@@ -8,12 +8,14 @@
 
 #include <QQmlEngine>
 
+/**
+ * Enabled export hooks, followed by an entry that opens the hooks settings page.
+ */
 class HooksMenu : public SpectacleMenu
 {
     Q_OBJECT
     QML_ELEMENT
     QML_SINGLETON
-    Q_PROPERTY(bool hasHooks READ hasHooks NOTIFY hooksChanged)
 
 public:
     static HooksMenu *instance();
@@ -27,16 +29,9 @@ public:
         return inst;
     }
 
-    bool hasHooks() const;
-
-Q_SIGNALS:
-    void hooksChanged();
-
 private:
     explicit HooksMenu(QWidget *parent = nullptr);
     ~HooksMenu();
 
     Q_SLOT void rebuildHooks();
-
-    QList<QAction *> m_hookActions;
 };

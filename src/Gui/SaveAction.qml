@@ -2,10 +2,10 @@
  * SPDX-License-Identifier: LGPL-2.0-or-later
  */
 
-import QtQuick.Templates as T
+import org.kde.kirigami as Kirigami
 import io.github.psychedelicshayna.spectacular
 
-T.Action {
+Kirigami.Action {
     // We don't use this in video mode because the video is already
     // automatically saved and you can't edit the video.
     enabled: !SpectacleCore.videoMode && !SpectacleCore.historyVisible

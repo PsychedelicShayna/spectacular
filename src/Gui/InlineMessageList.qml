@@ -74,7 +74,6 @@ ListView {
         id: delegate
         required property int index
         required property var model
-        implicitHeight: implicitContentHeight + topPadding + bottomPadding
         z: -index // stack newer items under older items so there's no ugly visual overlap
         type: {
             const type = model.type

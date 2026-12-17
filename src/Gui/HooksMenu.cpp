@@ -6,14 +6,13 @@
 #include "CaptureWindow.h"
 #include "ExportHooks.h"
 #include "Gui/InlineMessageModel.h"
+#include "SettingsDialog/SettingsDialog.h"
 #include "SpectacleCore.h"
 #include "WidgetWindowUtils.h"
 
 #include <KLocalizedString>
 
 #include <QAction>
-
-#include <utility>
 
 using namespace Qt::StringLiterals;
 
@@ -28,6 +27,7 @@ HooksMenu::HooksMenu(QWidget *parent)
     connect(ExportHookRunner::instance(), &ExportHookRunner::failed, this, [](const QString &message) {
         InlineMessageModel::instance()->push(InlineMessageModel::Error, message);
     });
+    // Rebuilt on every opening so hooks edited in the settings appear without a restart.
     connect(this, &QMenu::aboutToShow, this, &HooksMenu::rebuildHooks);
     rebuildHooks();
 }
@@ -53,19 +53,16 @@ HooksMenu *HooksMenu::instance()
     return s_instance;
 }
 
-bool HooksMenu::hasHooks() const
-{
-    return !m_hookActions.isEmpty();
-}
-
 void HooksMenu::rebuildHooks()
 {
-    const bool hadHooks = hasHooks();
-    qDeleteAll(std::exchange(m_hookActions, {}));
+    clear();
 
+    // Hooks run on an image; a recording on screen has none to give them.
+    const bool imageAvailable = !SpectacleCore::instance()->videoMode();
     const auto hooks = ExportHookStore::enabledHooks();
     for (const auto &hook : hooks) {
-        auto action = new QAction(QIcon::fromTheme(hook.iconName.isEmpty() ? u"system-run"_s : hook.iconName), hook.name, this);
+        auto action = addAction(QIcon::fromTheme(hook.iconName.isEmpty() ? u"system-run"_s : hook.iconName), hook.name);
+        action->setEnabled(imageAvailable);
         connect(action, &QAction::triggered, this, [this, hook] {
             auto captureWindow = qobject_cast<CaptureWindow *>(getWidgetTransientParent(this));
             if (captureWindow && !captureWindow->accept()) {
@@ -81,11 +78,13 @@ void HooksMenu::rebuildHooks()
             }
             ExportHookRunner::instance()->run(hook, url.toLocalFile());
         });
-        addAction(action);
-        m_hookActions.append(action);
     }
 
-    if (hadHooks != hasHooks()) {
-        Q_EMIT hooksChanged();
+    if (!hooks.isEmpty()) {
+        addSeparator();
     }
+    auto configure = addAction(QIcon::fromTheme(u"configure"_s), i18nc("@action:inmenu", "Configure Hooks…"));
+    connect(configure, &QAction::triggered, this, [this] {
+        SettingsDialog::openPage(SettingsDialog::Page::Hooks, getWidgetTransientParent(this));
+    });
 }

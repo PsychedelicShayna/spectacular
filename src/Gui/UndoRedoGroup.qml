@@ -10,7 +10,7 @@ import org.kollage
 
 Grid {
     id: root
-    property int focusPolicy: Qt.StrongFocus
+    focusPolicy: Qt.StrongFocus
     property bool animationsEnabled: true
     spacing: Kirigami.Units.mediumSpacing
     columns: flow === Grid.LeftToRight ? visibleChildren.length : 1

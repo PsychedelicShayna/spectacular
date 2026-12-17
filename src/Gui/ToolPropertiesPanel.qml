@@ -215,7 +215,8 @@ QQC.Pane {
             clip: true
 
             ColumnLayout {
-                width: parent.width
+                // The scroll view's own width, so long messages wrap instead of running off.
+                width: toolPropertiesScrollView.availableWidth
                 spacing: Kirigami.Units.smallSpacing
 
                 GridLayout {
