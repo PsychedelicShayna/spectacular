@@ -45,6 +45,13 @@ public:
 
     Q_INVOKABLE QVariantList historyHooks() const;
 
+    // Qt Quick drop events carry no keyboard modifiers; this holds those of the drop
+    // being delivered, so a Shift drop on the canvas can embed instead of insert.
+    Q_INVOKABLE bool dropHasShift() const
+    {
+        return m_dropModifiers.testFlag(Qt::ShiftModifier);
+    }
+
 protected:
     bool event(QEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
@@ -63,6 +70,7 @@ private:
     bool m_pixmapExists = false;
     QPalette::ColorRole m_backgroundColorRole;
     Qt::WindowStates m_oldWindowStates;
+    Qt::KeyboardModifiers m_dropModifiers;
     const Mode m_mode;
     static ViewerWindow *s_viewerWindowInstance;
 };

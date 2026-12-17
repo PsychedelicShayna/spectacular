@@ -345,7 +345,7 @@ EmptyPage {
 
                 const scenePoint = imageDropArea.mapToItem(null, drop.x, drop.y);
                 const point = Utils.sceneToDocumentPoint(scenePoint, annotationEditor);
-                if (drop.modifiers & Qt.ShiftModifier) {
+                if (contextWindow.dropHasShift()) {
                     if (SpectacleCore.embedImageFile(drop.urls[0], point, root.visibleDocumentSize()))
                         drop.accept(Qt.CopyAction);
                 } else {

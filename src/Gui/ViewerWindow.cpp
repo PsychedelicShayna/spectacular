@@ -21,6 +21,7 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QDrag>
+#include <QDropEvent>
 #include <QFile>
 #include <QFileInfo>
 #include <QImageReader>
@@ -280,6 +281,9 @@ bool ViewerWindow::event(QEvent *event)
 {
     if (event->type() == QEvent::ApplicationPaletteChange) {
         updateColor();
+    }
+    if (event->type() == QEvent::Drop) {
+        m_dropModifiers = static_cast<QDropEvent *>(event)->modifiers();
     }
     // Save window state when the window closes
     if (m_mode == Viewer && (event->type() == QEvent::Hide || event->type() == QEvent::Close)) {
