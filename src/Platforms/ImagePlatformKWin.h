@@ -14,6 +14,7 @@
 class QScreen;
 
 #include <memory>
+#include <optional>
 
 class ScreenShotSource2;
 class ScreenShotSourceMeta2;
@@ -63,6 +64,7 @@ public:
 
     GrabModes supportedGrabModes() const override;
     ShutterModes supportedShutterModes() const override;
+    FrozenCaptureState frozenCaptureState() const override;
 
 public Q_SLOTS:
     void
@@ -77,15 +79,15 @@ private:
     void takeScreenShotActiveWindow(ScreenShotFlags flags);
     void takeScreenShotActiveScreen(ScreenShotFlags flags);
     void takeScreenShotScreens(const QList<QScreen *> &screens, ScreenShotFlags flags);
-    void takeScreenShotWorkspace(ScreenShotFlags flags);
+    void takeScreenShotWorkspace(ScreenShotFlags flags, std::optional<FrozenCaptureState> captureState = std::nullopt);
     void takeScreenShotCroppable(ScreenShotFlags flags);
 
     void trackSource(ScreenShotSource2 *source);
-    template<typename OutputSignal>
-    void trackSource(ScreenShotSourceMeta2 *source, OutputSignal outputSignal);
+    void trackSource(ScreenShotSourceMeta2 *source, std::optional<FrozenCaptureState> captureState);
 
     int m_apiVersion = 1;
     GrabModes m_grabModes;
+    FrozenCaptureState m_frozenCaptureState;
 };
 
 /**
@@ -98,7 +100,7 @@ class ScreenShotSource2 : public QObject
 
 public:
     template<typename... ArgType>
-    explicit ScreenShotSource2(const QString &methodName, ArgType... arguments);
+    explicit ScreenShotSource2(const QString &methodName, std::optional<QPoint> requestedOrigin, ArgType... arguments);
 
 Q_SIGNALS:
     void finished(const ResultVariant &result);

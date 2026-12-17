@@ -11,8 +11,13 @@
 #include "DebugUtils.h"
 #include "ImageMetaData.h"
 
+#if WITH_X11
+#include "ImagePlatformXcb.h"
+#endif
+
 #include <KWindowSystem>
 
+#include <QDataStream>
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
 #include <QDBusPendingCall>
@@ -30,9 +35,14 @@
 #include <QTimer>
 #include <QtConcurrentRun>
 
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <limits>
+#include <utility>
+
 #include <errno.h>
 #include <fcntl.h>
-#include <string.h>
 #include <unistd.h>
 
 using namespace Qt::StringLiterals;
@@ -62,6 +72,11 @@ static QVariantMap screenShotFlagsToVardict(ImagePlatformKWin::ScreenShotFlags f
     return options;
 }
 
+static QRectF imageGeometry(const QImage &image)
+{
+    return {ImageMetaData::logicalXY(image), image.deviceIndependentSize()};
+}
+
 QImage combinedImage(const QList<QImage> &images)
 {
     if (images.empty()) {
@@ -73,9 +88,10 @@ QImage combinedImage(const QList<QImage> &images)
     QRectF imageRect;
     qreal maxDpr = 0;
     ImageMetaData::SubGeometryList geometryList;
-    for (auto &i : images) {
-        const auto dpr = i.devicePixelRatio();
-        const auto rect = QRectF{ImageMetaData::logicalXY(i), i.deviceIndependentSize()};
+    geometryList.reserve(images.size());
+    for (const auto &image : images) {
+        const auto dpr = image.devicePixelRatio();
+        const auto rect = imageGeometry(image);
         maxDpr = std::max(maxDpr, dpr);
         imageRect |= rect;
         geometryList << ImageMetaData::subGeometryPropertyMap(rect, dpr);
@@ -84,41 +100,39 @@ QImage combinedImage(const QList<QImage> &images)
     const bool allSameDpr = std::all_of(images.cbegin(), images.cend(), [maxDpr](const QImage &i){
         return i.devicePixelRatio() == maxDpr;
     });
-    if (allSameDpr) {
-        QImage finalImage{imageRect.size().toSize() * maxDpr, finalFormat};
-        QPainter painter(&finalImage);
-        for (auto &image : images) {
-            // Explicitly setting the position and size so that you don't need to read
-            // QPainter source code to understand how this works.
-            painter.drawImage({ImageMetaData::logicalXY(image) * maxDpr, image.size()}, image);
-        }
-        painter.end();
-        // Setting DPR after painting prevents it from affecting the coordinates of the QPainter.
-        // During testing, setting final image DPR first and relying on QPainter::drawImage
-        // automatic scaling would occasionally use the wrong target position. I have no idea why.
-        // It might not even be directly related to QPainter, so keep an eye out for bugs like that.
-        finalImage.setDevicePixelRatio(maxDpr);
-        ImageMetaData::setSubGeometryList(finalImage, geometryList);
-        return finalImage;
+    // With mixed scaling, use an integer DPR so integer-DPR sources remain crisp.
+    const auto finalDpr = allSameDpr ? maxDpr : std::ceil(maxDpr);
+    const auto pixelSize = imageRect.size() * finalDpr;
+    constexpr auto maxDimension = std::numeric_limits<int>::max();
+    if (!(pixelSize.width() <= maxDimension && pixelSize.height() <= maxDimension)) {
+        return {};
     }
-    // We ceil to the next integer size up so that integer DPR images are always crisp.
-    const auto finalDpr = std::ceil(maxDpr);
-    QImage finalImage{imageRect.size().toSize() * finalDpr, finalFormat};
+    QImage finalImage{pixelSize.toSize(), finalFormat};
+    if (finalImage.isNull()) {
+        return {};
+    }
     finalImage.fill(Qt::transparent);
     QPainter painter(&finalImage);
-    for (auto &image : images) {
-        const auto pos = ImageMetaData::logicalXY(image) * finalDpr;
-        const auto size = (image.deviceIndependentSize() * finalDpr).toSize();
-        const auto imageDpr = image.devicePixelRatio();
-        const bool hasIntDpr = static_cast<int>(imageDpr) == imageDpr;
-        const auto interpolation = hasIntDpr ? Qt::FastTransformation : Qt::SmoothTransformation;
-        painter.drawImage(QRectF{pos, size},
-                          size == image.size() //
-                              ? image
-                              : image.scaled(size, Qt::KeepAspectRatio, interpolation));
+    const auto origin = imageRect.topLeft();
+    for (const auto &image : images) {
+        const auto rect = imageGeometry(image);
+        const auto target = QRectF{(rect.topLeft() - origin) * finalDpr, rect.size() * finalDpr}.toRect();
+        if (target.size() == image.size()) {
+            painter.drawImage(target, image);
+        } else {
+            const auto dpr = image.devicePixelRatio();
+            const auto interpolation = std::floor(dpr) == dpr ? Qt::FastTransformation : Qt::SmoothTransformation;
+            const auto scaled = image.scaled(target.size(), Qt::IgnoreAspectRatio, interpolation);
+            if (scaled.isNull()) {
+                return {};
+            }
+            painter.drawImage(target, scaled);
+        }
     }
     painter.end();
+    // Paint in physical pixels, then record the global logical coordinate space.
     finalImage.setDevicePixelRatio(finalDpr);
+    ImageMetaData::setLogicalXY(finalImage, origin.x(), origin.y());
     ImageMetaData::setSubGeometryList(finalImage, geometryList);
     return finalImage;
 }
@@ -155,12 +169,48 @@ static ResultVariant allocateImage(const QVariantMap &metadata)
         }
     }
 
-    return errors.isEmpty() //
-        ? ResultVariant{QImage{width, height, static_cast<QImage::Format>(format)}}
-        : ResultVariant{errors};
+    if (!errors.isEmpty()) {
+        return {errors};
+    }
+    QImage image{width, height, static_cast<QImage::Format>(format)};
+    if (image.isNull()) {
+        return {i18nc("@info", "Could not allocate the KWin screenshot image.")};
+    }
+    return {std::move(image)};
 }
 
-static ResultVariant readImage(int fileDescriptor, const QVariantMap &metadata)
+static bool readImagePixels(QFile &file, QImage &image, const QVariantMap &metadata)
+{
+    const qint64 imageStride = image.bytesPerLine();
+    bool ok;
+    const qint64 sourceStride = metadata.value(u"stride"_s, imageStride).toLongLong(&ok);
+    const qint64 pixelBytesPerRow = (qint64(image.width()) * image.depth() + 7) / 8;
+    if (!ok || sourceStride < pixelBytesPerRow) {
+        return false;
+    }
+
+    const auto imageBytes = image.sizeInBytes();
+    auto *bits = reinterpret_cast<char *>(image.bits());
+    std::memset(bits, 0, imageBytes);
+    QDataStream stream(&file);
+    if (sourceStride == imageStride) {
+        return stream.readRawData(bits, imageBytes) == imageBytes && stream.status() == QDataStream::Ok;
+    }
+
+    // The compositor's row alignment can differ from QImage's. Consume the
+    // entire source row without copying excess padding into the next row.
+    const auto bytesToRead = std::min(sourceStride, imageStride);
+    const auto padding = sourceStride - bytesToRead;
+    for (int row = 0; row < image.height(); ++row) {
+        if (stream.readRawData(bits + row * imageStride, bytesToRead) != bytesToRead
+            || (padding > 0 && stream.skipRawData(padding) != padding)) {
+            return false;
+        }
+    }
+    return stream.status() == QDataStream::Ok;
+}
+
+static ResultVariant readImage(int fileDescriptor, const QVariantMap &metadata, qreal scale, std::optional<QPointF> logicalOrigin)
 {
     QFile file;
     if (!file.open(fileDescriptor, QFileDevice::ReadOnly, QFileDevice::AutoCloseHandle)) {
@@ -174,18 +224,10 @@ static ResultVariant readImage(int fileDescriptor, const QVariantMap &metadata)
     }
     QImage &resultImage = std::get<ResultVariant::Image>(result);
 
-    bool ok = false;
-    qreal scale = metadata.value(u"scale"_s).toReal(&ok);
-    if (ok) {
-#if WITH_X11
-        // NOTE: KWin X11Output DPR is always 1. This is intentional.
-        // https://bugs.kde.org/show_bug.cgi?id=474778
-        if (KWindowSystem::isPlatformX11() && scale == 1) {
-            scale = qGuiApp->devicePixelRatio();
-        }
-#endif
-        resultImage.setDevicePixelRatio(scale);
+    if (!readImagePixels(file, resultImage, metadata)) {
+        return {i18nc("@info", "Could not read the complete KWin screenshot image.")};
     }
+    resultImage.setDevicePixelRatio(scale);
 
     const auto windowId = metadata.value(u"windowId"_s).toString();
     // No point in storing the windowId in the image since it means nothing to users
@@ -198,36 +240,31 @@ static ResultVariant readImage(int fileDescriptor, const QVariantMap &metadata)
         message.setArguments({windowId});
         const QDBusReply<QVariantMap> reply = QDBusConnection::sessionBus().call(message);
         if (reply.isValid()) {
-            ImageMetaData::setWindowTitle(resultImage, reply.value().value(u"caption"_s).toString());
-            auto logicalX = Geometry::mapFromPlatformValue(reply.value().value(u"x"_s).toReal(), scale);
-            auto logicalY = Geometry::mapFromPlatformValue(reply.value().value(u"y"_s).toReal(), scale);
-            ImageMetaData::setLogicalXY(resultImage, logicalX, logicalY);
+            const auto windowInfo = reply.value();
+            ImageMetaData::setWindowTitle(resultImage, windowInfo.value(u"caption"_s).toString());
+            bool xOk, yOk;
+            const auto x = windowInfo.value(u"x"_s).toReal(&xOk);
+            const auto y = windowInfo.value(u"y"_s).toReal(&yOk);
+            if (xOk && yOk) {
+                logicalOrigin = Geometry::mapFromPlatformPoint({x, y}, scale);
+            }
         }
     }
 
     const auto screenId = metadata.value(u"screen"_s).toString();
     if (!screenId.isEmpty()) {
         ImageMetaData::setScreen(resultImage, screenId);
-        if (windowId.isEmpty()) {
-            const auto screens = qGuiApp->screens();
-            for (auto screen : screens) {
-                if (screen->name() == screenId) {
-                    auto logicalPos = Geometry::mapFromPlatformPoint(screen->geometry().topLeft(), scale);
-                    ImageMetaData::setLogicalXY(resultImage, logicalPos.x(), logicalPos.y());
-                    break;
-                }
-            }
-        }
     }
 
-    QDataStream stream(&file);
-    stream.readRawData(reinterpret_cast<char *>(resultImage.bits()), resultImage.sizeInBytes());
+    if (logicalOrigin) {
+        ImageMetaData::setLogicalXY(resultImage, logicalOrigin->x(), logicalOrigin->y());
+    }
 
     return result;
 }
 
 template<typename... ArgType>
-ScreenShotSource2::ScreenShotSource2(const QString &methodName, ArgType... arguments)
+ScreenShotSource2::ScreenShotSource2(const QString &methodName, std::optional<QPoint> requestedOrigin, ArgType... arguments)
 {
     // Do not set the O_NONBLOCK flag. Code that reads data from the pipe assumes
     // that read() will block if there is no any data yet.
@@ -235,7 +272,7 @@ ScreenShotSource2::ScreenShotSource2(const QString &methodName, ArgType... argum
     if (pipe2(pipeFds, O_CLOEXEC) == -1) {
         const auto errnum = errno;
         QTimer::singleShot(0, this, [this, errnum]{
-            Q_EMIT finished({i18nc("@info, %1 is an error code", "pipe2() failed for KWin screenshot: %1", QString::fromLocal8Bit(strerror(errnum)))});
+            Q_EMIT finished({i18nc("@info", "pipe2() failed for KWin screenshot: %1", QString::fromLocal8Bit(std::strerror(errnum)))});
         });
         return;
     }
@@ -278,7 +315,7 @@ ScreenShotSource2::ScreenShotSource2(const QString &methodName, ArgType... argum
     }
 
     auto watcher = new QDBusPendingCallWatcher(pendingCall, this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher, relevantInfo, timeoutTimer]() {
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher, relevantInfo, timeoutTimer, requestedOrigin]() {
         watcher->deleteLater();
         const QDBusPendingReply<QVariantMap> reply = *watcher;
         if (timeoutTimer) {
@@ -306,8 +343,36 @@ ScreenShotSource2::ScreenShotSource2(const QString &methodName, ArgType... argum
                 return;
             }
 
-            QFuture<ResultVariant> future = QtConcurrent::run(readImage, m_pipeFileDescriptor.takeFileDescriptor(), metadata);
-            future.then([this](const ResultVariant &result) {
+            bool scaleOk;
+            auto scale = metadata.value(u"scale"_s).toReal(&scaleOk);
+            if (!scaleOk || !std::isfinite(scale) || scale <= 0) {
+                scale = 1;
+            }
+#if WITH_X11
+            // KWin's X11 output DPR is intentionally 1 (KDE bug 474778).
+            if (KWindowSystem::isPlatformX11() && scale == 1) {
+                scale = qGuiApp->devicePixelRatio();
+            }
+#endif
+
+            auto origin = requestedOrigin;
+            if (!origin) {
+                const auto screenId = metadata.value(u"screen"_s).toString();
+                if (!screenId.isEmpty()) {
+                    for (const auto *screen : qGuiApp->screens()) {
+                        if (screen->name() == screenId) {
+                            origin = screen->geometry().topLeft();
+                            break;
+                        }
+                    }
+                }
+            }
+            std::optional<QPointF> logicalOrigin;
+            if (origin) {
+                logicalOrigin = Geometry::mapFromPlatformPoint(*origin, scale);
+            }
+            auto future = QtConcurrent::run(readImage, m_pipeFileDescriptor.takeFileDescriptor(), metadata, scale, logicalOrigin);
+            future.then(this, [this](const ResultVariant &result) {
                 Q_EMIT finished(result);
             });
         }
@@ -316,6 +381,7 @@ ScreenShotSource2::ScreenShotSource2(const QString &methodName, ArgType... argum
 
 ScreenShotSourceArea2::ScreenShotSourceArea2(const QRect &area, ImagePlatformKWin::ScreenShotFlags flags)
     : ScreenShotSource2(u"CaptureArea"_s,
+                        area.topLeft(),
                         qint32(area.x()),
                         qint32(area.y()),
                         quint32(area.width()),
@@ -325,7 +391,7 @@ ScreenShotSourceArea2::ScreenShotSourceArea2(const QRect &area, ImagePlatformKWi
 }
 
 ScreenShotSourceInteractive2::ScreenShotSourceInteractive2(ImagePlatformKWin::InteractiveKind kind, ImagePlatformKWin::ScreenShotFlags flags)
-    : ScreenShotSource2(u"CaptureInteractive"_s, quint32(kind), screenShotFlagsToVardict(flags))
+    : ScreenShotSource2(u"CaptureInteractive"_s, std::nullopt, quint32(kind), screenShotFlagsToVardict(flags))
 {
 }
 
@@ -333,22 +399,22 @@ ScreenShotSourceScreen2::ScreenShotSourceScreen2(const QScreen *screen, ImagePla
 // NOTE: As of Qt 6.4, QScreen::name() is not guaranteed to match the result of any native APIs.
 // It should not be used to uniquely identify a screen, but it happens to work on X11 and Wayland.
 // KWin's ScreenShot2 DBus API uses QScreen::name() as identifiers for screens.
-    : ScreenShotSource2(u"CaptureScreen"_s, screen->name(), screenShotFlagsToVardict(flags))
+    : ScreenShotSource2(u"CaptureScreen"_s, screen->geometry().topLeft(), screen->name(), screenShotFlagsToVardict(flags))
 {
 }
 
 ScreenShotSourceActiveWindow2::ScreenShotSourceActiveWindow2(ImagePlatformKWin::ScreenShotFlags flags)
-    : ScreenShotSource2(u"CaptureActiveWindow"_s, screenShotFlagsToVardict(flags))
+    : ScreenShotSource2(u"CaptureActiveWindow"_s, std::nullopt, screenShotFlagsToVardict(flags))
 {
 }
 
 ScreenShotSourceActiveScreen2::ScreenShotSourceActiveScreen2(ImagePlatformKWin::ScreenShotFlags flags)
-    : ScreenShotSource2(u"CaptureActiveScreen"_s, screenShotFlagsToVardict(flags))
+    : ScreenShotSource2(u"CaptureActiveScreen"_s, std::nullopt, screenShotFlagsToVardict(flags))
 {
 }
 
 ScreenShotSourceWorkspace2::ScreenShotSourceWorkspace2(ImagePlatformKWin::ScreenShotFlags flags)
-    : ScreenShotSource2(u"CaptureWorkspace"_s, screenShotFlagsToVardict(flags))
+    : ScreenShotSource2(u"CaptureWorkspace"_s, std::nullopt, screenShotFlagsToVardict(flags))
 {
 }
 
@@ -414,6 +480,11 @@ ImagePlatform::ShutterModes ImagePlatformKWin::supportedShutterModes() const
     return ShutterMode::Immediate;
 }
 
+FrozenCaptureState ImagePlatformKWin::frozenCaptureState() const
+{
+    return m_frozenCaptureState;
+}
+
 void ImagePlatformKWin::doGrab(ShutterMode, GrabMode grabMode, bool includePointer, bool includeDecorations, bool includeShadow)
 {
     ScreenShotFlags flags = ScreenShotFlag::NativeSize;
@@ -472,12 +543,12 @@ void ImagePlatformKWin::trackSource(ScreenShotSource2 *source)
     });
 }
 
-template<typename OutputSignal>
-void ImagePlatformKWin::trackSource(ScreenShotSourceMeta2 *source, OutputSignal outputSignal)
+void ImagePlatformKWin::trackSource(ScreenShotSourceMeta2 *source, std::optional<FrozenCaptureState> captureState)
 {
-    connect(source, &ScreenShotSourceMeta2::finished, this, [this, source, outputSignal](const QList<ResultVariant> &results) {
+    connect(source, &ScreenShotSourceMeta2::finished, this, [this, source, captureState = std::move(captureState)](const QList<ResultVariant> &results) mutable {
         source->deleteLater();
         QList<QImage> images;
+        images.reserve(results.size());
         QString errorString;
         for (const auto &result : results) {
             const auto index = result.index();
@@ -488,12 +559,30 @@ void ImagePlatformKWin::trackSource(ScreenShotSourceMeta2 *source, OutputSignal 
             }
         }
 
-        if (!images.empty()) {
-            Q_EMIT (this->*outputSignal)(combinedImage(images));
-        }
+        // A multi-output capture is usable only if every requested screen arrived.
         if (!errorString.isEmpty()) {
             Q_EMIT newScreenshotFailed(errorString);
+            return;
         }
+        if (images.size() != results.size()) {
+            Q_EMIT newScreenshotCanceled();
+            return;
+        }
+        const auto image = combinedImage(images);
+        if (image.isNull()) {
+            Q_EMIT newScreenshotFailed(i18nc("@info", "Could not compose the KWin screenshot image."));
+            return;
+        }
+        if (!captureState) {
+            Q_EMIT newScreenshotTaken(image);
+            return;
+        }
+        captureState->monitors.reserve(images.size());
+        for (const auto &screenImage : std::as_const(images)) {
+            captureState->monitors.append(imageGeometry(screenImage));
+        }
+        m_frozenCaptureState = std::move(*captureState);
+        Q_EMIT newCroppableScreenshotTaken(image);
     });
 }
 
@@ -517,7 +606,7 @@ void ImagePlatformKWin::takeScreenShotActiveScreen(ScreenShotFlags flags)
     trackSource(new ScreenShotSourceActiveScreen2(flags));
 }
 
-void ImagePlatformKWin::takeScreenShotWorkspace(ScreenShotFlags flags)
+void ImagePlatformKWin::takeScreenShotWorkspace(ScreenShotFlags flags, std::optional<FrozenCaptureState> captureState)
 {
     const auto &screens = qGuiApp->screens();
     QList<ScreenShotSource2 *> sources;
@@ -525,18 +614,20 @@ void ImagePlatformKWin::takeScreenShotWorkspace(ScreenShotFlags flags)
     for (auto screen : screens) {
         sources.emplaceBack(new ScreenShotSourceScreen2(screen, flags));
     }
-    trackSource(new ScreenShotSourceMeta2(sources), &ImagePlatform::newScreenshotTaken);
+    trackSource(new ScreenShotSourceMeta2(sources), std::move(captureState));
 }
 
 void ImagePlatformKWin::takeScreenShotCroppable(ScreenShotFlags flags)
 {
-    const auto &screens = qGuiApp->screens();
-    QList<ScreenShotSource2 *> sources;
-    sources.reserve(screens.count());
-    for (auto screen : screens) {
-        sources.emplaceBack(new ScreenShotSourceScreen2(screen, flags));
+    FrozenCaptureState captureState;
+#if WITH_X11
+    // XWayland's stacking list omits native Wayland windows; do not use it.
+    if (KWindowSystem::isPlatformX11() && qstrcmp(qgetenv("XDG_SESSION_TYPE").constData(), "wayland") != 0) {
+        captureState.windows = ImagePlatformXcb::snapshotWindows(flags.testFlag(ScreenShotFlag::IncludeDecoration));
     }
-    trackSource(new ScreenShotSourceMeta2(sources), &ImagePlatform::newCroppableScreenshotTaken);
+#endif
+    // ScreenShot2 has no window enumeration API on Wayland.
+    takeScreenShotWorkspace(flags, std::move(captureState));
 }
 
 #include "moc_ImagePlatformKWin.cpp"
