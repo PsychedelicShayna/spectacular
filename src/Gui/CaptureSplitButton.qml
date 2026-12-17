@@ -21,6 +21,7 @@ RowLayout {
 
     // Narrow windows show the main part as an icon only.
     property bool compact: false
+    readonly property real compactWidth: primaryButton.implicitHeight + arrowButton.implicitWidth
 
     readonly property bool videoAvailable: RecordingModeModel.count > 0
     // GIF capture needs a recording path that can pick its own format per capture.
@@ -117,6 +118,7 @@ RowLayout {
     TtToolButton {
         id: primaryButton
 
+        Layout.preferredWidth: root.compact ? implicitHeight : implicitWidth
         display: root.compact ? TtToolButton.IconOnly : TtToolButton.TextBesideIcon
         icon.name: root.kind === CaptureSplitButton.Video ? "media-record" : "camera-photo"
         text: root.kind === CaptureSplitButton.Video

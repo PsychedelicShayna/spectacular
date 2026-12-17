@@ -154,7 +154,11 @@ EmptyPage {
         asynchronous: true
         onStatusChanged: {
             if (status === Image.Ready) {
-                imageInsertChoiceDialog.open();
+                // A load that finishes after its tab lost focus asks nothing of the new one.
+                if (originDocument && originDocument === SpectacleCore.annotationDocument)
+                    imageInsertChoiceDialog.open();
+                else
+                    source = "";
             } else if (status === Image.Error) {
                 if (originDocument && originDocument === SpectacleCore.annotationDocument && root.zoomView)
                     SpectacleCore.insertImage(pendingUrl, pendingCenter, root.zoomView.visibleDocumentSize());
@@ -954,7 +958,8 @@ EmptyPage {
         contentItem: RowLayout {
             spacing: Kirigami.Units.mediumSpacing
 
-            QQC.Button {
+            // A tool button: the compact form is icon-sized, so the zoom field keeps its room.
+            QQC.ToolButton {
                 visible: root.editorActive
                 display: footer.compact ? QQC.AbstractButton.IconOnly : QQC.AbstractButton.TextBesideIcon
                 text: i18nc("@action:button", "Canvas Size")
@@ -974,6 +979,11 @@ EmptyPage {
                 text: i18nc("@info:status image size in pixels", "%1 × %2 px",
                             Math.round(canvas.width), Math.round(canvas.height))
                 color: Kirigami.Theme.disabledTextColor
+                // Status text gives way first, so the zoom field is never cut off.
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                Layout.maximumWidth: implicitWidth
+                elide: Text.ElideRight
             }
 
             QQC.Label {
@@ -984,6 +994,10 @@ EmptyPage {
                 visible: root.editorActive && layers > 0
                 text: i18ncp("@info:status", "%1 layer", "%1 layers", layers)
                 color: Kirigami.Theme.disabledTextColor
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                Layout.maximumWidth: implicitWidth
+                elide: Text.ElideRight
             }
 
             Item {
@@ -999,6 +1013,7 @@ EmptyPage {
                 id: zoomEditor
 
                 visible: root.zoomView !== null
+                Layout.minimumWidth: implicitWidth
                 from: root.zoomView ? Math.max(1, Math.floor(root.zoomView.minZoom * 100)) : 1
                 to: root.zoomView ? Math.ceil(root.zoomView.maxZoom * 100) : 100
                 stepSize: 5
@@ -1082,10 +1097,13 @@ EmptyPage {
 
             // Everything except the action bar keeps its size; the action bar gets what is
             // left and collapses to icons, then into its overflow menu.
-            readonly property real fixedWidth: captureButton.implicitWidth
-                + (modeButton.visible ? modeSeparator.implicitWidth + modeButton.implicitWidth : 0)
+            readonly property real controlsWidth: (modeButton.visible ? modeSeparator.implicitWidth + modeButton.implicitWidth : 0)
                 + appMenuButton.implicitWidth + spacing * 5
-            readonly property real minimumWidth: fixedWidth + actionBar.Layout.minimumWidth
+            readonly property real fixedWidth: captureButton.implicitWidth + controlsWidth
+            // The window manager needs the compact size even while the capture label is
+            // visible. Kirigami's minimum covers overflow alone; keep one icon for Hooks.
+            readonly property real minimumWidth: captureButton.compactWidth + controlsWidth
+                + actionBar.Layout.minimumWidth + appMenuButton.implicitWidth + spacing
 
             spacing: Kirigami.Units.smallSpacing
 
