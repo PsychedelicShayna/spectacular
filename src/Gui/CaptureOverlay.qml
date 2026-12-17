@@ -80,6 +80,27 @@ MouseArea {
     anchors.fill: parent
 
     enabled: !SpectacleCore.videoPlatform.isRecording
+    // Tools that carry a colour open the quick colour wheel on right-click. Crop keeps
+    // right-click for scope cycling. Eraser has a stroke width but no colour.
+    readonly property bool colourCapableTool: {
+        const tool = root.document?.tool
+        if (!tool) {
+            return false
+        }
+        const options = tool.options
+        return (options & (AnnotationTool.FillOption | AnnotationTool.FontOption)) !== 0
+            || ((options & AnnotationTool.StrokeOption) !== 0 && tool.type !== AnnotationTool.EraserTool)
+    }
+    readonly property bool editingText: contextWindow.activeFocusItem instanceof TextEdit
+        || contextWindow.activeFocusItem instanceof TextInput
+    property QtObject rasterizePrompt: null
+
+    onPressed: (mouse) => {
+        if (mouse.button === Qt.RightButton && mouse.modifiers === Qt.NoModifier
+            && root.interactive && root.colourCapableTool) {
+            colourWheel.item?.open(mouse.x, mouse.y)
+        }
+    }
 
     AnimatedLoader {
         id: annotationsLoader
@@ -282,10 +303,11 @@ MouseArea {
         QQC.Label {
             id: scopeLabel
             anchors.horizontalCenter: parent.horizontalCenter
-            // Sit below the annotations toolbar when it is docked at the top of this screen.
+            // Sit below the annotations toolbar, and the options bar hanging under it, when it is
+            // docked at the top of this screen.
             readonly property real toolBarTop: atbLoader.y + screensRectItem.y
             y: atbLoader.visible && toolBarTop < root.height / 4
-                ? toolBarTop + atbLoader.height + Kirigami.Units.smallSpacing
+                ? toolBarTop + atbLoader.height + (atbLoader.item?.extentBelow ?? 0) + Kirigami.Units.smallSpacing
                 : Kirigami.Units.largeSpacing
             visible: root.interactive
             z: 3
@@ -696,6 +718,9 @@ MouseArea {
             sourceComponent: FloatingToolBar {
                 id: annotationsToolBar
                 property bool rememberPosition: false
+                // How far the options bar reaches below this toolbar.
+                readonly property real extentBelow: otbLoader.visible && otbLoader.y > 0
+                    ? Math.max(0, otbLoader.y + otbLoader.height - height) : 0
 
                 readonly property rect bounds: root.layoutUsesCanvas
                     ? screensRectItem.getDominantScreenRect()
@@ -1006,6 +1031,128 @@ MouseArea {
     Shortcut {
         sequences: [StandardKey.Preferences]
         onActivated: contextWindow.showPreferencesDialog()
+    }
+
+    // The editor consumes Escape to deselect, so it would otherwise take two presses to leave.
+    // Text editing, transforms and popups keep their own Escape.
+    Shortcut {
+        sequences: [StandardKey.Cancel]
+        enabled: root.interactive && !root.editingText && !(colourWheel.item?.opened ?? false) && !root.rasterizePrompt
+            && !(root.document?.transformActive ?? false)
+        onActivated: contextWindow.cancel()
+    }
+
+    // Loaded only where the editor is, so handing the editor to another screen closes it.
+    Loader {
+        id: colourWheel
+        anchors.fill: parent
+        active: root.interactive
+        sourceComponent: ColourWheelPopup {
+            colourCapableTool: root.colourCapableTool
+            onColourPicked: (colour) => {
+                const tool = root.document?.tool
+                if (!tool) {
+                    return
+                }
+                if (tool.options & AnnotationTool.StrokeOption)
+                    tool.strokeColor = colour
+                if (tool.options & AnnotationTool.FillOption)
+                    tool.fillColor = colour
+                if (tool.options & AnnotationTool.FontOption)
+                    tool.fontColor = colour
+            }
+        }
+    }
+
+    QQC.Label {
+        id: paintMessage
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: scopeLabel.y + scopeLabel.height + Kirigami.Units.smallSpacing
+        z: 3
+        visible: false
+        leftPadding: Kirigami.Units.mediumSpacing
+        rightPadding: leftPadding
+        topPadding: Kirigami.Units.smallSpacing
+        bottomPadding: topPadding
+        background: FloatingBackground {
+            color: Qt.alpha(palette.window, 0.9)
+        }
+        function show(reason) {
+            switch (reason) {
+            case AnnotationDocument.LayerHidden:
+                text = i18nc("@info", "This layer is hidden. Show it to paint on it.")
+                break
+            case AnnotationDocument.LayerContentLocked:
+                text = i18nc("@info", "This layer's content is locked. Unlock it to paint on it.")
+                break
+            default:
+                text = i18nc("@info", "There is no paint layer to erase.")
+                break
+            }
+            visible = true
+            paintMessageTimer.restart()
+        }
+        Timer {
+            id: paintMessageTimer
+            interval: 4000
+            onTriggered: paintMessage.visible = false
+        }
+    }
+
+    // Only the interactive overlay answers the document, so each refusal is reported once.
+    Connections {
+        target: root.interactive ? root.document : null
+        function onRasterizeRequired(layerId) {
+            if (!root.rasterizePrompt) {
+                root.rasterizePrompt = rasterizePromptComponent.createObject(root, {
+                    document: root.document,
+                    layerId: layerId,
+                })
+            }
+        }
+        function onPaintRejected(layerId, reason) {
+            paintMessage.show(reason)
+        }
+        function onSelectionChanged() {
+            paintMessage.visible = false
+        }
+    }
+
+    Component {
+        id: rasterizePromptComponent
+        QQC.Dialog {
+            id: prompt
+            property AnnotationDocument document
+            property var layerId
+            parent: QQC.Overlay.overlay
+            anchors.centerIn: parent
+            width: Kirigami.Units.gridUnit * 18
+            modal: true
+            focus: true
+            closePolicy: QQC.Popup.CloseOnEscape
+            title: i18nc("@title:window", "Rasterize Layer")
+            standardButtons: QQC.Dialog.Yes | QQC.Dialog.No
+            // Enter answers Yes, Escape answers No.
+            contentItem: QQC.Label {
+                focus: true
+                wrapMode: Text.Wrap
+                text: i18nc("@info", "This is not a raster layer. Rasterize it?")
+                Keys.onReturnPressed: prompt.accept()
+                Keys.onEnterPressed: prompt.accept()
+            }
+            // The answer applies to the layer that refused the stroke, even if the
+            // selection changes behind the dialog.
+            onAccepted: if (document && document === root.document) document.rasterizeLayer(layerId)
+            onClosed: {
+                contextWindow.holdInteraction(false)
+                root.rasterizePrompt = null
+                destroy()
+            }
+            Component.onCompleted: {
+                contextWindow.holdInteraction(true)
+                open()
+            }
+        }
     }
 
     // CaptureWindow focuses the overlay under the pointer; the others only stay on top.
