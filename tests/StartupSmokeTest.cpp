@@ -9,13 +9,18 @@
 //  - with STARTUP_SMOKE_PLUGIN, a Qt generic plugin that the test loads into the binary. It waits
 //    until the editor shows the image, then closes the window as a user would.
 
+#include <QRgb>
+
+// The fixture is filled with this colour, so the probe can find it in the rendered window.
+static constexpr QRgb fixtureColour = 0xff2a6f97;
+
 #ifdef STARTUP_SMOKE_PLUGIN
 
 #include <QElapsedTimer>
+#include <QImage>
 #include <QFileInfo>
 #include <QGenericPlugin>
 #include <QGuiApplication>
-#include <QPointer>
 #include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickView>
@@ -23,6 +28,7 @@
 #include <QUrl>
 
 #include <cstdio>
+#include <cstdlib>
 
 using namespace Qt::StringLiterals;
 
@@ -48,6 +54,9 @@ private:
     // The editor's active tab must be the session opened from the fixture.
     bool showsFixture(QQuickView *view) const
     {
+        if (m_fixture.isEmpty()) {
+            return false;
+        }
         auto core = view->engine()->singletonInstance<QObject *>("io.github.psychedelicshayna.spectacular", "SpectacleCore");
         auto session = core ? core->property("currentSession").value<QObject *>() : nullptr;
         return session && QFileInfo(session->property("sourceUrl").toUrl().toLocalFile()).canonicalFilePath() == m_fixture;
@@ -69,6 +78,27 @@ private:
         return nullptr;
     }
 
+    // Pixels of the rendered window that show the fixture's colour. The fixture fills well over
+    // this many pixels at any zoom the editor opens with; chrome never uses its colour.
+    static bool rendersFixture(QQuickView *view)
+    {
+        const QImage frame = view->grabWindow().convertToFormat(QImage::Format_ARGB32);
+        const auto near = [](int a, int b) {
+            return std::abs(a - b) <= 6;
+        };
+        qsizetype matches = 0;
+        for (int y = 0; y < frame.height(); ++y) {
+            const auto line = reinterpret_cast<const QRgb *>(frame.constScanLine(y));
+            for (int x = 0; x < frame.width(); ++x) {
+                if (near(qRed(line[x]), qRed(fixtureColour)) && near(qGreen(line[x]), qGreen(fixtureColour))
+                    && near(qBlue(line[x]), qBlue(fixtureColour))) {
+                    ++matches;
+                }
+            }
+        }
+        return matches >= 5000;
+    }
+
     void poll()
     {
         if (m_clock.elapsed() > 45000) {
@@ -77,35 +107,22 @@ private:
             QCoreApplication::exit(3);
             return;
         }
+        // grabWindow() renders a frame of the editor as it is now.
         auto view = readyViewer();
-        if (!view) {
+        if (!view || !rendersFixture(view)) {
             return;
         }
         m_poll.stop();
-        // Let a frame with the editor on screen finish, then one more event-loop turn for the
-        // bindings it triggered, before declaring the editor ready.
-        QPointer<QQuickView> guard(view);
-        connect(view, &QQuickWindow::frameSwapped, this, [this, guard] {
-            if (m_ready || !guard) {
-                return;
-            }
-            m_ready = true;
-            QTimer::singleShot(0, this, [guard] {
-                if (!guard) {
-                    return;
-                }
-                std::fprintf(stderr, "STARTUP_SMOKE_READY\n");
-                std::fflush(stderr);
-                guard->close();
-            });
-        });
-        view->update();
+        std::fprintf(stderr, "STARTUP_SMOKE_READY\n");
+        std::fflush(stderr);
+        // One more event-loop turn first, so work the first frames deferred (Qt.callLater and
+        // the like) runs before the window closes and its warnings reach the log.
+        QTimer::singleShot(0, view, &QWindow::close);
     }
 
     const QString m_fixture;
     QElapsedTimer m_clock;
     QTimer m_poll;
-    bool m_ready = false;
 };
 
 class StartupSmokePlugin : public QGenericPlugin
@@ -153,7 +170,7 @@ void StartupSmokeTest::editsAnExistingImage()
 
     const QString fixture = root.filePath(u"pictures/startup-fixture.png"_s);
     QImage image(320, 200, QImage::Format_ARGB32);
-    image.fill(QColor(0x2a, 0x6f, 0x97));
+    image.fill(QColor::fromRgba(fixtureColour));
     QVERIFY(image.save(fixture));
 
     auto env = QProcessEnvironment::systemEnvironment();
@@ -175,7 +192,9 @@ void StartupSmokeTest::editsAnExistingImage()
     env.insert(u"QT_MESSAGE_PATTERN"_s, u"%{type}|%{category}|%{message}"_s);
     env.insert(u"QT_LOGGING_TO_CONSOLE"_s, u"1"_s);
     env.insert(u"QT_FORCE_STDERR_LOGGING"_s, u"1"_s);
+    // A developer's logging configuration must not hide the warnings this test looks for.
     env.remove(u"QT_LOGGING_RULES"_s);
+    env.remove(u"QT_LOGGING_CONF"_s);
     env.insert(u"KDE_DEBUG"_s, u"1"_s); // No crash dialog: a crash must end the process.
     const QString plugins = QStringLiteral(STARTUP_SMOKE_PLUGIN_DIR);
     const QString pluginPath = env.value(u"QT_PLUGIN_PATH"_s);
