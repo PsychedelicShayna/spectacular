@@ -11,7 +11,9 @@ ListView {
     id: root
     model: InlineMessageModel
     interactive: false
-    visible: height > 0
+    // Not `height > 0`: a message's implicit height is 0 while its list is hidden, so the
+    // list would never grow tall enough to become visible.
+    visible: count > 0
     height: implicitHeight
     implicitHeight: contentHeight
     contentWidth: width
