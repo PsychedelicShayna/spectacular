@@ -40,6 +40,8 @@ public:
     static qreal maxDevicePixelRatio();
 
     bool isInteractive() const;
+    // Makes this overlay the one carrying the editor, e.g. when it is clicked while another has it.
+    void claimInteraction();
 
 public Q_SLOTS:
     bool accept();
@@ -69,6 +71,8 @@ private:
     void syncGeometryWithScreen();
     void focusIfInteractive();
     static void setInteractiveWindow(CaptureWindow *window);
+    static bool isEditingText();
+    static void handOverToPointerScreen();
 
     QPointer<QScreen> m_screenToFollow;
     static QList<CaptureWindow *> s_captureWindowInstances;

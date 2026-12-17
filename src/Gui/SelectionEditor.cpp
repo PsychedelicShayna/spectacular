@@ -647,6 +647,9 @@ bool SelectionEditor::eventFilter(QObject *watched, QEvent *event)
 {
     if (const auto window = qobject_cast<CaptureWindow *>(watched)) {
         if (event->type() == QEvent::MouseButtonPress) {
+            // A press on an overlay that is not interactive (entered mid-drag or while typing
+            // elsewhere) moves the editor here before the press is delivered.
+            window->claimInteraction();
             auto mouseEvent = static_cast<QMouseEvent *>(event);
             if (mouseEvent->button() == Qt::RightButton) {
                 mousePressEvent(window->contentItem(), mouseEvent);

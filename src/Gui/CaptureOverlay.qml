@@ -34,6 +34,15 @@ MouseArea {
     // Only the overlay under the pointer carries the editor, toolbars and magnifier; the
     // others show the frozen desktop, dimming and the selection.
     readonly property bool interactive: contextWindow.interactive
+    // The magnifier and size label follow the pointer itself: during a drag that crosses
+    // monitors the pointer leaves the interactive screen, which keeps the editor until release.
+    readonly property bool pointerHere: {
+        const p = SelectionEditor.mousePosition
+        return p.x >= viewportRect.x && p.x < viewportRect.x + viewportRect.width
+            && p.y >= viewportRect.y && p.y < viewportRect.y + viewportRect.height
+    }
+    readonly property bool showsPointerFeedback: SelectionEditor.dragLocation !== SelectionEditor.None
+        ? pointerHere : interactive
     readonly property AnnotationDocument document: annotationsLoader.item?.document ?? null
     readonly property bool wholeCanvasScope: SelectionEditor.scope === SelectionEditor.AllScreens
     readonly property bool emptyRegion: SelectionEditor.scope === SelectionEditor.Region
@@ -404,7 +413,8 @@ MouseArea {
                         y = targetPoint.y - height / 2
                     }
                 }
-                return Geometry.rectBounded(dprRound(x), dprRound(y), width, height, SelectionEditor.screensRect)
+                // Kept on this screen: the screen that shows the lens is the one the pointer is on.
+                return Geometry.rectBounded(dprRound(x), dprRound(y), width, height, root.viewportRect)
             }
             x: rect.x
             y: rect.y
@@ -413,7 +423,7 @@ MouseArea {
                 && SelectionEditor.showMagnifier
                 && SelectionEditor.magnifierLocation !== SelectionEditor.None
                 && Geometry.rectIntersects(rect, root.viewportRect)
-            active: root.interactive
+            active: root.showsPointerFeedback
                 && !SpectacleCore.videoMode
                 && Settings.showMagnifier !== Settings.ShowMagnifierNever
                 && SelectionEditor.showMagnifier
@@ -431,7 +441,7 @@ MouseArea {
             state: SelectionEditor.dragLocation && Geometry.rectIntersects(root.viewportRect, SelectionEditor.selection.rect)
                 && Geometry.rectContains(root.viewportRect, x, y, width, height)
                 ? "active" : "inactive"
-            active: root.interactive && (SelectionEditor.dragLocation || visible)
+            active: root.showsPointerFeedback && (SelectionEditor.dragLocation || visible)
             height: {
                 let h = dprRound(implicitHeight)
                 return h + h % 2

@@ -189,18 +189,44 @@ void CaptureWindow::focusIfInteractive()
 #endif
 }
 
-bool CaptureWindow::event(QEvent *event)
+bool CaptureWindow::isEditingText()
 {
-    if (event->type() == QEvent::Enter && QGuiApplication::mouseButtons() == Qt::NoButton) {
-        // Keep the editor where text is being typed; moving away would discard it.
-        const auto focus = QGuiApplication::focusObject();
-        const bool editingText = s_interactiveWindow && focus
-            && (focus->inherits("QQuickTextEdit") || focus->inherits("QQuickTextInput"));
-        if (!editingText) {
-            setInteractiveWindow(this);
+    // Keep the editor where text is being typed; moving away would discard it.
+    const auto focus = QGuiApplication::focusObject();
+    return s_interactiveWindow && focus && (focus->inherits("QQuickTextEdit") || focus->inherits("QQuickTextInput"));
+}
+
+void CaptureWindow::claimInteraction()
+{
+    setInteractiveWindow(this);
+}
+
+void CaptureWindow::handOverToPointerScreen()
+{
+    if (QGuiApplication::mouseButtons() != Qt::NoButton || isEditingText()) {
+        return;
+    }
+    const auto screen = QGuiApplication::screenAt(QCursor::pos());
+    for (auto window : std::as_const(s_captureWindowInstances)) {
+        if (window->screenToFollow() == screen && window->isVisible()) {
+            setInteractiveWindow(window);
+            return;
         }
     }
-    return SpectacleWindow::event(event);
+}
+
+bool CaptureWindow::event(QEvent *event)
+{
+    if (event->type() == QEvent::Enter && QGuiApplication::mouseButtons() == Qt::NoButton && !isEditingText()) {
+        setInteractiveWindow(this);
+    }
+    const bool handled = SpectacleWindow::event(event);
+    if (event->type() == QEvent::MouseButtonRelease && QGuiApplication::mouseButtons() == Qt::NoButton) {
+        // A drag keeps the editor on the screen it started on, and the screen it ends on gets
+        // no Enter event. Hand over after delivery so the editor is never unloaded mid-event.
+        QMetaObject::invokeMethod(qApp, &CaptureWindow::handOverToPointerScreen, Qt::QueuedConnection);
+    }
+    return handled;
 }
 
 void CaptureWindow::setMode(CaptureWindow::Mode mode)
@@ -298,6 +324,10 @@ void CaptureWindow::showEvent(QShowEvent *event)
 {
     SpectacleWindow::showEvent(event);
     syncGeometryWithScreen();
+    // The pointer may be on a screen without an overlay; one overlay must still take the keyboard.
+    if (!s_interactiveWindow) {
+        setInteractiveWindow(this);
+    }
     focusIfInteractive();
 }
 
