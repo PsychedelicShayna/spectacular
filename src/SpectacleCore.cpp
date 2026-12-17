@@ -132,6 +132,13 @@ SpectacleCore::SpectacleCore(QObject *parent)
     auto imagePlatform = m_imagePlatform.get();
     m_documents = std::make_unique<DocumentSessionModel>(this);
     m_historyStore = std::make_unique<HistoryStore>(QString(), this);
+    // The core is a child of qApp, so without this the QML engine would be destroyed after the event
+    // loop has ended. Its image-loading thread (started once history thumbnails load) cannot finish
+    // then, and the process hangs on exit while still owning the D-Bus name.
+    connect(qApp, &QCoreApplication::aboutToQuit, this, [this] {
+        deleteWindows();
+        m_engine.reset();
+    });
     // History problems (a file that cannot be trashed, an unwritable index) are inline, never modal.
     connect(m_historyStore.get(), &HistoryStore::errorMessage, this, [](const QString &message) {
         InlineMessageModel::instance()->push(InlineMessageModel::Error, message);
