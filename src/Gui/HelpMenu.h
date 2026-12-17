@@ -22,6 +22,7 @@ public:
     static HelpMenu *instance();
 
     Q_SLOT void showAppHelp();
+    void showAboutApplication(QWindow *transientParent);
 
     static HelpMenu *create(QQmlEngine *engine, QJSEngine *)
     {

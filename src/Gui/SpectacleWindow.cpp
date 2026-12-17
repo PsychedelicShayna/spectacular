@@ -13,17 +13,70 @@
 #include "Gui/CaptureWindow.h"
 #include "Gui/ExportMenu.h"
 #include "Gui/HelpMenu.h"
-#include "Gui/OptionsMenu.h"
+#include "Gui/SettingsDialog/SettingsDialog.h"
 #include "Gui/WidgetWindowUtils.h"
 #include "SpectacleCore.h"
 
 #include <QApplication>
 #include <QColorDialog>
 #include <QFontDialog>
-#include <utility>
+#include <QPointer>
 
 using namespace Qt::StringLiterals;
 using G = Geometry;
+
+namespace
+{
+// A transform session is a preview the user can still cancel. Anything written to disk
+// has to carry what the user sees, so an open session is committed before saving.
+void commitActiveTransform()
+{
+    auto core = SpectacleCore::instance();
+    if (core->historyVisible()) {
+        return;
+    }
+    if (auto document = core->annotationDocument(); document && document->transformActive()) {
+        document->commitSelectionTransform();
+    }
+}
+
+// Font and colour edits target the selected object when the user is editing it,
+// and the tool's defaults otherwise.
+bool editsSelection(const AnnotationTool *tool, const SelectedItemWrapper *wrapper)
+{
+    return tool->type() == AnnotationTool::SelectTool
+        || (tool->type() == AnnotationTool::TextTool && wrapper->options().testFlag(AnnotationTool::TextOption));
+}
+
+bool isColorOption(int option)
+{
+    return option == AnnotationTool::StrokeOption || option == AnnotationTool::FillOption || option == AnnotationTool::FontOption;
+}
+
+template<typename Target>
+QColor colorOf(const Target *target, int option)
+{
+    if (option == AnnotationTool::StrokeOption) {
+        return target->strokeColor();
+    }
+    if (option == AnnotationTool::FillOption) {
+        return target->fillColor();
+    }
+    return target->fontColor();
+}
+
+template<typename Target>
+void setColorOf(Target *target, int option, const QColor &color)
+{
+    if (option == AnnotationTool::StrokeOption) {
+        target->setStrokeColor(color);
+    } else if (option == AnnotationTool::FillOption) {
+        target->setFillColor(color);
+    } else {
+        target->setFontColor(color);
+    }
+}
+}
 
 QList<SpectacleWindow *> SpectacleWindow::s_spectacleWindowInstances = {};
 bool SpectacleWindow::s_synchronizingVisibility = false;
@@ -210,61 +263,81 @@ void SpectacleWindow::setSource(const QUrl &source, const QVariantMap &initialPr
 
     m_component.reset(new QQmlComponent(engine(), source, this));
     auto *component = m_component.get();
-    QObject *object = nullptr;
+
+    // Content is published once, when the component reaches a terminal state. The
+    // asynchronous path owns copies of its inputs because the caller's are gone by then.
+    auto publish = [this, component, source, initialProperties]() {
+        QObject *object = nullptr;
+        if (component->isReady()) {
+            object = initialProperties.isEmpty() ? component->create(m_context.get())
+                                                 : component->createWithInitialProperties(initialProperties, m_context.get());
+        }
+        setContent(source, component, object);
+    };
 
     if (component->isLoading()) {
-        connect(component, &QQmlComponent::statusChanged, this, [this, component, &source, &initialProperties]() {
-            disconnect(component, &QQmlComponent::statusChanged, this, nullptr);
-            QObject *object = nullptr;
-            if (component->isReady()) {
-                if (!initialProperties.isEmpty()) {
-                    object = component->createWithInitialProperties(initialProperties, m_context.get());
-                } else {
-                    object = component->create(m_context.get());
-                }
+        connect(component, &QQmlComponent::statusChanged, this, [this, component, publish](QQmlComponent::Status status) {
+            if (status == QQmlComponent::Loading || component != m_component.get()) {
+                return;
             }
-            setContent(source, component, object);
+            disconnect(component, &QQmlComponent::statusChanged, this, nullptr);
+            publish();
         });
-    } else if (component->isReady()) {
-        if (!initialProperties.isEmpty()) {
-            object = component->createWithInitialProperties(initialProperties, m_context.get());
-        } else {
-            object = component->create(m_context.get());
-        }
+        return;
     }
+    publish();
+}
 
-    setContent(source, component, object);
+bool SpectacleWindow::hasCompletedVideo()
+{
+    auto core = SpectacleCore::instance();
+    const auto state = core->videoPlatform()->recordingState();
+    return core->videoMode() && !core->currentVideo().isEmpty() && state != VideoPlatform::RecordingState::Recording
+        && state != VideoPlatform::RecordingState::Rendering;
 }
 
 void SpectacleWindow::save()
 {
     auto core = SpectacleCore::instance();
+    // Recordings are saved when they finish; there is no image to save in video mode.
+    if (core->videoMode()) {
+        return;
+    }
+    commitActiveTransform();
     ExportManager::instance()->exportImage(core->exportTarget(), ExportManager::Save | ExportManager::UserAction, core->outputUrl());
 }
 
 void SpectacleWindow::saveAs()
 {
-    if (SpectacleCore::instance()->videoMode()) {
-        ExportManager::instance()->exportVideo(ExportManager::SaveAs | ExportManager::UserAction, SpectacleCore::instance()->currentVideo());
+    auto core = SpectacleCore::instance();
+    if (core->videoMode()) {
+        if (hasCompletedVideo()) {
+            ExportManager::instance()->exportVideo(ExportManager::SaveAs | ExportManager::UserAction, core->currentVideo());
+        }
         return;
     }
-    auto core = SpectacleCore::instance();
+    commitActiveTransform();
     ExportManager::instance()->exportImage(core->exportTarget(), ExportManager::SaveAs | ExportManager::UserAction);
 }
 
 void SpectacleWindow::copyImage()
 {
     auto core = SpectacleCore::instance();
+    if (core->videoMode()) {
+        return;
+    }
     ExportManager::instance()->exportImage(core->exportTarget(), ExportManager::CopyImage | ExportManager::UserAction);
 }
 
 void SpectacleWindow::copyLocation()
 {
-    if (SpectacleCore::instance()->videoMode()) {
-        ExportManager::instance()->exportVideo(ExportManager::CopyPath | ExportManager::UserAction, SpectacleCore::instance()->currentVideo());
+    auto core = SpectacleCore::instance();
+    if (core->videoMode()) {
+        if (hasCompletedVideo()) {
+            ExportManager::instance()->exportVideo(ExportManager::CopyPath | ExportManager::UserAction, core->currentVideo());
+        }
         return;
     }
-    auto core = SpectacleCore::instance();
     ExportManager::instance()->exportImage(core->exportTarget(), ExportManager::CopyPath | ExportManager::UserAction);
 }
 
@@ -275,19 +348,33 @@ void SpectacleWindow::showPrintDialog()
 
 void SpectacleWindow::showPreferencesDialog()
 {
-    OptionsMenu::instance()->showPreferencesDialog();
+    SettingsDialog::openPage(SettingsDialog::Page::General, this);
+}
+
+void SpectacleWindow::showShortcutsSettings()
+{
+    SettingsDialog::openPage(SettingsDialog::Page::Shortcuts, this);
+}
+
+void SpectacleWindow::showHelp()
+{
+    HelpMenu::instance()->showAppHelp();
+}
+
+void SpectacleWindow::showAboutDialog()
+{
+    HelpMenu::instance()->showAboutApplication(this);
 }
 
 void SpectacleWindow::showFontDialog()
 {
-    auto tool = SpectacleCore::instance()->annotationDocument()->tool();
-    auto wrapper = SpectacleCore::instance()->annotationDocument()->selectedItemWrapper();
-    QFont font;
-    if (tool->type() == AnnotationTool::SelectTool || (tool->type() == AnnotationTool::TextTool && wrapper->options().testFlag(AnnotationTool::TextOption))) {
-        font = wrapper->font();
-    } else {
-        font = tool->font();
+    QPointer<AnnotationDocument> document = SpectacleCore::instance()->annotationDocument();
+    if (!document) {
+        return;
     }
+    auto tool = document->tool();
+    auto wrapper = document->selectedItemWrapper();
+    const QFont font = editsSelection(tool, wrapper) ? wrapper->font() : tool->font();
     QFontDialog *dialog = new QFontDialog(font);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
 
@@ -297,7 +384,13 @@ void SpectacleWindow::showFontDialog()
         dialog->setWindowFlag(Qt::WindowStaysOnTopHint);
     }
 
-    connect(dialog, &QFontDialog::fontSelected, this, [](const QFont &font) {
+    // The dialog is modeless, so the tab or selection may change while it is open. A
+    // choice only applies to the document it was opened for, and only while that
+    // document is still the one being edited; tool and selection are read at that time.
+    connect(dialog, &QFontDialog::fontSelected, this, [document](const QFont &font) {
+        if (!document || document != SpectacleCore::instance()->annotationDocument()) {
+            return;
+        }
         QFont newFont = font;
         // Copied from stripRegularStyleName() in KFontChooserDialog.
         // For more details see:
@@ -308,12 +401,12 @@ void SpectacleWindow::showFontDialog()
                 || newFont.styleName() == "Roman"_L1)) {
             newFont.setStyleName(QString());
         }
-        auto tool = SpectacleCore::instance()->annotationDocument()->tool();
-        auto wrapper = SpectacleCore::instance()->annotationDocument()->selectedItemWrapper();
+        auto tool = document->tool();
+        auto wrapper = document->selectedItemWrapper();
         if (tool->type() == AnnotationTool::SelectTool) {
             wrapper->setFont(newFont);
             wrapper->commitChanges();
-        } else if (tool->type() == AnnotationTool::TextTool && wrapper->options().testFlag(AnnotationTool::TextOption)) {
+        } else if (editsSelection(tool, wrapper)) {
             tool->setFont(newFont);
             wrapper->setFont(newFont);
             wrapper->commitChanges();
@@ -331,43 +424,19 @@ void SpectacleWindow::showFontDialog()
 
 void SpectacleWindow::showColorDialog(int option)
 {
-    QColorDialog *dialog = nullptr;
-    auto tool = SpectacleCore::instance()->annotationDocument()->tool();
-    auto wrapper = SpectacleCore::instance()->annotationDocument()->selectedItemWrapper();
-
-    std::function<QColor()> toolGetter;
-    std::function<QColor()> wrapperGetter;
-    std::function<void(const QColor &)> toolSetter;
-    std::function<void(const QColor &)> wrapperSetter;
-    using namespace std::placeholders; // for std::placeholders::_1
-    if (option == AnnotationTool::StrokeOption) {
-        toolGetter = std::bind(&AnnotationTool::strokeColor, tool);
-        wrapperGetter = std::bind(&SelectedItemWrapper::strokeColor, wrapper);
-        toolSetter = std::bind(&AnnotationTool::setStrokeColor, tool, _1);
-        wrapperSetter = std::bind(&SelectedItemWrapper::setStrokeColor, wrapper, _1);
-    } else if (option == AnnotationTool::FillOption) {
-        toolGetter = std::bind(&AnnotationTool::fillColor, tool);
-        wrapperGetter = std::bind(&SelectedItemWrapper::fillColor, wrapper);
-        toolSetter = std::bind(&AnnotationTool::setFillColor, tool, _1);
-        wrapperSetter = std::bind(&SelectedItemWrapper::setFillColor, wrapper, _1);
-    } else if (option == AnnotationTool::FontOption) {
-        toolGetter = std::bind(&AnnotationTool::fontColor, tool);
-        wrapperGetter = std::bind(&SelectedItemWrapper::fontColor, wrapper);
-        toolSetter = std::bind(&AnnotationTool::setFontColor, tool, _1);
-        wrapperSetter = std::bind(&SelectedItemWrapper::setFontColor, wrapper, _1);
-    } else {
+    if (!isColorOption(option)) {
         qmlWarning(this) << "invalid option argument";
         return;
     }
-
-    QColor color;
-    if (tool->type() == AnnotationTool::SelectTool || (tool->type() == AnnotationTool::TextTool && wrapper->options().testFlag(AnnotationTool::TextOption))) {
-        color = wrapperGetter();
-    } else {
-        color = toolGetter();
+    QPointer<AnnotationDocument> document = SpectacleCore::instance()->annotationDocument();
+    if (!document) {
+        return;
     }
+    auto tool = document->tool();
+    auto wrapper = document->selectedItemWrapper();
+    const QColor color = editsSelection(tool, wrapper) ? colorOf(wrapper, option) : colorOf(tool, option);
 
-    dialog = new QColorDialog(color);
+    auto dialog = new QColorDialog(color);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->setOption(QColorDialog::ShowAlphaChannel);
 
@@ -377,18 +446,22 @@ void SpectacleWindow::showColorDialog(int option)
         dialog->setWindowFlag(Qt::WindowStaysOnTopHint);
     }
 
-    connect(dialog, &QColorDialog::colorSelected, this, [toolSetter, wrapperSetter](const QColor &color) {
-        auto tool = SpectacleCore::instance()->annotationDocument()->tool();
-        auto wrapper = SpectacleCore::instance()->annotationDocument()->selectedItemWrapper();
+    // Same targeting rule as the font dialog: only the originating document, while current.
+    connect(dialog, &QColorDialog::colorSelected, this, [document, option](const QColor &color) {
+        if (!document || document != SpectacleCore::instance()->annotationDocument()) {
+            return;
+        }
+        auto tool = document->tool();
+        auto wrapper = document->selectedItemWrapper();
         if (tool->type() == AnnotationTool::SelectTool) {
-            wrapperSetter(color);
+            setColorOf(wrapper, option, color);
             wrapper->commitChanges();
-        } else if (tool->type() == AnnotationTool::TextTool && wrapper->options().testFlag(AnnotationTool::TextOption)) {
-            toolSetter(color);
-            wrapperSetter(color);
+        } else if (editsSelection(tool, wrapper)) {
+            setColorOf(tool, option, color);
+            setColorOf(wrapper, option, color);
             wrapper->commitChanges();
         } else {
-            toolSetter(color);
+            setColorOf(tool, option, color);
         }
     });
 
@@ -397,7 +470,7 @@ void SpectacleWindow::showColorDialog(int option)
 
 void SpectacleWindow::showCanvasColorDialog()
 {
-    auto document = SpectacleCore::instance()->annotationDocument();
+    QPointer<AnnotationDocument> document = SpectacleCore::instance()->annotationDocument();
     if (!document) {
         return;
     }
@@ -411,13 +484,14 @@ void SpectacleWindow::showCanvasColorDialog()
         dialog->setWindowFlag(Qt::WindowStaysOnTopHint);
     }
 
-    connect(dialog, &QColorDialog::colorSelected, this, [](const QColor &color) {
-        if (auto document = SpectacleCore::instance()->annotationDocument()) {
+    connect(dialog, &QColorDialog::colorSelected, this, [document](const QColor &color) {
+        if (document && document == SpectacleCore::instance()->annotationDocument()) {
             document->setCanvasBackground(color);
         }
     });
     dialog->open();
 }
+
 
 void SpectacleWindow::mousePressEvent(QMouseEvent *event)
 {

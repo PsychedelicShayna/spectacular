@@ -27,6 +27,32 @@
 
 using namespace Qt::StringLiterals;
 
+void SettingsDialog::openPage(Page page, QWindow *parent)
+{
+    auto dialog = qobject_cast<SettingsDialog *>(KConfigDialog::exists(u"settings"_s));
+    if (!dialog) {
+        dialog = new SettingsDialog;
+        dialog->setAttribute(Qt::WA_DeleteOnClose);
+    }
+    if (parent && dialog->winId()) {
+        dialog->windowHandle()->setTransientParent(parent);
+    }
+    switch (page) {
+    case Page::General:
+        dialog->setCurrentPage(dialog->m_generalItem);
+        break;
+    case Page::Shortcuts:
+        dialog->setCurrentPage(dialog->m_shortcutsItem);
+        break;
+    case Page::Hooks:
+        dialog->setCurrentPage(dialog->m_hooksItem);
+        break;
+    }
+    dialog->show();
+    dialog->raise();
+    dialog->activateWindow();
+}
+
 SettingsDialog::SettingsDialog(QWidget *parent)
     : KConfigDialog(parent, "settings"_L1, Settings::self())
     , m_generalPage(new GeneralOptionsPage(this))
@@ -36,11 +62,11 @@ SettingsDialog::SettingsDialog(QWidget *parent)
     , m_exportHooksPage(new ExportHooksOptionsPage(this))
 {
     setFaceType(KPageDialog::List);
-    addPage(m_generalPage, Settings::self(), i18nc("Settings category", "General"), "spectacular"_L1);
+    m_generalItem = addPage(m_generalPage, Settings::self(), i18nc("Settings category", "General"), "spectacular"_L1);
     addPage(m_imagesPage, Settings::self(), i18nc("Settings category", "Image Saving"), "image-x-generic"_L1);
     addPage(m_videosPage, Settings::self(), i18nc("Settings category", "Video Saving"), "video-x-generic"_L1);
-    addPage(m_shortcutsPage, i18nc("Settings category", "Shortcuts"), "preferences-desktop-keyboard"_L1);
-    addPage(m_exportHooksPage, i18nc("Settings category", "Export Hooks"), "document-share"_L1);
+    m_shortcutsItem = addPage(m_shortcutsPage, i18nc("Settings category", "Shortcuts"), "preferences-desktop-keyboard"_L1);
+    m_hooksItem = addPage(m_exportHooksPage, i18nc("Settings category", "Export Hooks"), "document-share"_L1);
     connect(m_exportHooksPage, &ExportHooksOptionsPage::hooksChanged, this, [this] {
         updateButtons();
     });

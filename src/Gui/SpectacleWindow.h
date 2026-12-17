@@ -90,6 +90,12 @@ public:
      */
     Q_INVOKABLE QString baseFileName(const QUrl &url) const;
 
+    /**
+     * Whether video mode shows a recording that has finished and been written,
+     * rather than one still being selected, recorded or rendered.
+     */
+    static bool hasCompletedVideo();
+
 public Q_SLOTS:
     virtual void save();
     virtual void saveAs();
@@ -98,6 +104,9 @@ public Q_SLOTS:
 
     void showPrintDialog();
     void showPreferencesDialog();
+    void showShortcutsSettings();
+    void showHelp();
+    void showAboutDialog();
     void showFontDialog();
     void showColorDialog(int option);
     void showCanvasColorDialog();

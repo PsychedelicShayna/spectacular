@@ -74,7 +74,6 @@ ViewerWindow::ViewerWindow(Mode mode, QQmlEngine *engine, QWindow *parent)
 
 ViewerWindow::~ViewerWindow()
 {
-    InlineMessageModel::instance()->clear();
     if (s_viewerWindowInstance == this) {
         s_viewerWindowInstance = nullptr;
     }
@@ -83,7 +82,12 @@ ViewerWindow::~ViewerWindow()
 ViewerWindow::UniquePointer ViewerWindow::makeUnique(Mode mode, QQmlEngine *engine, QWindow *parent)
 {
     return UniquePointer(new ViewerWindow(mode, engine, parent), [](ViewerWindow *window) {
-        s_viewerWindowInstance = nullptr;
+        // Messages belong to the viewer that is current. A viewer that has already been
+        // replaced must not wipe feedback its successor has posted in the meantime.
+        if (s_viewerWindowInstance == window) {
+            s_viewerWindowInstance = nullptr;
+            InlineMessageModel::instance()->clear();
+        }
         deleter(window);
     });
 }
@@ -170,6 +174,15 @@ void ViewerWindow::startDrag()
     auto core = SpectacleCore::instance();
     auto exportManager = ExportManager::instance();
     const bool video = core->videoMode();
+    if (video && !hasCompletedVideo()) {
+        return;
+    }
+    // In viewer mode the export target is the selected history item, while the canvas
+    // still shows the active tab. Dragging that canvas must not hand over a different
+    // image, so it is refused until the viewer previews its own subject.
+    if (!video && core->historyVisible()) {
+        return;
+    }
     const auto target = video ? ExportManager::ExportTarget{} : core->exportTarget();
     const auto &image = target.image;
     const bool hasCleanLocalFile = !target.dirty && target.saveUrl.isLocalFile();
