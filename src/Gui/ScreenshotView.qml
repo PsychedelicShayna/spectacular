@@ -24,7 +24,9 @@ EmptyPage {
     readonly property real minZoom: Math.min(fitZoom * 0.1, 0.1)
     readonly property real maxZoom: Math.max(minZoom, 8)
     readonly property real currentZoom: annotationEditor.scale
-    property bool restoringViewState: false
+    // Starts true: the Flickable settles its margins before the first restore, and that
+    // initial position must not overwrite the one the session remembers.
+    property bool restoringViewState: true
     property bool viewStateRestorePending: false
     // Viewer mode is read-only: it keeps zoom and pan but takes no edits.
     readonly property bool editable: !SpectacleCore.historyVisible
