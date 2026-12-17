@@ -1145,15 +1145,18 @@ EmptyPage {
     }
 
     // The plain arrows step through the history while the viewer shows an image. Text
-    // fields that have focus keep their arrows.
+    // fields that have focus and open menus keep their arrows.
+    readonly property bool arrowsStepHistory: !root.editorActive && root.subjectAvailable
+        && !historyPanel.menuOpen && !appMenu.visible
+
     Shortcut {
-        enabled: !root.editorActive && root.subjectAvailable
+        enabled: root.arrowsStepHistory
         sequences: ["Left"]
         onActivated: SpectacleCore.stepViewerSubject(-1)
     }
 
     Shortcut {
-        enabled: !root.editorActive && root.subjectAvailable
+        enabled: root.arrowsStepHistory
         sequences: ["Right"]
         onActivated: SpectacleCore.stepViewerSubject(1)
     }

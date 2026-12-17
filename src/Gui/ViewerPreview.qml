@@ -52,10 +52,8 @@ Item {
     }
 
     function restart() {
+        // A new generation reloads both images: the file may have been replaced in place.
         ++tabGeneration;
-        // The file may have been replaced under the same name, so it is read again.
-        historyImage.source = "";
-        historyImage.source = Qt.binding(() => root.historySubject ? SpectacleCore.viewerSubjectUrl : "");
         zoom = 0;
         flickable.contentX = 0;
         flickable.contentY = 0;
@@ -113,9 +111,11 @@ Item {
 
                 anchors.fill: parent
                 visible: root.historySubject
-                source: root.historySubject ? SpectacleCore.viewerSubjectUrl : ""
+                // Through the exact-file provider: plain file loading may show an "@2x" sibling.
+                source: root.historySubject
+                    ? "image://historyfile/" + root.tabGeneration + "/" + encodeURIComponent(SpectacleCore.viewerSubjectUrl.toString())
+                    : ""
                 asynchronous: true
-                autoTransform: true
                 cache: false
                 smooth: true
                 mipmap: true

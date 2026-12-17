@@ -254,6 +254,8 @@ EmptyPage {
             anchors.fill: parent
             acceptedButtons: Qt.LeftButton
             z: 4
+            // Once the press is ours, the Flickable must not turn the drag into a pan.
+            preventStealing: true
             onPressed: (mouse) => {
                 mouse.accepted = mouse.modifiers === (Qt.ControlModifier | Qt.ShiftModifier);
                 pressPosition = Qt.point(mouse.x, mouse.y);
@@ -335,8 +337,10 @@ EmptyPage {
             anchors.fill: annotationEditor
             transformOrigin: annotationEditor.transformOrigin
             scale: annotationEditor.scale
+            // Only one file can be inserted or embedded; anything else falls through to the
+            // window, which opens files as tabs.
             onEntered: (drag) => {
-                if (drag.formats.indexOf("application/x-spectacular-shown-image") >= 0)
+                if (!drag.hasUrls || drag.urls.length !== 1 || drag.formats.indexOf("application/x-spectacular-shown-image") >= 0)
                     drag.accepted = false;
                 else
                     drag.accept(Qt.CopyAction);

@@ -53,6 +53,30 @@ public:
         return image;
     }
 };
+
+// Reads exactly the named file. Qt Quick's own file loading may substitute a sibling
+// "@2x" file on high-DPI screens, which would show a different image than Copy uses.
+class HistoryFileProvider final : public QQuickImageProvider
+{
+public:
+    HistoryFileProvider()
+        : QQuickImageProvider(QQuickImageProvider::Image, QQmlImageProviderBase::ForceAsynchronousImageLoading)
+    {
+    }
+
+    // The id is "<generation>/<percent-encoded file URL>".
+    QImage requestImage(const QString &id, QSize *size, const QSize &) override
+    {
+        const QUrl url(QUrl::fromPercentEncoding(id.section(u'/', 1, -1).toUtf8()));
+        QImageReader reader(url.toLocalFile());
+        reader.setAutoTransform(true);
+        const QImage image = reader.read();
+        if (size) {
+            *size = image.size();
+        }
+        return image;
+    }
+};
 }
 
 ViewerWindow *ViewerWindow::s_viewerWindowInstance = nullptr;
@@ -154,6 +178,7 @@ void ViewerWindow::setMode(ViewerWindow::Mode mode)
     } else if (mode == Viewer) {
         if (!engine()->imageProvider(u"tabpreview"_s)) {
             engine()->addImageProvider(u"tabpreview"_s, new TabPreviewProvider);
+            engine()->addImageProvider(u"historyfile"_s, new HistoryFileProvider);
         }
         setBackgroundColorRole(QPalette::Base);
         QVariantMap initialProperties = {// Set the parent in initialProperties to avoid having
@@ -206,7 +231,7 @@ void ViewerWindow::startDrag()
     auto core = SpectacleCore::instance();
     if (core->videoMode()) {
         if (hasCompletedVideo()) {
-            dragFile(core->currentVideo(), {}, true);
+            dragFile(core->currentVideo(), true);
         }
         return;
     }
@@ -217,7 +242,7 @@ void ViewerWindow::startDrag()
     }
     // An editor drag always exports the composition, even for an unchanged tab.
     const bool useFile = core->historyVisible() && !target.dirty && target.saveUrl.isLocalFile() && QFileInfo(target.saveUrl.toLocalFile()).isFile();
-    dragFile(useFile ? target.saveUrl : ExportManager::instance()->tempSave(target), target.image, true);
+    dragFile(useFile ? target.saveUrl : ExportManager::instance()->tempSave(target), true);
 }
 
 void ViewerWindow::startHistoryDrag(const QUrl &url)
@@ -225,23 +250,31 @@ void ViewerWindow::startHistoryDrag(const QUrl &url)
     if (m_mode == Dialog || !url.isLocalFile() || !QFileInfo(url.toLocalFile()).isFile()) {
         return;
     }
-    QImageReader reader(url.toLocalFile());
-    reader.setAutoTransform(true);
-    const QImage image = reader.read();
-    if (!image.isNull()) {
-        dragFile(url, image, false);
-    }
+    dragFile(url, false);
 }
 
-void ViewerWindow::dragFile(const QUrl &url, const QImage &image, bool shownImage)
+void ViewerWindow::dragFile(const QUrl &url, bool shownImage)
 {
-    if (!url.isValid()) {
+    if (!url.isLocalFile()) {
         return;
+    }
+
+    // Pixels come from the file being handed over, which the export already scaled and
+    // stripped of capture metadata, so both representations are the same image.
+    const bool video = SpectacleCore::instance()->videoMode();
+    QImage image;
+    if (!video) {
+        QImageReader reader(url.toLocalFile());
+        reader.setAutoTransform(true);
+        image = reader.read();
+        if (image.isNull()) {
+            return;
+        }
     }
 
     auto mimeData = new QMimeData;
     mimeData->setUrls({url});
-    if (!image.isNull()) {
+    if (!video) {
         mimeData->setImageData(image);
     }
     mimeData->setData(u"application/x-kde-suggestedfilename"_s, QFile::encodeName(url.fileName()));
@@ -254,7 +287,7 @@ void ViewerWindow::dragFile(const QUrl &url, const QImage &image, bool shownImag
     auto dragHandler = new QDrag(this);
     dragHandler->setMimeData(mimeData);
 
-    if (image.isNull()) {
+    if (video) {
         auto units = engine()->singletonInstance<Kirigami::Platform::Units *>("org.kde.kirigami.platform", "Units");
         auto iconSize = units->iconSizes()->large();
         dragHandler->setPixmap(QIcon::fromTheme(u"video-x-generic"_s).pixmap(iconSize, iconSize));

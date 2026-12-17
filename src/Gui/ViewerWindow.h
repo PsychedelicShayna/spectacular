@@ -63,7 +63,7 @@ private:
     void setMode(ViewerWindow::Mode mode);
     Q_SLOT void updateColor();
     Q_SLOT void updateMinimumSize();
-    void dragFile(const QUrl &url, const QImage &image, bool shownImage);
+    void dragFile(const QUrl &url, bool shownImage);
 
     void setBackgroundColorRole(QPalette::ColorRole role);
 

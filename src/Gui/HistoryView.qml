@@ -14,6 +14,8 @@ QQC.Pane {
 
     // In edit mode a click only selects; in viewer mode it also previews.
     property bool editing: false
+    // While the entry menu is open, the arrow keys belong to it.
+    readonly property bool menuOpen: entryMenu.visible
 
     implicitWidth: Kirigami.Units.gridUnit * 22
     padding: Kirigami.Units.smallSpacing
