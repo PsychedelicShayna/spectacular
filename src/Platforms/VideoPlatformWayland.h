@@ -49,6 +49,8 @@ private:
     Screencasting *const m_screencasting;
     ScreencastingStream *m_activeStream = nullptr;
     quint64 m_streamGeneration = 0;
+    // Set once the user stops; the stream may then close while the recorder finishes writing.
+    bool m_stopRequested = false;
     std::unique_ptr<PipeWireRecord> m_recorder;
     QFuture<void> m_recorderFuture;
     int m_frameBytes;

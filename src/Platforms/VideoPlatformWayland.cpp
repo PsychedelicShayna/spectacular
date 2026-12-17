@@ -278,14 +278,15 @@ void VideoPlatformWayland::startRecording(const QUrl &fileUrl, RecordingMode rec
             setRecordingState(VideoPlatform::RecordingState::Recording);
         });
         connect(stream, &ScreencastingStream::failed, this, [this, generation](const QString &error) {
-            if (generation != m_streamGeneration) {
+            // After a stop the recorder is only writing frames it already has; let it finish.
+            if (generation != m_streamGeneration || m_stopRequested) {
                 return;
             }
             abortRecording(RecordingState::NotRecording);
             Q_EMIT recordingFailed(error);
         });
         connect(stream, &ScreencastingStream::closed, this, [this, generation, recordingMode] {
-            if (generation != m_streamGeneration) {
+            if (generation != m_streamGeneration || m_stopRequested) {
                 return;
             }
             abortRecording(RecordingState::Finished);
@@ -321,6 +322,7 @@ void VideoPlatformWayland::finishRecording()
         releaseStream();
         return;
     }
+    m_stopRequested = true;
     m_recorder->stop();
 }
 
@@ -349,6 +351,7 @@ void VideoPlatformWayland::releaseStream()
 {
     // Invalidate even callbacks already queued before the disconnect.
     ++m_streamGeneration;
+    m_stopRequested = false;
     auto *stream = std::exchange(m_activeStream, nullptr);
     m_memoryTimer.stop();
     disconnect(stream, nullptr, this, nullptr);
