@@ -64,16 +64,17 @@ ButtonGrid {
             return `<html>${name}<br><font size="-1">${extraHelp}</font></html>`
         }
         visible: shouldShow(target)
+        // Beside the button in a vertical bar, top-aligned with it. Centring on the tooltip's
+        // own height re-entered its polish whenever the multi-line text was laid out.
         Binding on x {
             value: root.mirrored ?
-                -root.parent.leftPadding - tooltip.width
-                : (tooltip.target ? tooltip.target.width + root.parent.rightPadding : 0)
+                -(root.parent.leftPadding ?? 0) - tooltip.width
+                : (tooltip.target ? tooltip.target.width + (root.parent.rightPadding ?? 0) : 0)
             when: root.flow === Grid.TopToBottom && tooltip.target
             restoreMode: Binding.RestoreBindingOrValue
         }
         Binding on y {
-            value: tooltip.target ? // target check needed to prevent warnings
-                dprRound((tooltip.target.height - tooltip.height) / 2) : 0
+            value: 0
             when: root.flow === Grid.TopToBottom && tooltip.target
             restoreMode: Binding.RestoreBindingOrValue
         }
