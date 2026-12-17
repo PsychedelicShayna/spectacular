@@ -64,6 +64,11 @@ MouseArea {
 
     enabled: !SpectacleCore.videoPlatform.isRecording
 
+    AnnotationOptions {
+        id: overlayOptions
+        document: root.document
+    }
+
     AnimatedLoader {
         id: annotationsLoader
         anchors.fill: parent
@@ -820,14 +825,7 @@ MouseArea {
                         && !SelectionEditor.selection.empty
                         ? -otbLoader.height + borderBg.height
                         : otbLoader.height - borderBg.height
-                    state: if (root.document?.tool.options !== AnnotationTool.NoOptions
-                                || (root.document?.tool.type === AnnotationTool.SelectTool
-                                    && root.document?.selectedItem.options !== AnnotationTool.NoOptions)
-                    ) {
-                        return "active"
-                    } else {
-                        return "inactive"
-                    }
+                    state: overlayOptions.hasControls ? "active" : "inactive"
                     sourceComponent: FloatingToolBar {
                         focusPolicy: Qt.NoFocus
                         contentItem: AnnotationOptionsToolBarContents {
