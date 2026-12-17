@@ -15,7 +15,7 @@ BUILD_DIR    ?= build
 DIST_DIR     ?= dist
 KOLLAGE_DIR  ?= ../kollage
 # makepkg refuses to run as root, so under sudo we hand that step back to the real user.
-BUILD_USER := $(if $(SUDO_USER),$(SUDO_USER),$(shell id -un))
+AS_USER := $(if $(SUDO_USER),sudo -u "$(SUDO_USER)")
 PACMAN     := $(if $(filter 0,$(shell id -u)),pacman,sudo pacman)
 
 .PHONY: all build test package install install-all clean
@@ -32,18 +32,16 @@ build:
 test: build
 	ctest --test-dir $(BUILD_DIR) --output-on-failure
 
-# makepkg's scratch dirs default to $startdir/{src,pkg} — and $startdir/src is this repo's
-# actual source tree. BUILDDIR relocates them so packaging can never touch it.
-PKG_BUILDDIR := $(CURDIR)/$(BUILD_DIR)/makepkg
+# makepkg rewrites pkgver in its recipe and keeps scratch dirs beside it. Give it a
+# disposable copy so neither the tracked PKGBUILD nor the source tree is touched, and keep
+# the recipe, scratch files and output writable by the same user under sudo.
+PKG_DIR := $(abspath $(BUILD_DIR)/makepkg)
 
 package:
-	mkdir -p $(DIST_DIR) $(PKG_BUILDDIR)
-	@if [ "$$(id -u)" = 0 ]; then \
-		echo "makepkg cannot run as root; building as $(BUILD_USER)"; \
-		sudo -u $(BUILD_USER) env PKGDEST="$(CURDIR)/$(DIST_DIR)" BUILDDIR="$(PKG_BUILDDIR)" makepkg --force --noconfirm; \
-	else \
-		PKGDEST="$(CURDIR)/$(DIST_DIR)" BUILDDIR="$(PKG_BUILDDIR)" makepkg --force --noconfirm; \
-	fi
+	$(AS_USER) mkdir -p "$(DIST_DIR)" "$(PKG_DIR)"
+	$(AS_USER) cp PKGBUILD "$(PKG_DIR)/PKGBUILD"
+	cd "$(PKG_DIR)" && $(AS_USER) env SPECTACULAR_SOURCE_DIR="$(CURDIR)" \
+		PKGDEST="$(abspath $(DIST_DIR))" BUILDDIR="$(PKG_DIR)" makepkg --force --noconfirm
 
 install: package
 	@pkg=$$(ls -t $(DIST_DIR)/*.pkg.tar.zst 2>/dev/null | head -n1); \
