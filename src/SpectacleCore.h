@@ -227,6 +227,8 @@ private:
     void requestAllDone();
     /// Quits after Copy or Save when that is configured, unless other tabs hold unsaved work.
     void quitAfterExport(quint64 exportedSession, quint64 exportedRevision);
+    /// Preserve the viewer's visibility across a chain of superseding capture requests.
+    void beginCaptureRequest();
     /// Stops a pending delayed grab and closes an overlay that was never accepted.
     void retireCapture();
     void hideViewerForCapture();
