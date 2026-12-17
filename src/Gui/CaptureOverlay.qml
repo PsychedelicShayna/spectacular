@@ -26,6 +26,14 @@ MouseArea {
     // This needs to be a mousearea in orcer for the proper mouse events to be correctly filtered
     id: root
     readonly property rect viewportRect: Geometry.mapFromPlatformRect(screenToFollow.geometry, screenToFollow.devicePixelRatio)
+    // The document's canvas starts at the desktop union's origin, which is negative when a
+    // monitor sits left of or above the primary one.
+    readonly property rect documentViewportRect: Qt.rect(viewportRect.x - SelectionEditor.screensRect.x,
+                                                         viewportRect.y - SelectionEditor.screensRect.y,
+                                                         viewportRect.width, viewportRect.height)
+    // Only the overlay under the pointer carries the editor, toolbars and magnifier; the
+    // others show the frozen desktop, dimming and the selection.
+    readonly property bool interactive: contextWindow.interactive
     readonly property AnnotationDocument document: annotationsLoader.item?.document ?? null
     readonly property bool wholeCanvasScope: SelectionEditor.scope === SelectionEditor.AllScreens
     readonly property bool emptyRegion: SelectionEditor.scope === SelectionEditor.Region
@@ -69,10 +77,22 @@ MouseArea {
         anchors.fill: parent
         state: !SpectacleCore.videoMode ? "active" : "inactive"
         animationDuration: Kirigami.Units.veryLongDuration
-        sourceComponent: AnnotationEditor {
+        sourceComponent: root.interactive ? editorComponent : passiveViewportComponent
+    }
+    Component {
+        id: editorComponent
+        AnnotationEditor {
             document: SpectacleCore.annotationDocument
-            viewportRect: root.viewportRect
+            viewportRect: root.documentViewportRect
             captureMode: true
+        }
+    }
+    Component {
+        id: passiveViewportComponent
+        AnnotationViewport {
+            document: SpectacleCore.annotationDocument
+            viewportRect: root.documentViewportRect
+            enabled: false
         }
     }
 
@@ -145,7 +165,8 @@ MouseArea {
     AnimatedLoader {
         anchors.centerIn: parent
         visible: opacity > 0 && !SpectacleCore.videoPlatform.isRecording
-        state: topOverlay.opacity === 0.25 ? "active" : "inactive"
+        // Only where the pointer is, and only while there is no selection to act on.
+        state: root.interactive && root.emptyRegion && topOverlay.opacity > 0 ? "active" : "inactive"
         sourceComponent: Kirigami.Heading {
             id: cropToolHelp
             horizontalAlignment: Text.AlignHCenter
@@ -250,9 +271,14 @@ MouseArea {
     }
 
         QQC.Label {
+            id: scopeLabel
             anchors.horizontalCenter: parent.horizontalCenter
-            anchors.top: parent.top
-            anchors.topMargin: Kirigami.Units.largeSpacing
+            // Sit below the annotations toolbar when it is docked at the top of this screen.
+            readonly property real toolBarTop: atbLoader.y + screensRectItem.y
+            y: atbLoader.visible && toolBarTop < root.height / 4
+                ? toolBarTop + atbLoader.height + Kirigami.Units.smallSpacing
+                : Kirigami.Units.largeSpacing
+            visible: root.interactive
             z: 3
             text: i18nc("@info capture scope", "Scope: %1", SelectionEditor.scopeLabel)
             leftPadding: Kirigami.Units.mediumSpacing
@@ -282,24 +308,12 @@ MouseArea {
         y: -root.viewportRect.y
 
 
+        // Toolbars stay on the overlay under the pointer, inside its own screen.
         function getScreenForEdge(unusedYEdge) {
-            return getDominantScreenRect()
+            return root.viewportRect
         }
 
         function getDominantScreenRect() {
-            const target = root.layoutUsesCanvas
-                ? SelectionEditor.mousePosition
-                : Qt.point(SelectionEditor.selection.horizontalCenter,
-                           SelectionEditor.selection.verticalCenter)
-            for (let screen of Qt.application.screens) {
-                if (target.x >= screen.virtualX
-                        && target.x < screen.virtualX + screen.width
-                        && target.y >= screen.virtualY
-                        && target.y < screen.virtualY + screen.height) {
-                    return Qt.rect(screen.virtualX, screen.virtualY,
-                                   screen.width, screen.height)
-                }
-            }
             return root.viewportRect
         }
 
@@ -314,6 +328,11 @@ MouseArea {
         Loader {
             id: magnifierLoader
             readonly property point targetPoint: {
+                // Without this guard every hover sample re-evaluates the lens geometry even
+                // while it is hidden, and its sourceRect change schedules a fullscreen frame.
+                if (!active || !SelectionEditor.showMagnifier) {
+                    return Qt.point(0, 0)
+                }
                 if (SelectionEditor.magnifierLocation === SelectionEditor.FollowMouse) {
                     return SelectionEditor.mousePosition
                 } else {
@@ -394,8 +413,10 @@ MouseArea {
                 && SelectionEditor.showMagnifier
                 && SelectionEditor.magnifierLocation !== SelectionEditor.None
                 && Geometry.rectIntersects(rect, root.viewportRect)
-            active: !SpectacleCore.videoMode
+            active: root.interactive
+                && !SpectacleCore.videoMode
                 && Settings.showMagnifier !== Settings.ShowMagnifierNever
+                && SelectionEditor.showMagnifier
                 && annotationsLoader.item !== null
                 && (root.document?.tool.isNoTool ?? false)
             sourceComponent: Magnifier {
@@ -405,31 +426,48 @@ MouseArea {
         }
 
         AnimatedLoader {
+            id: sizeLabelLoader
             z: 100
             state: SelectionEditor.dragLocation && Geometry.rectIntersects(root.viewportRect, SelectionEditor.selection.rect)
                 && Geometry.rectContains(root.viewportRect, x, y, width, height)
                 ? "active" : "inactive"
-            active: SelectionEditor.dragLocation || visible
+            active: root.interactive && (SelectionEditor.dragLocation || visible)
             height: {
                 let h = dprRound(implicitHeight)
                 return h + h % 2
             }
             width: dprCeil(implicitWidth)
-            x: {
-                let x = SelectionEditor.mousePosition.x + Kirigami.Units.gridUnit
-                if (x + width > root.viewportRect.right) {
-                    x -= Kirigami.Units.gridUnit * 2 + width
+            // The label follows the pointer only during a drag and keeps its place while it
+            // fades out, so plain hover never re-evaluates it.
+            Binding on x {
+                when: SelectionEditor.dragLocation !== SelectionEditor.None
+                restoreMode: Binding.RestoreNone
+                value: {
+                    if (SelectionEditor.dragLocation === SelectionEditor.None) {
+                        return 0 // unused while the Binding is off
+                    }
+                    let x = SelectionEditor.mousePosition.x + Kirigami.Units.gridUnit
+                    if (x + sizeLabelLoader.width > root.viewportRect.right) {
+                        x -= Kirigami.Units.gridUnit * 2 + sizeLabelLoader.width
+                    }
+                    return dprRound(x)
                 }
-                return dprRound(x)
             }
-            y: {
-                let y = SelectionEditor.mousePosition.y - height / 2
-                if (y < root.viewportRect.top) {
-                    y += height / 2
-                } else if (y + height > root.viewportRect.bottom) {
-                    y -= height / 2
+            Binding on y {
+                when: SelectionEditor.dragLocation !== SelectionEditor.None
+                restoreMode: Binding.RestoreNone
+                value: {
+                    if (SelectionEditor.dragLocation === SelectionEditor.None) {
+                        return 0 // unused while the Binding is off
+                    }
+                    let y = SelectionEditor.mousePosition.y - sizeLabelLoader.height / 2
+                    if (y < root.viewportRect.top) {
+                        y += sizeLabelLoader.height / 2
+                    } else if (y + sizeLabelLoader.height > root.viewportRect.bottom) {
+                        y -= sizeLabelLoader.height / 2
+                    }
+                    return dprRound(y)
                 }
-                return dprRound(y)
             }
             sourceComponent: SizeLabel {
                 size: root.rawSelectionSize
@@ -480,7 +518,7 @@ MouseArea {
                 when: screensRectItem.allowToolbars && !mainToolBar.rememberPosition
                 restoreMode: Binding.RestoreNone
             }
-            visible: opacity > 0 && !SpectacleCore.videoPlatform.isRecording
+            visible: root.interactive && opacity > 0 && !SpectacleCore.videoPlatform.isRecording
             opacity: screensRectItem.allowToolbars
                 && (mainToolBar.rememberPosition
                     || root.layoutUsesCanvas
@@ -492,7 +530,6 @@ MouseArea {
                     easing.type: Easing.OutCubic
                 }
             }
-            layer.enabled: true // improves the visuals of the opacity animation
             focusPolicy: Qt.NoFocus
             contentItem: ButtonGrid {
                 spacing: parent.spacing
@@ -643,7 +680,7 @@ MouseArea {
         Loader {
             id: atbLoader
             readonly property rect rect: Qt.rect(x, y, width, height)
-            visible: annotationsLoader.visible
+            visible: root.interactive && annotationsLoader.visible
             active: visible
             z: 2
             sourceComponent: FloatingToolBar {
@@ -848,7 +885,9 @@ MouseArea {
         Loader {
             id: ftbLoader
             readonly property rect rect: Qt.rect(x, y, width, height)
-            visible: !SpectacleCore.videoPlatform.isRecording && !SelectionEditor.selection.empty
+            // With All Screens the main toolbar already carries these actions; showing both stacks them.
+            visible: root.interactive && !SpectacleCore.videoPlatform.isRecording && !SelectionEditor.selection.empty
+                && !root.wholeCanvasScope
             active: visible
             sourceComponent: FloatingToolBar {
                 id: toolBar
@@ -917,7 +956,6 @@ MouseArea {
                         easing.type: Easing.OutCubic
                     }
                 }
-                layer.enabled: true // improves the visuals of the opacity animation
                 focusPolicy: Qt.NoFocus
                 contentItem: Loader {
                     sourceComponent: SpectacleCore.videoMode ? videoToolBarComponent : imageFinalizerToolBarComponent
@@ -960,14 +998,12 @@ MouseArea {
         onActivated: contextWindow.showPreferencesDialog()
     }
 
+    // CaptureWindow focuses the overlay under the pointer; the others only stay on top.
     Connections {
         target: contextWindow
         function onVisibilityChanged(visibility) {
             if (visibility !== Window.Hidden && visibility !== Window.Minimized) {
                 contextWindow.raise()
-                if (root.containsMouse) {
-                    contextWindow.requestActivate()
-                }
             }
         }
     }

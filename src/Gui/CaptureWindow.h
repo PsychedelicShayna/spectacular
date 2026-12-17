@@ -19,6 +19,9 @@ class CaptureWindow : public SpectacleWindow
     Q_PROPERTY(QScreen *screenToFollow READ screenToFollow NOTIFY screenToFollowChanged FINAL)
     Q_PROPERTY(qreal maxDevicePixelRatio READ maxDevicePixelRatio NOTIFY maxDevicePixelRatioChanged FINAL)
     Q_PROPERTY(QList<CaptureWindow *> captureWindows READ instances CONSTANT FINAL)
+    /// Whether this overlay carries the editor, toolbars and keyboard focus. Exactly one
+    /// overlay does: the one the pointer last entered with no button held.
+    Q_PROPERTY(bool interactive READ isInteractive NOTIFY interactiveChanged FINAL)
 
 public:
     enum Mode {
@@ -36,6 +39,8 @@ public:
 
     static qreal maxDevicePixelRatio();
 
+    bool isInteractive() const;
+
 public Q_SLOTS:
     bool accept();
     void cancel();
@@ -48,11 +53,13 @@ Q_SIGNALS:
     void screenToFollowChanged();
     void maxDevicePixelRatioChanged();
     void allExposed();
+    void interactiveChanged();
 
 protected:
     void exposeEvent(QExposeEvent *event) override;
     void mousePressEvent(QMouseEvent *event) override;
     void showEvent(QShowEvent *event) override;
+    bool event(QEvent *event) override;
 
 private:
     explicit CaptureWindow(Mode mode, QScreen *screen, QQmlEngine *engine, QWindow *parent = nullptr);
@@ -60,8 +67,11 @@ private:
 
     void setMode(CaptureWindow::Mode mode);
     void syncGeometryWithScreen();
+    void focusIfInteractive();
+    static void setInteractiveWindow(CaptureWindow *window);
 
     QPointer<QScreen> m_screenToFollow;
     static QList<CaptureWindow *> s_captureWindowInstances;
     static qreal s_maxDevicePixelRatio;
+    static CaptureWindow *s_interactiveWindow;
 };

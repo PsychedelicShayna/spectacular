@@ -15,6 +15,7 @@
 #include <KWindowSystem>
 
 #include <QApplication>
+#include <QCursor>
 #include <QClipboard>
 #include <QScreen>
 #include <QShortcut>
@@ -27,6 +28,7 @@ using namespace Qt::StringLiterals;
 
 QList<CaptureWindow *> CaptureWindow::s_captureWindowInstances = {};
 qreal CaptureWindow::s_maxDevicePixelRatio = 1;
+CaptureWindow *CaptureWindow::s_interactiveWindow = nullptr;
 
 CaptureWindow::CaptureWindow(Mode mode, QScreen *screen, QQmlEngine *engine, QWindow *parent)
     : SpectacleWindow(engine, parent)
@@ -92,6 +94,15 @@ CaptureWindow::CaptureWindow(Mode mode, QScreen *screen, QQmlEngine *engine, QWi
     connect(selectionEditor, &SelectionEditor::screensRectChanged, this, [this]() {
         syncGeometryWithScreen();
     });
+    // frameSwapped comes from the render thread; the queued call reopens pointer input on the GUI thread.
+    connect(this, &QQuickWindow::frameSwapped, selectionEditor, &SelectionEditor::framePresented, Qt::QueuedConnection);
+
+    // The overlay under the pointer carries the editor. Decide before QML loads so the
+    // other overlays never instantiate it.
+    const auto cursorScreen = QGuiApplication::screenAt(QCursor::pos());
+    if (screen == cursorScreen || (!s_interactiveWindow && !cursorScreen)) {
+        setInteractiveWindow(this);
+    }
 
     // set up QML
     setMode(mode); // sets source and other stuff based on mode.
@@ -104,6 +115,16 @@ CaptureWindow::CaptureWindow(Mode mode, QScreen *screen, QQmlEngine *engine, QWi
 CaptureWindow::~CaptureWindow()
 {
     s_captureWindowInstances.removeOne(this);
+    if (s_interactiveWindow == this) {
+        s_interactiveWindow = nullptr;
+        // Hand the editor to a remaining visible overlay; during teardown none is visible.
+        for (auto window : std::as_const(s_captureWindowInstances)) {
+            if (window->isVisible()) {
+                setInteractiveWindow(window);
+                break;
+            }
+        }
+    }
     removeEventFilter(SelectionEditor::instance());
     if (auto rootItem = rootObject()) {
         rootItem->removeEventFilter(SelectionEditor::instance());
@@ -131,6 +152,55 @@ QScreen *CaptureWindow::screenToFollow() const
 qreal CaptureWindow::maxDevicePixelRatio()
 {
     return s_maxDevicePixelRatio;
+}
+
+bool CaptureWindow::isInteractive() const
+{
+    return s_interactiveWindow == this;
+}
+
+void CaptureWindow::setInteractiveWindow(CaptureWindow *window)
+{
+    if (s_interactiveWindow == window) {
+        return;
+    }
+    auto previous = s_interactiveWindow;
+    s_interactiveWindow = window;
+    if (previous) {
+        Q_EMIT previous->interactiveChanged();
+    }
+    if (window) {
+        Q_EMIT window->interactiveChanged();
+        window->focusIfInteractive();
+    }
+}
+
+void CaptureWindow::focusIfInteractive()
+{
+    if (!isInteractive() || !isExposed()) {
+        return;
+    }
+    requestActivate();
+#if WITH_X11
+    if (KWindowSystem::isPlatformX11()) {
+        xcb_set_input_focus(QX11Info::connection(), XCB_INPUT_FOCUS_POINTER_ROOT, winId(), XCB_TIME_CURRENT_TIME);
+        xcb_flush(QX11Info::connection());
+    }
+#endif
+}
+
+bool CaptureWindow::event(QEvent *event)
+{
+    if (event->type() == QEvent::Enter && QGuiApplication::mouseButtons() == Qt::NoButton) {
+        // Keep the editor where text is being typed; moving away would discard it.
+        const auto focus = QGuiApplication::focusObject();
+        const bool editingText = s_interactiveWindow && focus
+            && (focus->inherits("QQuickTextEdit") || focus->inherits("QQuickTextInput"));
+        if (!editingText) {
+            setInteractiveWindow(this);
+        }
+    }
+    return SpectacleWindow::event(event);
 }
 
 void CaptureWindow::setMode(CaptureWindow::Mode mode)
@@ -177,13 +247,7 @@ void CaptureWindow::exposeEvent(QExposeEvent *event)
     SpectacleWindow::exposeEvent(event);
     if (isExposed()) {
         syncGeometryWithScreen();
-        requestActivate();
-#if WITH_X11
-        if (KWindowSystem::isPlatformX11()) {
-            xcb_set_input_focus(QX11Info::connection(), XCB_INPUT_FOCUS_POINTER_ROOT, winId(), XCB_TIME_CURRENT_TIME);
-            xcb_flush(QX11Info::connection());
-        }
-#endif
+        focusIfInteractive();
     }
     // Work around release events being ignored when setting WindowTransparentForInput.
     // With WindowTransparentForInput, input device events are filtered by the
@@ -226,7 +290,7 @@ void CaptureWindow::exposeEvent(QExposeEvent *event)
 
 void CaptureWindow::mousePressEvent(QMouseEvent *event)
 {
-    requestActivate();
+    focusIfInteractive();
     SpectacleWindow::mousePressEvent(event);
 }
 
@@ -234,13 +298,7 @@ void CaptureWindow::showEvent(QShowEvent *event)
 {
     SpectacleWindow::showEvent(event);
     syncGeometryWithScreen();
-    requestActivate();
-#if WITH_X11
-    if (KWindowSystem::isPlatformX11()) {
-        xcb_set_input_focus(QX11Info::connection(), XCB_INPUT_FOCUS_POINTER_ROOT, winId(), XCB_TIME_CURRENT_TIME);
-        xcb_flush(QX11Info::connection());
-    }
-#endif
+    focusIfInteractive();
 }
 
 void CaptureWindow::syncGeometryWithScreen()
