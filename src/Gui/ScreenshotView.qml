@@ -243,28 +243,25 @@ EmptyPage {
         }
 
 
-        DragHandler {
-            id: canvasDragHandler
+        // Ctrl+Shift+left drag hands the composition to another application. The press is
+        // taken before the annotation tools see it, so the gesture never draws or moves.
+        MouseArea {
+            property point pressPosition
+            property bool dragStarted: false
 
-            target: null
+            anchors.fill: parent
             acceptedButtons: Qt.LeftButton
-            acceptedModifiers: SpectacleCore.annotationDocument?.tool.type === AnnotationTool.NoTool ? Qt.NoModifier : Qt.ShiftModifier
-            onActiveChanged: {
-                if (active)
-                    contextWindow.startDrag();
-
+            z: 4
+            onPressed: (mouse) => {
+                mouse.accepted = mouse.modifiers === (Qt.ControlModifier | Qt.ShiftModifier);
+                pressPosition = Qt.point(mouse.x, mouse.y);
+                dragStarted = false;
             }
-        }
-
-        DragHandler {
-            target: null
-            enabled: SpectacleCore.annotationDocument !== null && SpectacleCore.annotationDocument.tool.type !== AnnotationTool.NoTool
-            acceptedButtons: Qt.LeftButton
-            acceptedModifiers: Qt.ControlModifier | Qt.ShiftModifier
-            onActiveChanged: {
-                if (active)
-                    contextWindow.startDrag();
-
+            onPositionChanged: (mouse) => {
+                if (dragStarted || Math.hypot(mouse.x - pressPosition.x, mouse.y - pressPosition.y) < Application.styleHints.startDragDistance)
+                    return;
+                dragStarted = true;
+                contextWindow.startDrag();
             }
         }
 
@@ -336,6 +333,12 @@ EmptyPage {
             anchors.fill: annotationEditor
             transformOrigin: annotationEditor.transformOrigin
             scale: annotationEditor.scale
+            onEntered: (drag) => {
+                if (drag.formats.indexOf("application/x-spectacular-shown-image") >= 0)
+                    drag.accepted = false;
+                else
+                    drag.accept(Qt.CopyAction);
+            }
             onDropped: (drop) => {
                 if (!drop.hasUrls || drop.urls.length !== 1)
                     return ;
@@ -344,10 +347,10 @@ EmptyPage {
                 const point = Utils.sceneToDocumentPoint(scenePoint, annotationEditor);
                 if (drop.modifiers & Qt.ShiftModifier) {
                     if (SpectacleCore.embedImageFile(drop.urls[0], point, root.visibleDocumentSize()))
-                        drop.acceptProposedAction();
+                        drop.accept(Qt.CopyAction);
                 } else {
                     root.imageInsertRequested(drop.urls[0], point);
-                    drop.acceptProposedAction();
+                    drop.accept(Qt.CopyAction);
                 }
 
             }

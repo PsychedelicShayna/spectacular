@@ -206,6 +206,7 @@ qt_target_qml_sources(spectacular
     Gui/TtToolButton.qml
     Gui/UndoRedoGroup.qml
     Gui/ViewerPage.qml
+    Gui/ViewerPreview.qml
 )
 
 install(TARGETS spectacular ${KDE_INSTALL_TARGETS_DEFAULT_ARGS})

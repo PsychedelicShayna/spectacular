@@ -35,6 +35,10 @@ EmptyPage {
     // The panels keep the last document while they are torn down, so closing the last tab
     // never hands them a null document mid-teardown.
     property var panelDocument: null
+    // What Copy, Save, Export, Hooks and OCR act on: the previewed history file in viewer
+    // mode, otherwise the active tab.
+    readonly property bool subjectAvailable: !SpectacleCore.videoMode
+        && (SpectacleCore.viewerSubjectIsHistory || SpectacleCore.currentSession !== null)
     // Used in ViewerWindow::setMode()
     readonly property real minimumWidth: header.leftPadding + header.rightPadding + headerRow.minimumWidth
     readonly property real minimumHeight: header.implicitHeight + tabRow.height + footer.implicitHeight + Kirigami.Units.gridUnit * 8
@@ -135,6 +139,30 @@ EmptyPage {
     focus: true
     LayoutMirroring.enabled: Qt.application.layoutDirection === Qt.RightToLeft
     LayoutMirroring.childrenInherit: true
+
+    // An image file dropped anywhere opens as a tab. The canvas in edit mode has its own
+    // drop area above this one, which inserts or embeds instead.
+    DropArea {
+        parent: root
+        anchors.fill: parent
+        z: -1
+        keys: ["text/uri-list"]
+        onEntered: (drag) => {
+            // Drags this window started itself (a thumbnail, the preview) have nothing to open.
+            if (drag.source === contextWindow)
+                drag.accepted = false;
+            else
+                drag.accept(Qt.CopyAction);
+        }
+        onDropped: (drop) => {
+            if (drop.source === contextWindow)
+                return;
+            drop.accept(Qt.CopyAction);
+            for (const url of drop.urls)
+                SpectacleCore.openImage(url);
+        }
+    }
+
     // Needed for scrolling via keyboard input
     Keys.priority: Keys.AfterItem
     Keys.enabled: root.editorActive
@@ -833,6 +861,7 @@ EmptyPage {
         HistoryView {
             id: historyPanel
 
+            editing: root.editorActive
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.top: parent.top
@@ -931,8 +960,10 @@ EmptyPage {
             bottom: footer.top
         }
 
+        // Viewer mode never shows the editor: its read-only preview holds only the image.
         sourceComponent: SpectacleCore.videoMode ? recordingViewComponent
-            : SpectacleCore.annotationDocument !== null ? screenshotViewComponent
+            : root.editorActive ? screenshotViewComponent
+            : root.subjectAvailable ? previewComponent
             : emptyComponent
 
         Component {
@@ -947,6 +978,13 @@ EmptyPage {
 
             ScreenshotView {
                 onImageInsertRequested: (url, center) => root.requestImageInsert(url, center)
+            }
+        }
+
+        Component {
+            id: previewComponent
+
+            ViewerPreview {
             }
         }
 
@@ -995,13 +1033,13 @@ EmptyPage {
             }
 
             QQC.Label {
-                readonly property rect canvas: SpectacleCore.annotationDocument
-                    ? SpectacleCore.annotationDocument.canvasRect
-                    : Qt.rect(0, 0, 0, 0)
+                readonly property size pixels: root.editorActive
+                    ? Qt.size(SpectacleCore.annotationDocument.canvasRect.width, SpectacleCore.annotationDocument.canvasRect.height)
+                    : contentLoader.item?.subjectSize ?? Qt.size(0, 0)
 
-                visible: canvas.width > 0
+                visible: pixels.width > 0
                 text: i18nc("@info:status image size in pixels", "%1 × %2 px",
-                            Math.round(canvas.width), Math.round(canvas.height))
+                            Math.round(pixels.width), Math.round(pixels.height))
                 color: Kirigami.Theme.disabledTextColor
                 // Status text gives way first, so the zoom field is never cut off.
                 Layout.fillWidth: true
@@ -1106,6 +1144,20 @@ EmptyPage {
         onActivated: SpectacleCore.currentSessionIndex = (SpectacleCore.currentSessionIndex - 1 + documentTabs.count) % documentTabs.count
     }
 
+    // The plain arrows step through the history while the viewer shows an image. Text
+    // fields that have focus keep their arrows.
+    Shortcut {
+        enabled: !root.editorActive && root.subjectAvailable
+        sequences: ["Left"]
+        onActivated: SpectacleCore.stepViewerSubject(-1)
+    }
+
+    Shortcut {
+        enabled: !root.editorActive && root.subjectAvailable
+        sequences: ["Right"]
+        onActivated: SpectacleCore.stepViewerSubject(1)
+    }
+
     // FIXME: This shortcut only exists here because spectacle interprets "Ctrl+Shift+,"
     // as "Ctrl+Shift+<" for some reason unless we use a QML Shortcut.
     Shortcut {
@@ -1150,17 +1202,23 @@ EmptyPage {
                 Layout.preferredWidth: Math.max(Layout.minimumWidth, Math.min(maximumContentWidth, headerRow.width - headerRow.fixedWidth))
 
                 actions: [
-                    CopyImageAction {},
+                    CopyImageAction {
+                        enabled: root.subjectAvailable
+                    },
                     Kirigami.Action {
                         text: i18nc("@action:button", "Open")
                         icon.name: "document-open"
                         onTriggered: openDialog.open()
                     },
-                    SaveAction {},
-                    SaveAsAction {},
+                    SaveAction {
+                        enabled: root.subjectAvailable
+                    },
+                    SaveAsAction {
+                        enabled: SpectacleCore.videoMode ? recordingDone : root.subjectAvailable
+                    },
                     Kirigami.Action {
                         // FIXME: make export menu actually work with videos
-                        enabled: !SpectacleCore.videoMode
+                        enabled: root.subjectAvailable
                         icon.name: "document-share"
                         text: i18nc("@action", "Export")
                         onTriggered: (source) => ExportMenu.popup(source && source.mapToGlobal ? source : actionBar)
@@ -1172,7 +1230,9 @@ EmptyPage {
                         text: i18nc("@action", "Hooks")
                         onTriggered: (source) => HooksMenu.popup(source && source.mapToGlobal ? source : actionBar)
                     },
-                    OcrAction {}
+                    OcrAction {
+                        enabled: root.subjectAvailable && SpectacleCore.ocrAvailable && SpectacleCore.ocrStatus !== 1
+                    }
                 ]
             }
 
@@ -1193,9 +1253,25 @@ EmptyPage {
                 font.bold: true
                 checkable: true
                 checked: root.editorActive
-                enabled: root.editorActive || SpectacleCore.currentSession !== null
+                enabled: root.editorActive || root.subjectAvailable
                 onClicked: {
-                    SpectacleCore.historyVisible = root.editorActive;
+                    if (root.editorActive) {
+                        // Viewer mode cannot commit or cancel, so a transform in progress is
+                        // kept as the user sees it.
+                        const document = SpectacleCore.annotationDocument;
+                        if (document.transformActive)
+                            document.commitSelectionTransform();
+                        SpectacleCore.historyVisible = true;
+                    } else if (SpectacleCore.viewerSubjectIsHistory) {
+                        // A previewed library file opens as a tab, or activates the tab that has it.
+                        const history = SpectacleCore.history;
+                        if (history.currentUrl.toString() === SpectacleCore.viewerSubjectUrl.toString())
+                            history.openInTab(history.currentIndex);
+                        else
+                            SpectacleCore.openImage(SpectacleCore.viewerSubjectUrl);
+                    } else {
+                        SpectacleCore.historyVisible = false;
+                    }
                     // The click toggled `checked`; it always mirrors the actual mode.
                     checked = Qt.binding(() => root.editorActive);
                 }

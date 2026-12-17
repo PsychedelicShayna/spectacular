@@ -43,6 +43,8 @@ public:
     // currently holds.
     Q_INVOKABLE void startHistoryDrag(const QUrl &url);
 
+    Q_INVOKABLE QVariantList historyHooks() const;
+
 protected:
     bool event(QEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
@@ -54,6 +56,7 @@ private:
     void setMode(ViewerWindow::Mode mode);
     Q_SLOT void updateColor();
     Q_SLOT void updateMinimumSize();
+    void dragFile(const QUrl &url, const QImage &image, bool shownImage);
 
     void setBackgroundColorRole(QPalette::ColorRole role);
 

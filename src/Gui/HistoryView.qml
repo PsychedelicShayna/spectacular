@@ -12,8 +12,110 @@ import org.kde.kirigami as Kirigami
 QQC.Pane {
     id: root
 
+    // In edit mode a click only selects; in viewer mode it also previews.
+    property bool editing: false
+
     implicitWidth: Kirigami.Units.gridUnit * 22
     padding: Kirigami.Units.smallSpacing
+
+    // One menu for every thumbnail. It remembers the entry it was opened for, and a model
+    // reset closes it, so an action never lands on whatever moved into that row.
+    QQC.Menu {
+        id: entryMenu
+
+        property int row: -1
+        property bool available: false
+        property var hooks: []
+
+        function openFor(row, available) {
+            entryMenu.row = row;
+            entryMenu.available = available;
+            hooks = contextWindow.historyHooks();
+            popup();
+        }
+
+        onClosed: row = -1
+
+        QQC.MenuItem {
+            icon.name: "document-edit"
+            text: i18nc("@action:inmenu", "Open in Tab")
+            enabled: entryMenu.available
+            onTriggered: SpectacleCore.history.openInTab(entryMenu.row)
+        }
+
+        QQC.MenuItem {
+            icon.name: "edit-copy"
+            text: i18nc("@action:inmenu", "Copy Image")
+            enabled: entryMenu.available
+            onTriggered: SpectacleCore.history.copyImage(entryMenu.row)
+        }
+
+        QQC.MenuItem {
+            icon.name: "edit-copy-path"
+            text: i18nc("@action:inmenu", "Copy Path")
+            enabled: entryMenu.available
+            onTriggered: SpectacleCore.history.copyPath(entryMenu.row)
+        }
+
+        QQC.MenuItem {
+            icon.name: "document-open-folder"
+            text: i18nc("@action:inmenu", "Show in Folder")
+            enabled: entryMenu.available
+            onTriggered: SpectacleCore.history.showInFolder(entryMenu.row)
+        }
+
+        QQC.Menu {
+            id: hookMenu
+
+            title: i18nc("@title:menu", "Run Hook")
+            icon.name: "system-run"
+            enabled: entryMenu.available
+
+            Instantiator {
+                model: entryMenu.hooks
+
+                delegate: QQC.MenuItem {
+                    required property var modelData
+
+                    icon.name: modelData.icon || "system-run"
+                    text: modelData.name
+                    onTriggered: SpectacleCore.history.runHook(entryMenu.row, modelData.id)
+                }
+                onObjectAdded: (index, object) => hookMenu.insertItem(index, object)
+                onObjectRemoved: (index, object) => hookMenu.removeItem(object)
+            }
+
+            QQC.MenuItem {
+                visible: entryMenu.hooks.length === 0
+                height: visible ? implicitHeight : 0
+                enabled: false
+                text: i18nc("@info:inmenu", "No hooks are enabled")
+            }
+        }
+
+        QQC.MenuSeparator {}
+
+        QQC.MenuItem {
+            icon.name: "edit-clear-history"
+            text: i18nc("@action:inmenu", "Remove from History")
+            onTriggered: SpectacleCore.history.forget(entryMenu.row)
+        }
+
+        QQC.MenuItem {
+            icon.name: "user-trash"
+            text: i18nc("@action:inmenu", "Move to Trash")
+            enabled: entryMenu.available
+            onTriggered: SpectacleCore.history.moveToTrash(entryMenu.row)
+        }
+    }
+
+    Connections {
+        target: SpectacleCore.history
+
+        function onCountChanged() {
+            entryMenu.close();
+        }
+    }
 
     contentItem: ColumnLayout {
         spacing: Kirigami.Units.smallSpacing
@@ -37,10 +139,12 @@ QQC.Pane {
             Layout.fillHeight: true
             clip: true
             model: SpectacleCore.history
-            currentIndex: SpectacleCore.history.currentIndex
+            // Selection lives in the history model and is only shown here. Keyboard
+            // navigation belongs to the viewer, which steps through the same order.
+            keyNavigationEnabled: false
+            currentIndex: -1
             cellWidth: thumbnailWidth
             cellHeight: thumbnailHeight
-            onCurrentIndexChanged: SpectacleCore.history.currentIndex = currentIndex
 
             // The wheel scrolls, as it does in every other grid. Selection is a click.
 
@@ -63,38 +167,48 @@ QQC.Pane {
 
                     anchors.fill: parent
                     anchors.margins: Kirigami.Units.smallSpacing
-                    checkable: true
-                    checked: delegateRoot.index === historyGrid.currentIndex
-                    onClicked: SpectacleCore.history.currentIndex = delegateRoot.index
+                    checkable: false
+                    checked: delegateRoot.index === SpectacleCore.history.currentIndex
+                    // Right-click opens the entry menu without changing the selection.
+                    TapHandler {
+                        acceptedButtons: Qt.RightButton
+                        onTapped: entryMenu.openFor(delegateRoot.index, delegateRoot.historyAvailable)
+                    }
+                    onClicked: {
+                        if (root.editing)
+                            SpectacleCore.history.currentIndex = delegateRoot.index;
+                        else
+                            SpectacleCore.previewHistory(delegateRoot.index);
+                    }
                     onDoubleClicked: {
                         if (delegateRoot.historyAvailable)
-                            SpectacleCore.openSelectedHistory();
+                            SpectacleCore.history.openInTab(delegateRoot.index);
                     }
-                    QQC.ToolTip.visible: hovered
+                    QQC.ToolTip.visible: hovered && !entryMenu.visible
+                    QQC.ToolTip.delay: Kirigami.Units.toolTipDelay
                     QQC.ToolTip.text: delegateRoot.historyAvailable
-                        ? delegateRoot.historyUrl.toString()
+                        ? decodeURIComponent(delegateRoot.historyUrl.toString().replace(/^file:\/\//, ""))
                         : i18nc("@info:tooltip", "File unavailable")
 
-
-                    // AbstractButton draws no background of its own, so selection and
-                    // hover would otherwise be completely invisible.
+                    // AbstractButton draws no background of its own. The selection keeps a
+                    // full-strength outline so it reads under any palette.
                     background: Rectangle {
                         radius: Kirigami.Units.smallSpacing
-                        color: thumbnailButton.checked ? Kirigami.Theme.highlightColor
-                             : thumbnailButton.hovered ? Kirigami.Theme.hoverColor
+                        color: thumbnailButton.checked ? Qt.alpha(Kirigami.Theme.highlightColor, 0.3)
+                             : thumbnailButton.hovered ? Qt.alpha(Kirigami.Theme.hoverColor, 0.25)
                              : "transparent"
-                        opacity: thumbnailButton.checked ? 0.35 : 0.25
-                        border.width: thumbnailButton.checked ? 1 : 0
+                        border.width: thumbnailButton.checked ? 2 : 0
                         border.color: Kirigami.Theme.highlightColor
                     }
+
+                    // A drag carries the file itself; it does not change the selection.
                     DragHandler {
                         target: null
+                        acceptedButtons: Qt.LeftButton
                         enabled: delegateRoot.historyAvailable
                         onActiveChanged: {
-                            if (active) {
-                                SpectacleCore.history.currentIndex = delegateRoot.index;
+                            if (active)
                                 contextWindow.startHistoryDrag(delegateRoot.historyUrl);
-                            }
                         }
                     }
 
@@ -104,8 +218,14 @@ QQC.Pane {
                         Image {
                             Layout.fillWidth: true
                             Layout.fillHeight: true
+                            // The URL and time are part of the key: an entry whose file
+                            // was replaced must not show the old thumbnail.
                             source: delegateRoot.historyAvailable
-                                ? "image://historythumbnail/" + delegateRoot.historyId : ""
+                                ? "image://historythumbnail/" + delegateRoot.historyId + "/"
+                                  + encodeURIComponent(delegateRoot.historyUrl.toString()) + "/"
+                                  + delegateRoot.historyTimestamp.getTime()
+                                : ""
+                            cache: false
                             sourceSize: Qt.size(Math.round(width * Screen.devicePixelRatio),
                                                 Math.round(height * Screen.devicePixelRatio))
                             fillMode: Image.PreserveAspectFit

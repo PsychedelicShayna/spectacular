@@ -8,6 +8,7 @@
 #include "ViewerWindow.h"
 
 #include "Config.h"
+#include "ExportHooks.h"
 #include "Gui/ExportMenu.h"
 #include "InlineMessageModel.h"
 #include "SpectacleCore.h"
@@ -21,10 +22,37 @@
 #include <QClipboard>
 #include <QDrag>
 #include <QFile>
+#include <QFileInfo>
+#include <QImageReader>
 #include <QMimeData>
+#include <QQuickImageProvider>
 #include <QShortcut>
 
 using namespace Qt::StringLiterals;
+
+namespace
+{
+// Only requested synchronously, on the GUI thread. Unlike a viewport grab,
+// the exported composition never contains selection or transform handles.
+class TabPreviewProvider final : public QQuickImageProvider
+{
+public:
+    TabPreviewProvider()
+        : QQuickImageProvider(QQuickImageProvider::Image)
+    {
+    }
+
+    QImage requestImage(const QString &, QSize *size, const QSize &) override
+    {
+        const auto document = SpectacleCore::instance()->annotationDocument();
+        const QImage image = document ? document->renderToImage() : QImage();
+        if (size) {
+            *size = image.size();
+        }
+        return image;
+    }
+};
+}
 
 ViewerWindow *ViewerWindow::s_viewerWindowInstance = nullptr;
 
@@ -123,6 +151,9 @@ void ViewerWindow::setMode(ViewerWindow::Mode mode)
             setMaximumHeight(implicitHeight);
         });
     } else if (mode == Viewer) {
+        if (!engine()->imageProvider(u"tabpreview"_s)) {
+            engine()->addImageProvider(u"tabpreview"_s, new TabPreviewProvider);
+        }
         setBackgroundColorRole(QPalette::Base);
         QVariantMap initialProperties = {// Set the parent in initialProperties to avoid having
                                          // the parent and window be null in Component.onCompleted
@@ -172,89 +203,77 @@ void ViewerWindow::startDrag()
     }
 
     auto core = SpectacleCore::instance();
-    auto exportManager = ExportManager::instance();
-    const bool video = core->videoMode();
-    if (video && !hasCompletedVideo()) {
-        return;
-    }
-    // In viewer mode the export target is the selected history item, while the canvas
-    // still shows the active tab. Dragging that canvas must not hand over a different
-    // image, so it is refused until the viewer previews its own subject.
-    if (!video && core->historyVisible()) {
-        return;
-    }
-    const auto target = video ? ExportManager::ExportTarget{} : core->exportTarget();
-    const auto &image = target.image;
-    const bool hasCleanLocalFile = !target.dirty && target.saveUrl.isLocalFile();
-    const QUrl tempFile = video ? core->currentVideo() : hasCleanLocalFile ? target.saveUrl : exportManager->tempSave(target);
-    if (!tempFile.isValid()) {
-        return;
-    }
-
-    auto mimeData = new QMimeData;
-    mimeData->setUrls(QList<QUrl>{tempFile});
-    if (!video && !image.isNull()) {
-        mimeData->setImageData(image);
-    }
-    // "application/x-kde-suggestedfilename" is handled by KIO/PasteJob.
-    // It is only used when QMimeData::formats() is empty or when the user is
-    // prompted to set a filename for the content after drag & drop or paste.
-    // When QMimeData::formats() is empty, a dialog for picking the data format
-    // is supposed to appear.
-    // It's likely that users will never see the data format dialog with Spectacle.
-    mimeData->setData(u"application/x-kde-suggestedfilename"_s, QFile::encodeName(tempFile.fileName()));
-    KUrlMimeData::exportUrlsToPortal(mimeData);
-
-    auto dragHandler = new QDrag(this);
-    dragHandler->setMimeData(mimeData);
-
-    if (video) {
-        auto units = engine()->singletonInstance<Kirigami::Platform::Units *>("org.kde.kirigami.platform", "Units");
-        auto iconSize = units->iconSizes()->large();
-        dragHandler->setPixmap(QIcon::fromTheme(u"video-x-generic"_s).pixmap(iconSize, iconSize));
-    } else {
-        QSize size = image.size();
-        QPixmap pixmap = QPixmap::fromImage(image);
-        // TODO: use the composed pixmap with annotations instead
-        if (size.width() > 256 || size.height() > 256) {
-            dragHandler->setPixmap(pixmap.scaled(256, 256, Qt::KeepAspectRatio, Qt::SmoothTransformation));
-        } else {
-            dragHandler->setPixmap(pixmap);
+    if (core->videoMode()) {
+        if (hasCompletedVideo()) {
+            dragFile(core->currentVideo(), {}, true);
         }
+        return;
     }
-    dragHandler->exec(Qt::CopyAction);
+
+    const auto target = core->exportTarget();
+    if (target.image.isNull()) {
+        return;
+    }
+    // An editor drag always exports the composition, even for an unchanged tab.
+    const bool useFile = core->historyVisible() && !target.dirty && target.saveUrl.isLocalFile() && QFileInfo(target.saveUrl.toLocalFile()).isFile();
+    dragFile(useFile ? target.saveUrl : ExportManager::instance()->tempSave(target), target.image, true);
 }
 
 void ViewerWindow::startHistoryDrag(const QUrl &url)
 {
-    if (m_mode == Dialog || !url.isValid() || !url.isLocalFile()) {
+    if (m_mode == Dialog || !url.isLocalFile() || !QFileInfo(url.toLocalFile()).isFile()) {
         return;
     }
+    QImageReader reader(url.toLocalFile());
+    reader.setAutoTransform(true);
+    const QImage image = reader.read();
+    if (!image.isNull()) {
+        dragFile(url, image, false);
+    }
+}
 
-    const QString path = url.toLocalFile();
-    if (!QFile::exists(path)) {
+void ViewerWindow::dragFile(const QUrl &url, const QImage &image, bool shownImage)
+{
+    if (!url.isValid()) {
         return;
     }
 
     auto mimeData = new QMimeData;
-    mimeData->setUrls(QList<QUrl>{url});
-
-    // Drop targets that want pixels rather than a path still get them, matching what a
-    // drag from the canvas offers.
-    const QImage image(path);
+    mimeData->setUrls({url});
     if (!image.isNull()) {
         mimeData->setImageData(image);
     }
     mimeData->setData(u"application/x-kde-suggestedfilename"_s, QFile::encodeName(url.fileName()));
+    // The canvas refuses its own image back: an aborted drag must not paste it into itself.
+    if (shownImage) {
+        mimeData->setData(u"application/x-spectacular-shown-image"_s, QByteArrayLiteral("1"));
+    }
     KUrlMimeData::exportUrlsToPortal(mimeData);
 
     auto dragHandler = new QDrag(this);
     dragHandler->setMimeData(mimeData);
-    if (!image.isNull()) {
-        const QPixmap pixmap = QPixmap::fromImage(image);
-        dragHandler->setPixmap(image.width() > 256 || image.height() > 256 ? pixmap.scaled(256, 256, Qt::KeepAspectRatio, Qt::SmoothTransformation) : pixmap);
+
+    if (image.isNull()) {
+        auto units = engine()->singletonInstance<Kirigami::Platform::Units *>("org.kde.kirigami.platform", "Units");
+        auto iconSize = units->iconSizes()->large();
+        dragHandler->setPixmap(QIcon::fromTheme(u"video-x-generic"_s).pixmap(iconSize, iconSize));
+    } else {
+        const auto preview = image.width() > 256 || image.height() > 256 ? image.scaled(256, 256, Qt::KeepAspectRatio, Qt::SmoothTransformation) : image;
+        dragHandler->setPixmap(QPixmap::fromImage(preview));
     }
     dragHandler->exec(Qt::CopyAction);
+}
+
+QVariantList ViewerWindow::historyHooks() const
+{
+    // Read on every opening, so hooks edited in the settings appear at once.
+    QVariantList result;
+    const auto hooks = ExportHookStore::enabledHooks();
+    result.reserve(hooks.size());
+    for (const auto &hook : hooks) {
+        result.append(QVariantMap{{u"id"_s, hook.id}, {u"name"_s, hook.name}, {u"icon"_s, hook.iconName}});
+    }
+    return result;
 }
 
 bool ViewerWindow::event(QEvent *event)
