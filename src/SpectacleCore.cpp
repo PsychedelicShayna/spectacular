@@ -142,11 +142,16 @@ SpectacleCore::SpectacleCore(QObject *parent)
     }
 
     // essential connections
-    connect(
-        SelectionEditor::instance(),
-        &SelectionEditor::accepted,
-        this,
-        [this](const QRectF &rect, const ExportManager::Actions &actions) {
+    connect(SelectionEditor::instance(), &SelectionEditor::accepted, this, [this](const QRectF &rect, ExportManager::Actions actions) {
+        // Keep teardown out of the input handler, but never apply its rectangle to
+        // a replacement capture or consume that capture's output destination.
+        const auto generation = m_captureGeneration;
+        const QPointer<AnnotationDocument> pending = m_pendingDocument.get();
+        const bool video = m_videoMode;
+        QMetaObject::invokeMethod(this, [this, rect, actions, generation, pending, video] {
+            if (generation != m_captureGeneration || video != m_videoMode || (!video && (!pending || pending != m_pendingDocument.get()))) {
+                return;
+            }
             m_returnToViewer = m_startMode == StartMode::Gui;
             if (m_videoMode) {
                 const auto captureWindows = CaptureWindow::instances();
@@ -179,10 +184,6 @@ SpectacleCore::SpectacleCore(QObject *parent)
                 static const auto rectKey = u"rect"_s;
                 m_videoPlatform->startRecording(output, VideoPlatform::Region, {{rectKey, rect}}, includePointer);
             } else {
-                if (!m_pendingDocument) {
-                    showErrorMessage(i18nc("@info", "There is no pending screenshot to accept."));
-                    return;
-                }
                 SpectacleWindow::setVisibilityForCaptureWindows(QWindow::Hidden);
                 deleteCaptureWindows();
                 // Overlay selections are global logical coordinates; the image starts at
@@ -214,8 +215,8 @@ SpectacleCore::SpectacleCore(QObject *parent)
                 ExportManager::instance()->scanQRCode(target);
                 ExportManager::instance()->exportImage(target, exportActions, outputUrl());
             }
-        },
-        Qt::QueuedConnection);
+        }, Qt::QueuedConnection);
+    });
 
     connect(imagePlatform, &ImagePlatform::newScreenshotTaken, this, [this](const QImage &image) {
         InlineMessageModel::instance()->clear();
@@ -1665,6 +1666,7 @@ void SpectacleCore::takeNewScreenshot(ImagePlatform::GrabMode grabMode, int time
         m_cliOptions[CommandLineOptions::EditExisting] = false;
     }
 
+    ++m_captureGeneration;
     m_delayAnimation->stop();
     m_grabTimer.stop();
     m_imagePlatform->cancelGrab();
@@ -1731,6 +1733,7 @@ void SpectacleCore::takeNewScreenshot(int captureMode, int timeout, bool include
 
 void SpectacleCore::cancelScreenshot()
 {
+    ++m_captureGeneration;
     const int currentTime = m_delayAnimation->currentTime();
     m_delayAnimation->stop();
     m_grabTimer.stop();
