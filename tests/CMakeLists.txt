@@ -94,3 +94,10 @@ ecm_add_test(
     TEST_NAME "export_hooks_test"
     LINK_LIBRARIES Qt::Test Qt::Gui Qt::Qml KF6::I18n KF6::ConfigCore KF6::ConfigGui
 )
+
+# Drives the real binary on a private i3 display named by SPECTACULAR_TEST_DISPLAY; skipped without one.
+find_package(Python3 COMPONENTS Interpreter)
+if (Python3_Interpreter_FOUND)
+    add_test(NAME capture_return_test COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/CaptureReturnTest.py $<TARGET_FILE:spectacular>)
+    set_tests_properties(capture_return_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+endif()

@@ -78,6 +78,15 @@ A save that is cancelled or fails keeps every tab open. Running
 any tab, and the first time the window opens it appears on the screen where the
 capture was taken.
 
+Leaving the capture overlay with Esc, Copy or Save gives the keyboard back to
+the editor if you were in it and it is still on screen. An editor that was
+hidden or minimized stays that way. While the editor is open, a screenshot
+shortcut works like its own New Screenshot, so Enter opens the capture there.
+While the overlay holds a drawing, a capture request from outside it (another
+`spectacular` command, a shortcut, a D-Bus call, or the editor's New Screenshot)
+is refused and the overlay is brought back to the front; an untouched overlay or
+a countdown is replaced.
+
 Returning to the viewer keeps the active tab on screen until you choose a
 history thumbnail. Copy, Save As and Extract Text use the preview you see.
 

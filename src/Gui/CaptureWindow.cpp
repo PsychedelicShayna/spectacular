@@ -481,8 +481,12 @@ void CaptureWindow::copyLocation()
 void CaptureWindow::exposeEvent(QExposeEvent *event)
 {
     SpectacleWindow::exposeEvent(event);
+    // An overlay uncovered again while another overlay has the keyboard leaves it there.
+    const auto focusedCapture = qobject_cast<CaptureWindow *>(QGuiApplication::focusWindow());
     if (isExposed()) {
         syncGeometryWithScreen();
+    }
+    if (isExposed() && (!focusedCapture || focusedCapture == this)) {
         focusIfInteractive();
     }
     // Work around release events being ignored when setting WindowTransparentForInput.

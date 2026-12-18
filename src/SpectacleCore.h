@@ -155,6 +155,9 @@ public:
     ExportManager::Actions autoExportActions() const;
 
     void activateAction(const QString &actionName, const QVariant &parameter);
+    /// Brings an overlay holding drawings back to the front instead of letting a request from
+    /// outside it replace them. True when the request must be refused.
+    bool protectAnnotatedOverlay();
 
     static SpectacleCore *create(QQmlEngine *engine, QJSEngine *)
     {
@@ -255,6 +258,8 @@ private:
     void beginCaptureRequest();
     /// Stops a pending delayed grab and closes an overlay that was never accepted.
     void retireCapture();
+    /// After the overlay closes, gives X focus back to the editor the user was in, if nothing took it.
+    void returnFocusToViewer();
     void hideViewerForCapture();
     void leaveVideoMode();
     void showViewerIfGuiMode(bool minimized = false, std::optional<QPointF> anchor = std::nullopt);
@@ -326,9 +331,13 @@ private:
     OverlayExport *m_overlayExport = nullptr;
     // Keeps a windowless process with open tabs running after an overlay Copy or Save.
     std::unique_ptr<QEventLoopLocker> m_worksetLocker;
-    // Whether the editor had keyboard focus when the capture started, so an overlay Copy or Save can
+    // Whether the editor had keyboard focus when the capture started, so closing the overlay can
     // hand it back without taking focus from another application.
     bool m_viewerHadFocus = false;
+    // The overlay that last had keyboard focus, which a refused request gives it back to.
+    QPointer<CaptureWindow> m_lastFocusedCapture;
+    // Windows the countdown minimized, hidden fully just before the grab.
+    QList<QPointer<SpectacleWindow>> m_minimizedForCountdown;
     QString m_previewHistoryId;
     QImage m_historyPreview;
     QUrl m_historyPreviewUrl;
