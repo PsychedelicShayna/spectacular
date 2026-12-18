@@ -17,10 +17,16 @@ Item {
     id: root
 
     readonly property bool historySubject: SpectacleCore.viewerSubjectIsHistory
-    // The tab provider renders on request, so every tab change or edit needs a new source.
+    // Each provider image reloads on its own counter: a tab edit must not reread a history
+    // file, and a file replaced on disk must not rerender the tab.
     property int tabGeneration: 0
+    property int historyGeneration: 0
+    // What the view shows; zoom and scroll reset only when this changes.
+    property string subjectKey: ""
     readonly property Image image: historySubject ? historyImage : tabImage
-    readonly property size subjectSize: image.status === Image.Ready ? Qt.size(image.implicitWidth, image.implicitHeight) : Qt.size(0, 0)
+    // A reload keeps the last size, so the layout and zoom hold while the new pixels decode.
+    property size lastSize: Qt.size(0, 0)
+    readonly property size subjectSize: image.status === Image.Ready ? Qt.size(image.implicitWidth, image.implicitHeight) : lastSize
     readonly property bool viewportReady: flickable.width > 0 && flickable.height > 0 && subjectSize.width > 0 && subjectSize.height > 0
     // An image smaller than the view is shown at its own size, not blown up.
     readonly property real fitZoom: viewportReady ? Math.min(1, flickable.width / subjectSize.width, flickable.height / subjectSize.height) : 1
@@ -51,19 +57,34 @@ Item {
         zoomToPercent(currentZoom / 1.1);
     }
 
-    function restart() {
-        // A new generation reloads both images: the file may have been replaced in place.
+    function currentKey() {
+        if (historySubject)
+            return "history:" + SpectacleCore.viewerSubjectUrl.toString();
+        const session = SpectacleCore.currentSession;
+        return session ? "tab:" + session.sessionId : "";
+    }
+
+    function subjectChanged() {
+        const key = currentKey();
+        contextWindow.watchSubjectFile(historySubject ? SpectacleCore.viewerSubjectUrl : "");
+        if (key === subjectKey)
+            return;
+        subjectKey = key;
+        lastSize = Qt.size(0, 0);
         ++tabGeneration;
+        ++historyGeneration;
         zoom = 0;
         flickable.contentX = 0;
         flickable.contentY = 0;
     }
 
+    Component.onCompleted: subjectChanged()
+
     Connections {
         target: SpectacleCore
 
         function onViewerSubjectChanged() {
-            root.restart();
+            root.subjectChanged();
         }
     }
 
@@ -72,6 +93,36 @@ Item {
 
         function onRevisionChanged() {
             ++root.tabGeneration;
+        }
+    }
+
+    Connections {
+        target: contextWindow
+
+        function onSubjectFileChanged() {
+            ++root.historyGeneration;
+        }
+    }
+
+    Connections {
+        target: SpectacleCore.history
+
+        // A file that vanished and came back under the same name keeps its subject, but
+        // its watch was dropped while it was missing; rearm it and reread the file.
+        function onDataChanged() {
+            if (!root.historySubject)
+                return;
+            contextWindow.watchSubjectFile(SpectacleCore.viewerSubjectUrl);
+            ++root.historyGeneration;
+        }
+    }
+
+    Connections {
+        target: root.image
+
+        function onStatusChanged() {
+            if (root.image.status === Image.Ready)
+                root.lastSize = Qt.size(root.image.implicitWidth, root.image.implicitHeight);
         }
     }
 
@@ -113,7 +164,7 @@ Item {
                 visible: root.historySubject
                 // Through the exact-file provider: plain file loading may show an "@2x" sibling.
                 source: root.historySubject
-                    ? "image://historyfile/" + root.tabGeneration + "/" + encodeURIComponent(SpectacleCore.viewerSubjectUrl.toString())
+                    ? "image://historyfile/" + root.historyGeneration + "/" + encodeURIComponent(SpectacleCore.viewerSubjectUrl.toString())
                     : ""
                 asynchronous: true
                 cache: false
@@ -126,6 +177,7 @@ Item {
             property real stepAngle: 0
 
             target: null
+            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
             onWheel: (event) => {
                 if (event.modifiers & Qt.ControlModifier) {
                     root.zoomToPercent(root.currentZoom * Math.pow(1.1, event.angleDelta.y / 120), Qt.point(event.x, event.y));

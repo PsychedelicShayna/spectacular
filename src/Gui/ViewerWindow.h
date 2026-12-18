@@ -7,6 +7,7 @@
 #pragma once
 
 #include "Gui/SpectacleWindow.h"
+#include <QFileSystemWatcher>
 #include <QPalette>
 
 class ViewerWindowPrivate;
@@ -52,6 +53,12 @@ public:
         return m_dropModifiers.testFlag(Qt::ShiftModifier);
     }
 
+    // Watches the file the viewer previews, so replacing it on disk refreshes the preview.
+    Q_INVOKABLE void watchSubjectFile(const QUrl &url);
+
+Q_SIGNALS:
+    void subjectFileChanged();
+
 protected:
     bool event(QEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
@@ -63,7 +70,13 @@ private:
     void setMode(ViewerWindow::Mode mode);
     Q_SLOT void updateColor();
     Q_SLOT void updateMinimumSize();
-    void dragFile(const QUrl &url, bool shownImage);
+    enum class DragKind {
+        Image,
+        Video,
+    };
+    void dragFile(const QUrl &url, DragKind kind, bool shownImage);
+    static bool fileHoldsPixels(const QUrl &url, const QImage &pixels);
+    void onSubjectFileChanged(const QString &path);
 
     void setBackgroundColorRole(QPalette::ColorRole role);
 
@@ -71,6 +84,7 @@ private:
     QPalette::ColorRole m_backgroundColorRole;
     Qt::WindowStates m_oldWindowStates;
     Qt::KeyboardModifiers m_dropModifiers;
+    QFileSystemWatcher m_subjectWatcher;
     const Mode m_mode;
     static ViewerWindow *s_viewerWindowInstance;
 };

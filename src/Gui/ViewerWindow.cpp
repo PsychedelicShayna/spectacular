@@ -9,6 +9,7 @@
 
 #include "Config.h"
 #include "ExportHooks.h"
+#include "ExportManager.h"
 #include "Gui/ExportMenu.h"
 #include "InlineMessageModel.h"
 #include "SpectacleCore.h"
@@ -33,8 +34,9 @@ using namespace Qt::StringLiterals;
 
 namespace
 {
-// Only requested synchronously, on the GUI thread. Unlike a viewport grab,
-// the exported composition never contains selection or transform handles.
+// Only requested synchronously, on the GUI thread. Unlike a viewport grab, the composition
+// never contains selection or transform handles, and it is prepared exactly as Copy and
+// Save prepare it, so its size and 100 % zoom describe the exported pixels.
 class TabPreviewProvider final : public QQuickImageProvider
 {
 public:
@@ -45,8 +47,9 @@ public:
 
     QImage requestImage(const QString &, QSize *size, const QSize &) override
     {
-        const auto document = SpectacleCore::instance()->annotationDocument();
-        const QImage image = document ? document->renderToImage() : QImage();
+        // The current tab, never a pending capture that an open overlay is still editing.
+        const auto session = SpectacleCore::instance()->currentSession();
+        const QImage image = session ? ExportManager::exportedImage(session->renderImage()) : QImage();
         if (size) {
             *size = image.size();
         }
@@ -54,8 +57,28 @@ public:
     }
 };
 
-// Reads exactly the named file. Qt Quick's own file loading may substitute a sibling
-// "@2x" file on high-DPI screens, which would show a different image than Copy uses.
+// Reads exactly the named file. Given a file name, QImageReader retries "<name>.<suffix>"
+// siblings when the file cannot be opened, and Qt Quick's own loading may substitute an
+// "@2x" sibling; either would show or hand over an image other than the named one.
+QImage readExactFile(const QString &path, QString *error = nullptr)
+{
+    QFile file(path);
+    if (!QFileInfo(path).isFile() || !file.open(QIODevice::ReadOnly)) {
+        if (error) {
+            *error = file.errorString();
+        }
+        return {};
+    }
+    // Given a QFile, Qt still takes its suffix as a hint and falls back to the content.
+    QImageReader reader(&file);
+    reader.setAutoTransform(true);
+    const QImage image = reader.read();
+    if (image.isNull() && error) {
+        *error = reader.errorString();
+    }
+    return image;
+}
+
 class HistoryFileProvider final : public QQuickImageProvider
 {
 public:
@@ -68,9 +91,7 @@ public:
     QImage requestImage(const QString &id, QSize *size, const QSize &) override
     {
         const QUrl url(QUrl::fromPercentEncoding(id.section(u'/', 1, -1).toUtf8()));
-        QImageReader reader(url.toLocalFile());
-        reader.setAutoTransform(true);
-        const QImage image = reader.read();
+        const QImage image = readExactFile(url.toLocalFile());
         if (size) {
             *size = image.size();
         }
@@ -86,6 +107,8 @@ ViewerWindow::ViewerWindow(Mode mode, QQmlEngine *engine, QWindow *parent)
     , m_mode(mode)
 {
     s_viewerWindowInstance = this;
+
+    connect(&m_subjectWatcher, &QFileSystemWatcher::fileChanged, this, &ViewerWindow::onSubjectFileChanged);
 
     // Set up shortcuts. We won't need to access these again and the memory will be managed by Qt.
     new QShortcut(QKeySequence::Save, this, this, &ViewerWindow::save);
@@ -231,8 +254,14 @@ void ViewerWindow::startDrag()
     auto core = SpectacleCore::instance();
     if (core->videoMode()) {
         if (hasCompletedVideo()) {
-            dragFile(core->currentVideo(), true);
+            dragFile(core->currentVideo(), DragKind::Video, true);
         }
+        return;
+    }
+
+    // A previewed history file is the subject itself.
+    if (core->historyVisible() && core->viewerSubjectIsHistory()) {
+        dragFile(core->viewerSubjectUrl(), DragKind::Image, true);
         return;
     }
 
@@ -240,9 +269,18 @@ void ViewerWindow::startDrag()
     if (target.image.isNull()) {
         return;
     }
-    // An editor drag always exports the composition, even for an unchanged tab.
-    const bool useFile = core->historyVisible() && !target.dirty && target.saveUrl.isLocalFile() && QFileInfo(target.saveUrl.toLocalFile()).isFile();
-    dragFile(useFile ? target.saveUrl : ExportManager::instance()->tempSave(target), true);
+    // A clean tab's own file is handed over only while it still holds exactly the pixels
+    // shown; it may have been replaced on disk or saved lossily. Otherwise, and always
+    // from the editor, the composition is staged as a PNG that lives as long as the drag.
+    const QImage shown = ExportManager::exportedImage(target.image);
+    if (core->historyVisible() && !target.dirty && fileHoldsPixels(target.saveUrl, shown)) {
+        dragFile(target.saveUrl, DragKind::Image, true);
+        return;
+    }
+    const auto lease = ExportManager::instance()->tempLease(target);
+    if (lease) {
+        dragFile(QUrl::fromLocalFile(lease->fileName()), DragKind::Image, true);
+    }
 }
 
 void ViewerWindow::startHistoryDrag(const QUrl &url)
@@ -250,10 +288,22 @@ void ViewerWindow::startHistoryDrag(const QUrl &url)
     if (m_mode == Dialog || !url.isLocalFile() || !QFileInfo(url.toLocalFile()).isFile()) {
         return;
     }
-    dragFile(url, false);
+    dragFile(url, DragKind::Image, false);
 }
 
-void ViewerWindow::dragFile(const QUrl &url, bool shownImage)
+bool ViewerWindow::fileHoldsPixels(const QUrl &url, const QImage &pixels)
+{
+    if (!url.isLocalFile() || pixels.isNull()) {
+        return false;
+    }
+    const QImage file = readExactFile(url.toLocalFile());
+    if (file.size() != pixels.size()) {
+        return false;
+    }
+    return file.convertToFormat(QImage::Format_ARGB32_Premultiplied) == pixels.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+}
+
+void ViewerWindow::dragFile(const QUrl &url, DragKind kind, bool shownImage)
 {
     if (!url.isValid()) {
         return;
@@ -262,16 +312,17 @@ void ViewerWindow::dragFile(const QUrl &url, bool shownImage)
     // Pixels come from the file being handed over, which the export already scaled and
     // stripped of capture metadata, so both representations are the same image. A
     // recording may live at a remote URL; it is handed over without being read.
-    const bool video = SpectacleCore::instance()->videoMode();
+    const bool video = kind == DragKind::Video;
     QImage image;
     if (!video) {
         if (!url.isLocalFile()) {
             return;
         }
-        QImageReader reader(url.toLocalFile());
-        reader.setAutoTransform(true);
-        image = reader.read();
+        QString error;
+        image = readExactFile(url.toLocalFile(), &error);
         if (image.isNull()) {
+            InlineMessageModel::instance()->push(InlineMessageModel::Error,
+                                                 i18nc("@info", "Could not read %1 to drag it: %2", url.toLocalFile(), error));
             return;
         }
     }
@@ -300,6 +351,26 @@ void ViewerWindow::dragFile(const QUrl &url, bool shownImage)
         dragHandler->setPixmap(QPixmap::fromImage(preview));
     }
     dragHandler->exec(Qt::CopyAction);
+}
+
+void ViewerWindow::watchSubjectFile(const QUrl &url)
+{
+    const QString path = url.isLocalFile() ? url.toLocalFile() : QString();
+    if (const auto watched = m_subjectWatcher.files(); !watched.isEmpty() && (watched.size() != 1 || watched.first() != path)) {
+        m_subjectWatcher.removePaths(watched);
+    }
+    if (!path.isEmpty() && m_subjectWatcher.files().isEmpty()) {
+        m_subjectWatcher.addPath(path);
+    }
+}
+
+void ViewerWindow::onSubjectFileChanged(const QString &path)
+{
+    // Replacing a file by renaming another over it drops the watch; keep watching the name.
+    if (!m_subjectWatcher.files().contains(path) && QFileInfo::exists(path)) {
+        m_subjectWatcher.addPath(path);
+    }
+    Q_EMIT subjectFileChanged();
 }
 
 QVariantList ViewerWindow::historyHooks() const
