@@ -332,10 +332,17 @@ SpectacleCore::SpectacleCore(QObject *parent)
 
     // essential connections
     connect(SelectionEditor::instance(), &SelectionEditor::accepted, this, [this](const QRectF &rect, ExportManager::Actions actions) {
+        // A text extraction belongs to this acceptance only.
+        const auto ocrLanguage = std::exchange(m_pendingOcr, std::nullopt);
+        if (m_overlayGeneration != m_captureGeneration) {
+            // A replacement capture is already on its way; this overlay cannot stand in for it.
+            return;
+        }
         // Keep teardown out of the input handler, but never apply its rectangle to
-        // a replacement capture or consume that capture's output destination. Everything that
+        // another overlay or capture, or consume that capture's output destination. Everything that
         // identifies the capture is recorded here, while the emitting overlay's capture is current.
         const auto generation = m_captureGeneration;
+        const auto overlay = m_overlayId;
         const QPointer<AnnotationDocument> pending = m_pendingDocument.get();
         const bool video = m_videoMode;
         // The overlay's Yes travels with this capture only; anything naming another
@@ -349,8 +356,9 @@ SpectacleCore::SpectacleCore(QObject *parent)
                 m_fitPlacement = {};
             }
         }
-        QMetaObject::invokeMethod(this, [this, rect, actions, generation, pending, video, placementImage = std::move(placementImage)] {
-            if (generation != m_captureGeneration || video != m_videoMode || (!video && (!pending || pending != m_pendingDocument.get()))) {
+        QMetaObject::invokeMethod(this, [this, rect, actions, generation, overlay, pending, video, placementImage = std::move(placementImage), textExtraction = ocrLanguage.has_value()] {
+            if (generation != m_captureGeneration || overlay != m_overlayId || video != m_videoMode
+                || (!video && (!pending || pending != m_pendingDocument.get()))) {
                 return;
             }
             m_returnToViewer = m_startMode == StartMode::Gui;
@@ -390,7 +398,8 @@ SpectacleCore::SpectacleCore(QObject *parent)
                 deleteCaptureWindows();
                 // The selection is in global logical coordinates; the document starts at the source origin.
                 m_pendingDocument->cropCanvas(ImageMetaData::documentRect(rect, m_pendingMetadata.origin));
-                acceptCapture(std::move(m_pendingDocument), m_pendingMetadata, actions, placementImage);
+                // A text extraction is run by startOcrExtraction() on the tab this opens.
+                acceptCapture(std::move(m_pendingDocument), m_pendingMetadata, actions, placementImage, textExtraction);
             }
         }, Qt::QueuedConnection);
     }, Qt::DirectConnection);
@@ -493,6 +502,8 @@ SpectacleCore::SpectacleCore(QObject *parent)
     };
     connect(imagePlatform, &ImagePlatform::newScreenshotFailed, this, [this, onScreenshotOrRecordingFailed](const QString message) {
         m_outputUrl.clear();
+        // An overlay the failed replacement left on screen is the current capture again.
+        m_overlayGeneration = m_captureGeneration;
         auto uiMessage = i18nc("@info", "An error occurred while taking a screenshot.");
         onScreenshotOrRecordingFailed(message, uiMessage, &SpectacleCore::dbusScreenshotFailed);
     });
@@ -1043,9 +1054,11 @@ bool SpectacleCore::startOcrExtraction(const QString &languageCode)
     }
 
     if (!CaptureWindow::instances().isEmpty()) {
-        m_ocrExportInProgress = true;
+        // The extraction travels with this acceptance only; the accepted handler takes it, and
+        // a refused selection leaves nothing behind for the next capture.
+        m_pendingOcr = languageCode;
         const auto target = acceptOverlayForExport(ExportManager::UserAction);
-        m_ocrExportInProgress = false;
+        m_pendingOcr.reset();
         if (!target) {
             InlineMessageModel::instance()->push(InlineMessageModel::Error, i18nc("@info", "Please select a region before extracting text"));
             return false;
@@ -1764,7 +1777,8 @@ bool SpectacleCore::scaleToCapture(AnnotationDocument *document, quint64 layerId
 void SpectacleCore::acceptCapture(std::unique_ptr<AnnotationDocument> document,
                                   const CaptureMetadata &metadata,
                                   ExportManager::Actions actions,
-                                  const QImage &placementImage)
+                                  const QImage &placementImage,
+                                  bool textExtraction)
 {
     const auto timestamp = QDateTime::currentDateTime();
     ExportManager::instance()->setTimestamp(timestamp);
@@ -1774,14 +1788,13 @@ void SpectacleCore::acceptCapture(std::unique_ptr<AnnotationDocument> document,
     const auto destination = std::exchange(m_outputUrl, {});
     m_cliOptions[CommandLineOptions::Output] = false;
     SelectionEditor::instance()->forceReleaseCapture(false);
-    if (m_ocrExportInProgress) {
+    if (textExtraction) {
         if (Settings::closeAfterOcr()) {
             exportActions.setFlag(ExportManager::Action::Save, false);
             exportActions.setFlag(ExportManager::Action::CopyPath, false);
             m_quitAfterOcr = true;
         }
         exportActions.setFlag(ExportManager::Action::CopyImage, false);
-        m_ocrExportInProgress = false;
     }
 
     // Copy and Save chosen in the overlay finish there: no tab, no window, and Copy writes no file.
@@ -2993,6 +3006,8 @@ void SpectacleCore::initCaptureWindows(CaptureWindow::Mode mode)
         }
         m_captureWindows.emplace_back(CaptureWindow::makeUnique(mode, screen, engine, origin));
     }
+    ++m_overlayId;
+    m_overlayGeneration = m_captureGeneration;
 }
 
 void SpectacleCore::initViewerWindow(ViewerWindow::Mode mode)
@@ -3034,12 +3049,14 @@ void SpectacleCore::initViewerWindow(ViewerWindow::Mode mode)
 void SpectacleCore::deleteCaptureWindows()
 {
     m_captureWindows.clear();
+    ++m_overlayId;
 }
 
 void SpectacleCore::deleteWindows()
 {
     m_viewerWindow.reset();
     m_captureWindows.clear();
+    ++m_overlayId;
 }
 
 void SpectacleCore::unityLauncherUpdate(const QVariantMap &properties) const

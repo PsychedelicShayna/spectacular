@@ -234,7 +234,8 @@ private:
     void acceptCapture(std::unique_ptr<AnnotationDocument> document,
                        const CaptureMetadata &metadata,
                        ExportManager::Actions actions,
-                       const QImage &placementImage = {});
+                       const QImage &placementImage = {},
+                       bool textExtraction = false);
     DocumentSession *openHistoryRecord(const QString &id);
     const HistoryRecord *viewerHistoryRecord() const;
     void updateHistoryPreview();
@@ -313,7 +314,8 @@ private:
     std::optional<std::pair<quint64, quint64>> m_ocrSubject;
     // The tab the overlay acceptance being run by acceptOverlayForExport() opened.
     quint64 m_acceptedSessionId = 0;
-    bool m_ocrExportInProgress = false;
+    // The language of a text extraction waiting for the overlay's acceptance.
+    std::optional<QString> m_pendingOcr;
     bool m_historyVisible = false;
     // Set only while a capture is exported straight from the overlay without opening a tab.
     struct OverlayExport {
@@ -340,6 +342,10 @@ private:
     std::unique_ptr<VideoPlatform> m_videoPlatform;
     std::unique_ptr<QQmlEngine> m_engine;
     std::unique_ptr<QVariantAnimation> m_delayAnimation;
+    // Changes whenever the set of capture windows is created or destroyed.
+    quint64 m_overlayId = 0;
+    // The capture request the current capture windows belong to.
+    quint64 m_overlayGeneration = 0;
     std::unique_ptr<QEventLoopLocker> m_eventLoopLocker;
 
     // Use ViewerWindow::instance() to get the viewer window.

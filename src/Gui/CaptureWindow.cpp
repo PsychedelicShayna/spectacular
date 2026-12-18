@@ -224,6 +224,9 @@ void CaptureWindow::claimInteraction()
         QGuiApplication::inputMethod()->commit();
         if (auto document = SpectacleCore::instance()->annotationDocument()) {
             document->selectedItemWrapper()->commitChanges();
+            // The next editor may be on a screen that cannot show this text; it must
+            // not reopen it and take the typing there.
+            document->deselectItem();
         }
         if (s_interactiveWindow) {
             s_interactiveWindow->contentItem()->forceActiveFocus();
