@@ -94,9 +94,9 @@ private:
             return {};
         }
         const QJsonObject intent{{u"url"_s, QUrl::fromLocalFile(target).toString(QUrl::FullyEncoded)},
-                                 {u"volume"_s, QString::number(volume.f_fsid, 16) + u':' + QString::number(parent.st_ino, 16)},
+                                 {u"volume"_s, QString(QString::number(volume.f_fsid, 16) + u':' + QString::number(parent.st_ino, 16))},
                                  {u"sourceInode"_s, QString::number(original.st_ino, 16)},
-                                 {u"sourceVolume"_s, QString::number(sourceVolume.f_fsid, 16) + u':' + QString::number(sourceParent.st_ino, 16)},
+                                 {u"sourceVolume"_s, QString(QString::number(sourceVolume.f_fsid, 16) + u':' + QString::number(sourceParent.st_ino, 16))},
                                  {u"inode"_s, QString::number(file.st_ino, 16)}};
         return QJsonDocument(QJsonObject{{id, intent}}).toJson();
     }
@@ -283,7 +283,10 @@ void HistoryStoreTest::staleTrashCannotRemoveAReplacementEntry()
     if (!QFile::supportsMoveToTrash()) {
         QSKIP("Qt was built without trash support");
     }
-    QTemporaryDir root;
+    // The trash lives under the test's own data directory; it has to exist first.
+    const auto data = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
+    QVERIFY(QDir().mkpath(data));
+    QTemporaryDir root(QDir(data).filePath(u"stale-trash-XXXXXX"_s));
     QVERIFY(root.isValid());
     const QString path = writeImage(root.filePath(u"replacement.png"_s), Qt::red);
     const QUrl url = QUrl::fromLocalFile(path);

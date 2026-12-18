@@ -433,7 +433,8 @@ void FilenameTest::testConcurrentAutosave()
         return true;
     };
     mExportManager->exportImage(target, ExportManager::Save);
-    QVERIFY2(rival.exitStatus() == QProcess::NormalExit && rival.exitCode() == 0, (rival.readAllStandardOutput() + rival.readAllStandardError()).constData());
+    const QByteArray rivalOutput = rival.readAllStandardOutput() + rival.readAllStandardError();
+    QVERIFY2(rival.exitStatus() == QProcess::NormalExit && rival.exitCode() == 0, rivalOutput.constData());
     QCOMPARE(candidates, QStringList({first, second}));
     QCOMPARE(saved, QUrl::fromLocalFile(directory.filePath(second)));
     QCOMPARE(indexed, saved);

@@ -17,6 +17,7 @@
 
 #include <KSharedConfig>
 #include <KUrlMimeData>
+#include <QScreen>
 #include <KWindowConfig>
 #include <Kirigami/Platform/Units>
 
@@ -125,7 +126,12 @@ ViewerWindow::ViewerWindow(Mode mode, QQmlEngine *engine, QWindow *parent)
     // Restore window state from config (only for Viewer mode - the screenshot viewer window)
     if (mode == Viewer) {
         KConfigGroup configGroup(KSharedConfig::openConfig(), u"ViewerWindow"_s);
+        const QSize unsized = size();
         KWindowConfig::restoreWindowSize(this, configGroup);
+        if (size() == unsized && screen()) {
+            // Nothing saved yet: open at a workable size, not at the minimum.
+            resize((screen()->availableGeometry().size() * 2 / 3).expandedTo(minimumSize()));
+        }
     }
 }
 
