@@ -45,7 +45,17 @@
 #include <Prison/ScanResult>
 
 #include <algorithm>
+#include <filesystem>
 #include <utility>
+
+#ifdef Q_OS_LINUX
+#include <cerrno>
+#include <fcntl.h>
+#include <stdio.h>
+#endif
+#ifdef Q_OS_UNIX
+#include <unistd.h>
+#endif
 
 using namespace Qt::StringLiterals;
 
@@ -117,18 +127,11 @@ QUrl ExportManager::getAutosaveFilename(const ExportTarget &target) const
 {
     const QString baseDir = saveLocationPath(Settings::imageSaveLocation());
     const QDir baseDirPath(baseDir);
-    const QString filename = formattedFilename(Settings::imageFilenameTemplate(),
-                                               target.timestamp,
-                                               ImageMetaData::windowTitle(target.image),
-                                               Settings::imageSaveLocation());
+    const QString filename =
+        formattedFilename(Settings::imageFilenameTemplate(), target.timestamp, ImageMetaData::windowTitle(target.image), Settings::imageSaveLocation());
     const QString fullpath = autoIncrementFilename(baseDirPath.filePath(filename), Settings::preferredImageFormat().toLower(), &ExportManager::isFileExists);
 
-    const QUrl fileNameUrl = QUrl::fromUserInput(fullpath);
-    if (fileNameUrl.isValid()) {
-        return fileNameUrl;
-    } else {
-        return QUrl();
-    }
+    return QUrl::fromLocalFile(fullpath);
 }
 
 static const QStringList s_temporaryDirPatterns{u"Spectacle.??????"_s, u"Spectacular.??????"_s};
@@ -550,15 +553,16 @@ QUrl ExportManager::suggestedImageSaveUrl(const QDateTime &dateTime, const QStri
 
 QString ExportManager::autoIncrementFilename(const QString &baseName, const QString &extension, FileNameAlreadyUsedCheck isFileNameUsed) const
 {
-    QString result = truncatedFilename(baseName) + u'.' + extension;
-    if (!((this->*isFileNameUsed)(QUrl::fromUserInput(result)))) {
+    const qsizetype start = baseName.lastIndexOf(u'/') + 1;
+    const QString stem = baseName.first(start) + truncatedFilename(baseName.sliced(start));
+    QString result = stem + u'.' + extension;
+    if (!((this->*isFileNameUsed)(QUrl::fromLocalFile(result)))) {
         return result;
     }
 
-    QString fileNameFmt = truncatedFilename(baseName) + u"-%1.";
     for (quint64 i = 1; i < std::numeric_limits<quint64>::max(); i++) {
-        result = fileNameFmt.arg(i) + extension;
-        if (!((this->*isFileNameUsed)(QUrl::fromUserInput(result)))) {
+        result = stem + u'-' + QString::number(i) + u'.' + extension;
+        if (!((this->*isFileNameUsed)(QUrl::fromLocalFile(result)))) {
             return result;
         }
     }
@@ -566,8 +570,7 @@ QString ExportManager::autoIncrementFilename(const QString &baseName, const QStr
     // unlikely this will ever happen, but just in case we've run
     // out of numbers
 
-    result = fileNameFmt.arg(u"OVERFLOW-" + QString::number(QRandomGenerator::global()->bounded(10000)));
-    return truncatedFilename(result) + extension;
+    return stem + u"-OVERFLOW-"_s + QString::number(QRandomGenerator::global()->bounded(10000)) + u'.' + extension;
 }
 
 QString ExportManager::imageFileSuffix(const QUrl &url) const
@@ -675,7 +678,28 @@ bool ExportManager::writeImage(QIODevice *device, const QByteArray &suffix, cons
     return imageWriter.write(exportedImage(image));
 }
 
-bool ExportManager::localSave(const QUrl &url, const QString &suffix, const QImage &image, QByteArrayView encodedImage)
+// Do not use QFile::rename's copy fallback: even on a collision the winner's file
+// must never be replaced. The staging file is on the same filesystem as the library.
+std::error_code ExportManager::publishNewFile(QTemporaryFile &staged, const QString &destination)
+{
+#ifdef Q_OS_LINUX
+    const auto from = QFile::encodeName(staged.fileName());
+    const auto to = QFile::encodeName(destination);
+    if (::renameat2(AT_FDCWD, from.constData(), AT_FDCWD, to.constData(), RENAME_NOREPLACE) == 0) {
+        staged.setAutoRemove(false);
+        return {};
+    }
+    if (errno != ENOSYS && errno != EINVAL && errno != EOPNOTSUPP) {
+        return {errno, std::generic_category()};
+    }
+#endif
+    // Hard-link creation is also atomic and exclusive. Auto-removal drops the staging link.
+    std::error_code error;
+    std::filesystem::create_hard_link(staged.filesystemFileName(), QFileInfo(destination).filesystemFilePath(), error);
+    return error;
+}
+
+bool ExportManager::localSave(QUrl &url, const QString &suffix, const ExportTarget &target, QByteArrayView encodedImage, bool automatic)
 {
     // Create save directory if it doesn't exist
     const QUrl dirPath(url.adjusted(QUrl::RemoveFilename));
@@ -689,13 +713,40 @@ bool ExportManager::localSave(const QUrl &url, const QString &suffix, const QIma
         return false;
     }
 
+    if (automatic) {
+        QTemporaryFile staged(dir.filePath(u".spectacular-XXXXXX"_s));
+        if (!staged.open() || !writeImage(&staged, suffix.toLatin1(), target.image, encodedImage) || !staged.flush()) {
+            Q_EMIT errorMessage(i18n("Cannot save screenshot. Error while writing file."));
+            return false;
+        }
+#ifdef Q_OS_UNIX
+        // Match QSaveFile::commit's best-effort disk sync before publication.
+        (void)::fsync(staged.handle());
+#endif
+        for (;;) {
+            const auto error = publishNewFile(staged, url.toLocalFile());
+            if (!error) {
+                return true;
+            }
+            if (error != std::errc::file_exists) {
+                Q_EMIT errorMessage(i18n("Cannot save screenshot. Error while writing file."));
+                return false;
+            }
+            // Re-scan the template so a racing <#> advances the counter, not just a suffix.
+            url = getAutosaveFilename(target);
+            if (target.destinationAllowed && !target.destinationAllowed(url)) {
+                return false;
+            }
+        }
+    }
+
     QSaveFile outputFile(url.toLocalFile());
 
     if (!outputFile.open(QFile::WriteOnly)) {
         Q_EMIT errorMessage(i18n("Cannot save screenshot. Error while opening file."));
         return false;
     }
-    if (!writeImage(&outputFile, suffix.toLatin1(), image, encodedImage) || !outputFile.commit()) {
+    if (!writeImage(&outputFile, suffix.toLatin1(), target.image, encodedImage) || !outputFile.commit()) {
         Q_EMIT errorMessage(i18n("Cannot save screenshot. Error while writing file."));
         return false;
     }
@@ -822,7 +873,7 @@ void ExportManager::releaseTemporaryFiles()
     }
 }
 
-bool ExportManager::save(const QUrl &url, const QImage &image, QByteArrayView encodedImage)
+bool ExportManager::save(QUrl &url, const ExportTarget &target, QByteArrayView encodedImage, bool automatic)
 {
     if (!(url.isValid())) {
         Q_EMIT errorMessage(i18n("Cannot save screenshot. The save filename is invalid."));
@@ -832,9 +883,9 @@ bool ExportManager::save(const QUrl &url, const QImage &image, QByteArrayView en
     const QString suffix = imageFileSuffix(url);
     bool saveSucceded = false;
     if (url.isLocalFile()) {
-        saveSucceded = localSave(url, suffix, image, encodedImage);
+        saveSucceded = localSave(url, suffix, target, encodedImage, automatic);
     } else {
-        saveSucceded = remoteSave(url, suffix, image, encodedImage);
+        saveSucceded = remoteSave(url, suffix, target.image, encodedImage);
     }
     if (saveSucceded) {
         KRecentDocument::add(url, QGuiApplication::desktopFileName());
@@ -846,6 +897,10 @@ bool ExportManager::isFileExists(const QUrl &url) const
 {
     if (!(url.isValid())) {
         return false;
+    }
+    if (url.isLocalFile()) {
+        const QFileInfo file(url.toLocalFile());
+        return file.exists() || file.isSymLink();
     }
     // Using StatJob instead of QFileInfo::exists() is necessary for checking non-local URLs.
     KIO::StatJob *existsJob = KIO::stat(url, KIO::StatJob::DestinationSide, KIO::StatNoDetails, KIO::HideProgressInfo);
@@ -881,7 +936,13 @@ void ExportManager::exportImage(const ExportTarget &target, ExportManager::Actio
         auto dialog = new QFileDialog();
         dialog->setAcceptMode(QFileDialog::AcceptSave);
         dialog->setFileMode(QFileDialog::AnyFile);
-        const QUrl initialUrl = url.isValid() ? url : (!target.saveUrl.isEmpty() ? target.saveUrl : target.suggestedSaveUrl);
+        QUrl initialUrl = url.isValid() ? url : (!target.saveUrl.isEmpty() ? target.saveUrl : target.suggestedSaveUrl);
+        if (!target.sessionId && target.saveUrl.isLocalFile() && initialUrl == target.saveUrl) {
+            // A history preview is read-only. Keep its directory, but start with a new name.
+            const QFileInfo source(target.saveUrl.toLocalFile());
+            const auto base = source.dir().filePath(source.completeBaseName() + u"-copy"_s);
+            initialUrl = QUrl::fromLocalFile(autoIncrementFilename(base, filenameExtension, &ExportManager::isFileExists));
+        }
         QUrl dirUrl = initialUrl.adjusted(QUrl::RemoveFilename);
         if (!dirUrl.isValid() || dirUrl.isEmpty()) {
             const QUrl lastSaveAs = Settings::lastImageSaveAsLocation();
@@ -932,11 +993,12 @@ void ExportManager::exportImage(const ExportTarget &target, ExportManager::Actio
     const auto preferredFormat = Settings::preferredImageFormat().toLower();
     QByteArray sharedImageData;
     bool hasSharedImageData = false;
-    const bool saveRequested = actions & AnySave;
+    const bool saveRequested = actions.testAnyFlags(AnySave);
     bool saved = false;
     bool success = false;
     if (saveRequested) {
-        if (!url.isValid()) {
+        const bool automatic = !url.isValid();
+        if (automatic) {
             url = getAutosaveFilename(target);
         }
         if (target.destinationAllowed && !target.destinationAllowed(url)) {
@@ -958,7 +1020,7 @@ void ExportManager::exportImage(const ExportTarget &target, ExportManager::Actio
         }
 
         const QByteArrayView encodedImage = hasSharedImageData ? QByteArrayView(sharedImageData) : QByteArrayView();
-        saved = success = save(url, target.image, encodedImage);
+        saved = success = save(url, target, encodedImage, automatic);
         if (!saved) {
             Q_EMIT imageTargetExportFailed(target.sessionId, target.revision);
             actions.setFlag(Save, false);
@@ -1035,7 +1097,7 @@ void ExportManager::exportImage(const ExportTarget &target, ExportManager::Actio
     }
 
     // The originating document learns the outcome before any window or quit reacts to it.
-    if (success) {
+    if (success && (!saveRequested || saved)) {
         Q_EMIT imageTargetExported(actions, url, target.sessionId, target.revision);
     }
     if (target.completion) {

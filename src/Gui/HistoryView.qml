@@ -40,7 +40,7 @@ QQC.Pane {
             currentIndex: SpectacleCore.history.currentIndex
             cellWidth: thumbnailWidth
             cellHeight: thumbnailHeight
-            onCurrentIndexChanged: SpectacleCore.history.currentIndex = currentIndex
+            keyNavigationEnabled: false
 
             // The wheel scrolls, as it does in every other grid. Selection is a click.
 
@@ -64,8 +64,9 @@ QQC.Pane {
 
                     anchors.fill: parent
                     anchors.margins: Kirigami.Units.smallSpacing
-                    checkable: true
-                    checked: delegateRoot.index === historyGrid.currentIndex
+                    checked: SpectacleCore.historyVisible
+                        ? SpectacleCore.viewerSubjectUrl === delegateRoot.historyUrl
+                        : delegateRoot.index === historyGrid.currentIndex
                     onClicked: {
                         if (SpectacleCore.historyVisible)
                             SpectacleCore.previewHistory(delegateRoot.index);
@@ -74,7 +75,7 @@ QQC.Pane {
                     }
                     onDoubleClicked: {
                         if (delegateRoot.historyAvailable)
-                            SpectacleCore.openSelectedHistory();
+                            SpectacleCore.history.openInTab(delegateRoot.index);
                     }
                     QQC.ToolTip.visible: hovered
                     QQC.ToolTip.text: delegateRoot.historyAvailable
@@ -98,7 +99,6 @@ QQC.Pane {
                         enabled: delegateRoot.historyAvailable
                         onActiveChanged: {
                             if (active) {
-                                SpectacleCore.history.currentIndex = delegateRoot.index;
                                 contextWindow.startHistoryDrag(delegateRoot.historyUrl);
                             }
                         }

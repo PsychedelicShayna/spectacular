@@ -124,6 +124,17 @@ QUrl DocumentSession::suggestedSaveUrl() const
     return m_suggestedSaveUrl;
 }
 
+void DocumentSession::setRequestedOutput(const QUrl &url)
+{
+    m_requestedOutput = url;
+    setSuggestedSaveUrl(url);
+}
+
+QUrl DocumentSession::saveDestination() const
+{
+    return m_saveUrl.isEmpty() ? m_requestedOutput : m_saveUrl;
+}
+
 QUrl DocumentSession::saveDialogUrl() const
 {
     return m_saveUrl.isEmpty() ? m_suggestedSaveUrl : m_saveUrl;
@@ -170,6 +181,7 @@ void DocumentSession::setSaveUrl(const QUrl &url)
         return;
     }
     m_saveUrl = url;
+    m_requestedOutput.clear();
     Q_EMIT saveUrlChanged();
     const QString fileName = url.fileName();
     if (!fileName.isEmpty()) {

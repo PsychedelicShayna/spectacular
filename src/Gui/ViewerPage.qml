@@ -796,11 +796,9 @@ EmptyPage {
             id: historyPreview
 
             Image {
-                source: SpectacleCore.viewerSubjectUrl
+                source: SpectacleCore.historyPreviewSource
                 fillMode: Image.PreserveAspectFit
-                autoTransform: true
                 cache: false
-                asynchronous: true
             }
         }
 
@@ -1034,7 +1032,7 @@ EmptyPage {
                     ? i18nc("@action:button", "Return to Viewer")
                     : i18nc("@action:button", "Enter Editor")
                 icon.name: root.editorActive ? "view-history" : "document-edit"
-                enabled: root.previewingFile || SpectacleCore.currentSession !== null
+                enabled: root.editorActive || SpectacleCore.viewerSubjectAvailable
                 onClicked: {
                     if (root.previewingFile)
                         SpectacleCore.openSelectedHistory();
