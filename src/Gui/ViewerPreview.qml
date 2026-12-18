@@ -17,10 +17,8 @@ Item {
     id: root
 
     readonly property bool historySubject: SpectacleCore.viewerSubjectIsHistory
-    // Each provider image reloads on its own counter: a tab edit must not reread a history
-    // file, and a file replaced on disk must not rerender the tab.
+    // The tab provider renders on request, so every tab change or edit needs a new source.
     property int tabGeneration: 0
-    property int historyGeneration: 0
     // What the view shows; zoom and scroll reset only when this changes.
     property string subjectKey: ""
     readonly property Image image: historySubject ? historyImage : tabImage
@@ -66,13 +64,11 @@ Item {
 
     function subjectChanged() {
         const key = currentKey();
-        contextWindow.watchSubjectFile(historySubject ? SpectacleCore.viewerSubjectUrl : "");
         if (key === subjectKey)
             return;
         subjectKey = key;
         lastSize = Qt.size(0, 0);
         ++tabGeneration;
-        ++historyGeneration;
         zoom = 0;
         flickable.contentX = 0;
         flickable.contentY = 0;
@@ -93,27 +89,6 @@ Item {
 
         function onRevisionChanged() {
             ++root.tabGeneration;
-        }
-    }
-
-    Connections {
-        target: contextWindow
-
-        function onSubjectFileChanged() {
-            ++root.historyGeneration;
-        }
-    }
-
-    Connections {
-        target: SpectacleCore.history
-
-        // A file that vanished and came back under the same name keeps its subject, but
-        // its watch was dropped while it was missing; rearm it and reread the file.
-        function onDataChanged() {
-            if (!root.historySubject)
-                return;
-            contextWindow.watchSubjectFile(SpectacleCore.viewerSubjectUrl);
-            ++root.historyGeneration;
         }
     }
 
@@ -162,11 +137,11 @@ Item {
 
                 anchors.fill: parent
                 visible: root.historySubject
-                // Through the exact-file provider: plain file loading may show an "@2x" sibling.
-                source: root.historySubject
-                    ? "image://historyfile/" + root.historyGeneration + "/" + encodeURIComponent(SpectacleCore.viewerSubjectUrl.toString())
-                    : ""
-                asynchronous: true
+                // The core decodes exactly the named file off the GUI thread and hands out each
+                // decoded revision under a new URL; Copy, Save and drag use the same revision.
+                // Empty while loading. Its provider serves the stored image only synchronously.
+                source: root.historySubject ? SpectacleCore.historyPreviewSource : ""
+                asynchronous: false
                 cache: false
                 smooth: true
                 mipmap: true
@@ -180,7 +155,10 @@ Item {
             acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
             onWheel: (event) => {
                 if (event.modifiers & Qt.ControlModifier) {
-                    root.zoomToPercent(root.currentZoom * Math.pow(1.1, event.angleDelta.y / 120), Qt.point(event.x, event.y));
+                    // A notch zooms 10 %; a touchpad zooms in proportion to its scroll distance.
+                    const scrollStep = Math.max(1, Application.styleHints.wheelScrollLines) * Kirigami.Units.gridUnit;
+                    const steps = event.pixelDelta.y ? event.pixelDelta.y / scrollStep : event.angleDelta.y / 120;
+                    root.zoomToPercent(root.currentZoom * Math.pow(1.1, steps), Qt.point(event.x, event.y));
                     return;
                 }
                 // Down steps to the older image, up to the newer one.
@@ -226,7 +204,11 @@ Item {
     Kirigami.PlaceholderMessage {
         anchors.centerIn: parent
         width: Math.max(0, parent.width - Kirigami.Units.largeSpacing * 4)
+        // A history file the core could not decode has no preview source; one still loading
+        // keeps the previous picture's layout and shows nothing here.
         visible: root.image.status === Image.Error
+            || (root.historySubject && !SpectacleCore.historyPreviewLoading && !SpectacleCore.viewerSubjectAvailable
+                && SpectacleCore.historyPreviewSource.toString() === "")
         icon.name: "image-missing"
         text: i18nc("@info", "This image could not be opened")
         explanation: SpectacleCore.viewerSubjectUrl.toString() === "" ? "" : decodeURIComponent(SpectacleCore.viewerSubjectUrl.toString().replace(/^file:\/\//, ""))

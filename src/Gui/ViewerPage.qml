@@ -35,13 +35,14 @@ EmptyPage {
     // The panels keep the last document while they are torn down, so closing the last tab
     // never hands them a null document mid-teardown.
     property var panelDocument: null
-    // What Copy, Save, Export, Hooks and OCR act on: the previewed history file in viewer
-    // mode, otherwise the active tab.
-    readonly property bool subjectAvailable: !SpectacleCore.videoMode
+    // What the viewer shows: the previewed history file in viewer mode, otherwise the active tab.
+    readonly property bool hasSubject: !SpectacleCore.videoMode
         && (SpectacleCore.viewerSubjectIsHistory || SpectacleCore.currentSession !== null)
+    // Copy, Save, Export, Hooks and OCR act on the subject only once its pixels are loaded.
+    readonly property bool subjectAvailable: !SpectacleCore.videoMode && SpectacleCore.viewerSubjectAvailable
     // The plain arrows step through the history while the viewer shows an image. Text
     // fields that have focus and open menus keep their arrows.
-    readonly property bool arrowsStepHistory: !root.editorActive && root.subjectAvailable
+    readonly property bool arrowsStepHistory: !root.editorActive && root.hasSubject
         && !historyPanel.menuOpen && !appMenu.visible
 
     // Used in ViewerWindow::setMode()
@@ -57,10 +58,8 @@ EmptyPage {
     }
 
     function requestClose(session) {
-        // A transform is a preview until committed, so it can be the only unsaved edit.
-        if (session.document.transformActive)
-            session.document.commitSelectionTransform();
-        // The core asks about unsaved work and closes the tab.
+        // The core asks about unsaved work, including a transform still in progress, and
+        // closes the tab; Cancel leaves that transform live.
         SpectacleCore.requestCloseSession(session.sessionId);
     }
 
@@ -187,6 +186,11 @@ EmptyPage {
         target: root.Window.window
         function onActiveFocusItemChanged() {
             const item = root.Window.window?.activeFocusItem;
+            // Don't move a button or selected message text under the pointer.
+            // Raw TextEdits inside selectable labels have no focusReason.
+            if (!item || item.focusReason === Qt.MouseFocusReason
+                    || (item.focusReason === undefined && !item.activeFocusOnTab))
+                return;
             let region = item?.parent;
             while (region && region !== railFlickable && region !== rightColumn && region !== inlineMessageList)
                 region = region.parent;
@@ -564,14 +568,15 @@ EmptyPage {
     Item {
         id: rail
 
-        // Reserve an icon-only tool button and the pane padding even before the first
-        // document exists. The rail loader needs a document; history sizing must not.
+        // Budget for a full icon button and scrollbar before any document exists,
+        // so loading the rail or scrolling it cannot reflow the history grid.
         readonly property real fullWidth: newTabButton.implicitWidth + railPane.leftPadding + railPane.rightPadding
+            + railScrollBar.implicitWidth
 
         anchors.left: parent.left
         anchors.top: tabRow.bottom
         anchors.bottom: inlineMessageList.top
-        width: fullWidth * root.editReveal
+        width: railPane.width * root.editReveal
         visible: width > 0
         enabled: root.editorActive
         clip: true
@@ -582,26 +587,32 @@ EmptyPage {
             anchors.right: parent.right
             anchors.top: parent.top
             anchors.bottom: parent.bottom
-            width: rail.fullWidth
+            width: Math.max(newTabButton.implicitWidth, railLoader.implicitWidth) + leftPadding + rightPadding
+                + (railFlickable.interactive ? railScrollBar.implicitWidth : 0)
             padding: Kirigami.Units.smallSpacing
 
             // Short windows scroll the rail instead of cutting off its last tools.
             contentItem: Flickable {
                 id: railFlickable
 
-                contentWidth: width
+                contentWidth: width - (interactive ? railScrollBar.implicitWidth : 0)
                 contentHeight: railLoader.implicitHeight
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
                 interactive: contentHeight > height
 
                 QQC.ScrollBar.vertical: QQC.ScrollBar {
+                    id: railScrollBar
+                    interactive: true
                     policy: railFlickable.interactive ? QQC.ScrollBar.AsNeeded : QQC.ScrollBar.AlwaysOff
                 }
 
                 Loader {
                     id: railLoader
                     anchors.horizontalCenter: parent.horizontalCenter
+                    // The tool grid offsets its tooltips by its parent's padding.
+                    readonly property real leftPadding: railPane.leftPadding
+                    readonly property real rightPadding: railPane.rightPadding + (railFlickable.interactive ? railScrollBar.implicitWidth : 0)
 
                     active: SpectacleCore.annotationDocument !== null && root.editReveal > 0
 
@@ -901,9 +912,10 @@ EmptyPage {
         acceptedButtons: Qt.NoButton
         flickableDirection: Flickable.VerticalFlick
         interactive: contentHeight > height
-        onContentHeightChanged: {
-            if (contentY > contentHeight - height)
-                contentY = Math.max(0, contentHeight - height);
+        readonly property real maximumContentY: Math.max(0, contentHeight - height)
+        onMaximumContentYChanged: {
+            if (contentY > maximumContentY)
+                contentY = maximumContentY;
         }
 
         QQC.ScrollBar.vertical: QQC.ScrollBar {
@@ -1012,7 +1024,7 @@ EmptyPage {
         // Viewer mode never shows the editor: its read-only preview holds only the image.
         sourceComponent: SpectacleCore.videoMode ? recordingViewComponent
             : root.editorActive ? screenshotViewComponent
-            : root.subjectAvailable ? previewComponent
+            : root.hasSubject ? previewComponent
             : emptyComponent
 
         Component {
@@ -1266,7 +1278,7 @@ EmptyPage {
                         enabled: root.subjectAvailable
                         icon.name: "document-share"
                         text: i18nc("@action", "Export")
-                        onTriggered: ExportMenu.popup(actionBar)
+                        onTriggered: source => ExportMenu.popup(source instanceof QQC.ToolButton ? source : actionBar)
                     },
                     Kirigami.Action {
                         // Always on the bar, even with no hooks: its menu also opens the hook settings.
@@ -1275,10 +1287,7 @@ EmptyPage {
                         text: i18nc("@action", "Hooks")
                         onTriggered: (source) => HooksMenu.popup(source && source.mapToGlobal ? source : actionBar)
                     },
-                    OcrAction {
-                        // The action's own conditions, plus an image to read.
-                        enabled: root.subjectAvailable && SpectacleCore.ocrAvailable && SpectacleCore.ocrStatus !== 1
-                    }
+                    OcrAction { imageAvailable: root.subjectAvailable }
                 ]
             }
 
@@ -1302,11 +1311,8 @@ EmptyPage {
                 enabled: root.editorActive || root.subjectAvailable
                 onClicked: {
                     if (root.editorActive) {
-                        // Viewer mode cannot commit or cancel, so a transform in progress is
-                        // kept as the user sees it.
-                        const document = SpectacleCore.annotationDocument;
-                        if (document.transformActive)
-                            document.commitSelectionTransform();
+                        // A transform in progress stays live; Save commits it, and the
+                        // editor can still commit or cancel it on return.
                         SpectacleCore.historyVisible = true;
                     } else if (SpectacleCore.viewerSubjectIsHistory) {
                         // A previewed library file opens as a tab, or activates the tab that has it.

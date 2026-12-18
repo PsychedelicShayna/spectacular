@@ -24,9 +24,9 @@ EmptyPage {
     readonly property real minZoom: Math.min(fitZoom * 0.1, 0.1)
     readonly property real maxZoom: Math.max(minZoom, 8)
     readonly property real currentZoom: annotationEditor.scale
-    // Starts true: the Flickable settles its margins before the first restore, and that
-    // initial position must not overwrite the one the session remembers.
-    property bool restoringViewState: true
+    // Construction can change the flickable's margins before restoreViewState()
+    // runs. Those offsets must not overwrite the tab's saved pan position.
+    property var restoredSession: null
     property bool viewStateRestorePending: false
     // Viewer mode is read-only: it keeps zoom and pan but takes no edits.
     readonly property bool editable: !SpectacleCore.historyVisible
@@ -47,12 +47,13 @@ EmptyPage {
             return ;
         }
         viewStateRestorePending = false;
-        restoringViewState = true;
+        restoredSession = null;
         annotationEditor.scale = session.zoom > 0 ? Math.max(root.minZoom, Math.min(session.zoom, root.maxZoom)) : Qt.binding(() => root.fitZoom);
         flickable.contentX = session.viewportPosition.x;
         flickable.contentY = session.viewportPosition.y;
         Qt.callLater(() => {
-            return restoringViewState = false;
+            if (session === SpectacleCore.currentSession)
+                restoredSession = session;
         });
     }
 
@@ -146,6 +147,7 @@ EmptyPage {
 
     Connections {
         function onCurrentSessionChanged() {
+            root.restoredSession = null;
             Qt.callLater(root.restoreViewState);
         }
 
@@ -169,13 +171,13 @@ EmptyPage {
         // content excludes the Flickable's margins, so panning into them showed the bare
         // page underneath and the canvas appeared to sit in two different voids.
         onContentXChanged: {
-            if (!root.restoringViewState && SpectacleCore.currentSession)
-                SpectacleCore.currentSession.viewportPosition = Qt.point(contentX, contentY);
+            if (root.restoredSession && root.restoredSession === SpectacleCore.currentSession)
+                root.restoredSession.viewportPosition = Qt.point(contentX, contentY);
 
         }
         onContentYChanged: {
-            if (!root.restoringViewState && SpectacleCore.currentSession)
-                SpectacleCore.currentSession.viewportPosition = Qt.point(contentX, contentY);
+            if (root.restoredSession && root.restoredSession === SpectacleCore.currentSession)
+                root.restoredSession.viewportPosition = Qt.point(contentX, contentY);
 
         }
 

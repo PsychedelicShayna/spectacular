@@ -41,6 +41,12 @@ A save that is cancelled or fails keeps every tab open. Running
 any tab, and the first time the window opens it appears on the screen where the
 capture was taken.
 
+Returning to the viewer keeps the active tab on screen until you choose a
+history thumbnail. Copy, Save As and Extract Text use the preview you see.
+
+If you close a tab during a transform, **Cancel** leaves the handles active.
+Press Escape to undo the preview, or choose **Save** to keep it.
+
 ## Get help
 You can get help in :
 * Forum: https://discuss.kde.org/tag/spectacle

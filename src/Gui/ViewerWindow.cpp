@@ -79,25 +79,6 @@ QImage readExactFile(const QString &path, QString *error = nullptr)
     return image;
 }
 
-class HistoryFileProvider final : public QQuickImageProvider
-{
-public:
-    HistoryFileProvider()
-        : QQuickImageProvider(QQuickImageProvider::Image, QQmlImageProviderBase::ForceAsynchronousImageLoading)
-    {
-    }
-
-    // The id is "<generation>/<percent-encoded file URL>".
-    QImage requestImage(const QString &id, QSize *size, const QSize &) override
-    {
-        const QUrl url(QUrl::fromPercentEncoding(id.section(u'/', 1, -1).toUtf8()));
-        const QImage image = readExactFile(url.toLocalFile());
-        if (size) {
-            *size = image.size();
-        }
-        return image;
-    }
-};
 }
 
 ViewerWindow *ViewerWindow::s_viewerWindowInstance = nullptr;
@@ -108,15 +89,13 @@ ViewerWindow::ViewerWindow(Mode mode, QQmlEngine *engine, QWindow *parent)
 {
     s_viewerWindowInstance = this;
 
-    connect(&m_subjectWatcher, &QFileSystemWatcher::fileChanged, this, &ViewerWindow::onSubjectFileChanged);
-
     // Set up shortcuts. We won't need to access these again and the memory will be managed by Qt.
     // Image exports need an image to act on: an empty viewer, or one showing a recording, ignores
     // them instead of acting on a tab that is not on screen. Save As also saves a recording.
     const auto whenImage = [this](void (ViewerWindow::*action)(), bool videoToo) {
         return [this, action, videoToo] {
             auto core = SpectacleCore::instance();
-            if (core->videoMode() ? videoToo : core->hasExportSubject()) {
+            if (core->videoMode() ? videoToo : core->viewerSubjectAvailable()) {
                 (this->*action)();
             }
         };
@@ -134,10 +113,6 @@ ViewerWindow::ViewerWindow(Mode mode, QQmlEngine *engine, QWindow *parent)
     new QShortcut(QKeySequence::Close, this, this, [] {
         auto core = SpectacleCore::instance();
         if (auto session = core->currentSession(); session && !core->videoMode()) {
-            // A transform is a preview until committed, so it can be the only unsaved edit.
-            if (auto document = session->document(); document && document->transformActive()) {
-                document->commitSelectionTransform();
-            }
             core->requestCloseSession(session->sessionId());
         }
     });
@@ -230,7 +205,6 @@ void ViewerWindow::setMode(ViewerWindow::Mode mode)
     } else if (mode == Viewer) {
         if (!engine()->imageProvider(u"tabpreview"_s)) {
             engine()->addImageProvider(u"tabpreview"_s, new TabPreviewProvider);
-            engine()->addImageProvider(u"historyfile"_s, new HistoryFileProvider);
         }
         setBackgroundColorRole(QPalette::Base);
         QVariantMap initialProperties = {// Set the parent in initialProperties to avoid having
@@ -288,27 +262,23 @@ void ViewerWindow::startDrag()
         return;
     }
 
-    // A previewed history file is the subject itself.
-    if (core->historyVisible() && core->viewerSubjectIsHistory()) {
-        dragFile(core->viewerSubjectUrl(), DragKind::Image, true);
-        return;
-    }
-
+    // The subject as shown: the active tab's composition, or the decoded revision of the
+    // previewed history file, which may differ from the file if it changed on disk since.
     const auto target = core->exportTarget();
     if (target.image.isNull()) {
         return;
     }
-    // A clean tab's own file is handed over only while it still holds exactly the pixels
+    // The subject's own file is handed over only while it still holds exactly the pixels
     // shown; it may have been replaced on disk or saved lossily. Otherwise, and always
     // from the editor, the composition is staged as a PNG that lives as long as the drag.
     const QImage shown = ExportManager::exportedImage(target.image);
     if (core->historyVisible() && !target.dirty && fileHoldsPixels(target.saveUrl, shown)) {
-        dragFile(target.saveUrl, DragKind::Image, true);
+        dragFile(target.saveUrl, DragKind::Image, true, shown);
         return;
     }
     const auto lease = ExportManager::instance()->tempLease(target);
     if (lease) {
-        dragFile(QUrl::fromLocalFile(lease->fileName()), DragKind::Image, true);
+        dragFile(QUrl::fromLocalFile(lease->fileName()), DragKind::Image, true, shown);
     }
 }
 
@@ -332,18 +302,18 @@ bool ViewerWindow::fileHoldsPixels(const QUrl &url, const QImage &pixels)
     return file.convertToFormat(QImage::Format_ARGB32_Premultiplied) == pixels.convertToFormat(QImage::Format_ARGB32_Premultiplied);
 }
 
-void ViewerWindow::dragFile(const QUrl &url, DragKind kind, bool shownImage)
+void ViewerWindow::dragFile(const QUrl &url, DragKind kind, bool shownImage, const QImage &pixels)
 {
     if (!url.isValid()) {
         return;
     }
 
-    // Pixels come from the file being handed over, which the export already scaled and
-    // stripped of capture metadata, so both representations are the same image. A
+    // The image data is the pixels the file holds: a caller that already compared or wrote
+    // them passes them in; otherwise they are read from the file being handed over. A
     // recording may live at a remote URL; it is handed over without being read.
     const bool video = kind == DragKind::Video;
-    QImage image;
-    if (!video) {
+    QImage image = pixels;
+    if (!video && image.isNull()) {
         if (!url.isLocalFile()) {
             return;
         }
@@ -380,26 +350,6 @@ void ViewerWindow::dragFile(const QUrl &url, DragKind kind, bool shownImage)
         dragHandler->setPixmap(QPixmap::fromImage(preview));
     }
     dragHandler->exec(Qt::CopyAction);
-}
-
-void ViewerWindow::watchSubjectFile(const QUrl &url)
-{
-    const QString path = url.isLocalFile() ? url.toLocalFile() : QString();
-    if (const auto watched = m_subjectWatcher.files(); !watched.isEmpty() && (watched.size() != 1 || watched.first() != path)) {
-        m_subjectWatcher.removePaths(watched);
-    }
-    if (!path.isEmpty() && m_subjectWatcher.files().isEmpty()) {
-        m_subjectWatcher.addPath(path);
-    }
-}
-
-void ViewerWindow::onSubjectFileChanged(const QString &path)
-{
-    // Replacing a file by renaming another over it drops the watch; keep watching the name.
-    if (!m_subjectWatcher.files().contains(path) && QFileInfo::exists(path)) {
-        m_subjectWatcher.addPath(path);
-    }
-    Q_EMIT subjectFileChanged();
 }
 
 QVariantList ViewerWindow::historyHooks() const

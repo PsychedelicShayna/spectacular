@@ -53,8 +53,9 @@ void HooksMenu::rebuildHooks()
 {
     clear();
 
+    // Hooks run on an image: the overlay's region, or a viewer subject whose pixels are loaded.
     auto core = SpectacleCore::instance();
-    const bool hasSubject = !core->videoMode() && (qobject_cast<CaptureWindow *>(getWidgetTransientParent(this)) || core->hasExportSubject());
+    const bool hasSubject = !core->videoMode() && (qobject_cast<CaptureWindow *>(getWidgetTransientParent(this)) || core->viewerSubjectAvailable());
     const auto hooks = ExportHookStore::enabledHooks();
     for (const auto &hook : hooks) {
         auto action = addAction(QIcon::fromTheme(hook.iconName.isEmpty() ? u"system-run"_s : hook.iconName), hook.name);
@@ -64,7 +65,7 @@ void HooksMenu::rebuildHooks()
             std::optional<ExportManager::ExportTarget> target;
             if (qobject_cast<CaptureWindow *>(getWidgetTransientParent(this))) {
                 target = core->acceptOverlayForExport();
-            } else if (core->hasExportSubject()) {
+            } else if (core->viewerSubjectAvailable()) {
                 target = core->exportTarget();
             }
             if (!target || target->image.isNull()) {

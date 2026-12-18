@@ -3,6 +3,7 @@
  */
 
 import QtQuick
+import QtQml
 import QtQuick.Controls as QQC
 import org.kde.kirigami as Kirigami
 import io.github.psychedelicshayna.spectacular
@@ -15,8 +16,6 @@ ListView {
     interactive: contentHeight > height
     boundsBehavior: Flickable.StopAtBounds
     clip: true
-    // Not `height > 0`: a message's implicit height is 0 while its list is hidden, so the
-    // list would never grow tall enough to become visible.
     visible: count > 0
     height: implicitHeight
     implicitHeight: Math.min(maximumHeight, Math.max(0, contentHeight))
@@ -26,6 +25,22 @@ ListView {
         interactive: true
         palette.mid: Kirigami.Theme.disabledTextColor
         policy: root.interactive ? QQC.ScrollBar.AlwaysOn : QQC.ScrollBar.AlwaysOff
+    }
+
+    // ListView recycles offscreen rows. Expiration belongs to the message,
+    // not to the visual delegate that happens to be displaying it.
+    Instantiator {
+        model: InlineMessageModel
+        delegate: Timer {
+            required property int index
+            required property int type
+            running: type === InlineMessageModel.Copied || type === InlineMessageModel.Shared
+            interval: 10000
+            onTriggered: {
+                if (index >= 0)
+                    InlineMessageModel.pop(index);
+            }
+        }
     }
 
     // New feedback goes at the end of the model. Reveal its first line, not the
@@ -174,17 +189,6 @@ ListView {
                     }
                 ]
             }
-        }
-        Timer {
-            running: switch (delegate.model.type) {
-            case InlineMessageModel.Copied:
-            case InlineMessageModel.Shared:
-                return true
-            default:
-                return false
-            }
-            interval: 10000
-            onTriggered: delegate.close()
         }
     }
 }
