@@ -962,7 +962,8 @@ void SpectacleCore::setHistoryVisible(bool visible)
 }
 ExportManager::ExportTarget SpectacleCore::exportTarget()
 {
-    if (m_historyVisible) {
+    // An empty history still has a viewer subject when a tab is open.
+    if (m_historyVisible && history()->currentIndex() >= 0) {
         const auto record = history()->recordAt(history()->currentIndex());
         if (!record || !QFileInfo::exists(record->url.toLocalFile())) {
             return {};

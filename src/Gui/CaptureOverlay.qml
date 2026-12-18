@@ -562,17 +562,18 @@ MouseArea {
                 ToolButton {
                     display: TtToolButton.IconOnly
                     visible: action.enabled
-                    action: SaveAction {}
+                    // The pending capture, not a history selection behind it, is the subject.
+                    action: SaveAction { enabled: !SpectacleCore.videoMode }
                 }
                 ToolButton {
                     display: TtToolButton.IconOnly
                     visible: action.enabled
-                    action: SaveAsAction {}
+                    action: SaveAsAction { enabled: !SpectacleCore.videoMode }
                 }
                 ToolButton {
                     display: TtToolButton.IconOnly
                     visible: action.enabled
-                    action: CopyImageAction {}
+                    action: CopyImageAction { enabled: !SpectacleCore.videoMode }
                 }
                  
                 ToolButton {
@@ -601,15 +602,15 @@ MouseArea {
                 }
                 ToolButton {
                     visible: action.enabled
-                    action: SaveAction {}
+                    action: SaveAction { enabled: !SpectacleCore.videoMode }
                 }
                 ToolButton {
                     visible: action.enabled
-                    action: SaveAsAction {}
+                    action: SaveAsAction { enabled: !SpectacleCore.videoMode }
                 }
                 ToolButton {
                     visible: action.enabled
-                    action: CopyImageAction {}
+                    action: CopyImageAction { enabled: !SpectacleCore.videoMode }
                 }
                  
                 ToolButton {
@@ -680,7 +681,7 @@ MouseArea {
                     id: annotationsContents
                     spacing: parent.spacing
                     displayMode: QQC.AbstractButton.IconOnly
-                    focusPolicy: Qt.NoFocus
+                    buttonFocusPolicy: Qt.NoFocus
                     isFullscreenCapture: true
                 }
 
@@ -833,7 +834,7 @@ MouseArea {
                         contentItem: AnnotationOptionsToolBarContents {
                             spacing: parent.spacing
                             displayMode: QQC.AbstractButton.IconOnly
-                            focusPolicy: Qt.NoFocus
+                            buttonFocusPolicy: Qt.NoFocus
                         }
                         topLeftRadius: ((annotationsToolBar.valignment & Qt.AlignBottom) || SelectionEditor.selection.empty) && otbLoader.x >= 0 ? 0 : radius
                         topRightRadius: ((annotationsToolBar.valignment & Qt.AlignBottom) || SelectionEditor.selection.empty) && otbLoader.x + width <= annotationsToolBar.width ? 0 : radius
