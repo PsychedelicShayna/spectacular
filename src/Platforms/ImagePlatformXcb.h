@@ -49,7 +49,6 @@ private:
     xcb_window_t getWindowUnderCursor();
     static xcb_window_t getTransientWindowParent(xcb_window_t childWindow, QRect &windowRectOut, bool includeDecorations);
     FrozenCaptureState snapshotCaptureState(bool includeDecorations);
-    static QList<xcb_keycode_t> escapeKeycodes();
     void releaseOnClickGrab();
 
     /* ----------------------- Image Processing Utilities ----------------------- */
@@ -84,6 +83,4 @@ private:
     FrozenCaptureState m_frozenCaptureState;
     quint64 m_onClickGeneration = 0;
     bool m_onClickGrabbed = false;
-    QList<xcb_keycode_t> m_escapeKeycodes;
-    bool m_filterInstalled = false;
 };

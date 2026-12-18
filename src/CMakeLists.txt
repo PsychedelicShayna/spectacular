@@ -64,6 +64,7 @@ target_sources(spectacular PRIVATE
     PlasmaVersion.cpp
     Platforms/ImagePlatform.cpp
     Platforms/ImagePlatformKWin.cpp
+    Platforms/KWinImage.cpp
     Platforms/PlatformLoader.cpp
     Platforms/PlatformNull.cpp
     Platforms/screencasting.cpp

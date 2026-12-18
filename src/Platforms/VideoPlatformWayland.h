@@ -50,7 +50,9 @@ private:
     ScreencastingStream *m_activeStream = nullptr;
     quint64 m_streamGeneration = 0;
     bool m_selectionPending = false;
-    bool m_producerStarted = false;
+    // PipeWire still reports Idle while its producer thread is starting.
+    enum class ProducerState { Inactive, Starting, Started };
+    ProducerState m_producerState = ProducerState::Inactive;
     // Set once the user stops; the stream may then close while the recorder finishes writing.
     bool m_stopRequested = false;
     std::unique_ptr<PipeWireRecord> m_recorder;

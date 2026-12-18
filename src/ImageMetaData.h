@@ -79,6 +79,12 @@ inline static QPointF logicalXY(const QImage &image)
     return {image.text(Keys::logicalX).toDouble(), image.text(Keys::logicalY).toDouble()};
 }
 
+// Screen and selection geometry is global; the captured document starts at its logical origin.
+inline QRectF documentRect(const QRectF &globalRect, const QPointF &origin)
+{
+    return globalRect.translated(-origin);
+}
+
 using SubGeometryPropertyMap = QMap<quint8, double>;
 using SubGeometryList = QList<SubGeometryPropertyMap>;
 

@@ -118,12 +118,16 @@ SpectacleCore::SpectacleCore(QObject *parent)
             SpectacleWindow::setTitleForAll(SpectacleWindow::Timer);
         }
     };
-    auto onFinished = [this]() {
+    // Both the countdown and the hide delay dispatch through a single cancellable timer.
+    m_grabTimer.setSingleShot(true);
+    connect(&m_grabTimer, &QTimer::timeout, this, [this] {
         m_imagePlatform->doGrab(ImagePlatform::ShutterMode::Immediate, m_lastGrabMode, m_lastIncludePointer, m_lastIncludeDecorations, m_lastIncludeShadow);
-    };
-    QObject::connect(delayAnimation, &QVariantAnimation::stateChanged, this, onStateChanged, Qt::QueuedConnection);
-    QObject::connect(delayAnimation, &QVariantAnimation::valueChanged, this, onValueChanged, Qt::QueuedConnection);
-    QObject::connect(delayAnimation, &QVariantAnimation::finished, this, onFinished, Qt::QueuedConnection);
+    });
+    connect(delayAnimation, &QVariantAnimation::stateChanged, this, onStateChanged);
+    connect(delayAnimation, &QVariantAnimation::valueChanged, this, onValueChanged);
+    connect(delayAnimation, &QVariantAnimation::finished, this, [this] {
+        m_grabTimer.start(0);
+    });
 
     m_imagePlatform = loadImagePlatform();
     m_videoPlatform = loadVideoPlatform();
@@ -183,7 +187,7 @@ SpectacleCore::SpectacleCore(QObject *parent)
                 deleteCaptureWindows();
                 // Overlay selections are global logical coordinates; the image starts at
                 // the captured desktop's top left, which can be left of or above (0, 0).
-                m_pendingDocument->cropCanvas(rect.translated(-m_pendingOrigin));
+                m_pendingDocument->cropCanvas(ImageMetaData::documentRect(rect, m_pendingOrigin));
                 auto document = std::move(m_pendingDocument);
                 const auto timestamp = QDateTime::currentDateTime();
                 const auto historyId = addCaptureToHistory(document->renderToImage(), i18nc("@title:history", "Capture"), timestamp);
@@ -802,10 +806,17 @@ SpectacleCore::SpectacleCore(QObject *parent)
     connect(qApp, &QApplication::screenRemoved, this, [this](QScreen *screen) {
         // It's dangerous to erase from within a for loop, so we use std::find_if
         auto hasScreen = [screen](const CaptureWindow::UniquePointer &window) {
-            return window->screen() == screen;
+            return window->screenToFollow() == screen;
         };
         auto it = std::find_if(m_captureWindows.begin(), m_captureWindows.end(), hasScreen);
         if (it != m_captureWindows.end()) {
+            // Only individual monitor removal needs a successor, never whole-capture teardown.
+            if ((*it)->isInteractive() && m_captureWindows.size() > 1) {
+                auto &survivor = it == m_captureWindows.begin() ? m_captureWindows.back() : m_captureWindows.front();
+                // A question on the departing screen must not prevent the survivor taking focus.
+                (*it)->holdInteraction(false);
+                survivor->claimInteraction();
+            }
             m_captureWindows.erase(it);
         }
     });
@@ -1655,6 +1666,8 @@ void SpectacleCore::takeNewScreenshot(ImagePlatform::GrabMode grabMode, int time
     }
 
     m_delayAnimation->stop();
+    m_grabTimer.stop();
+    m_imagePlatform->cancelGrab();
 
     m_lastGrabMode = grabMode;
     m_lastIncludePointer = includePointer;
@@ -1693,9 +1706,7 @@ void SpectacleCore::takeNewScreenshot(ImagePlatform::GrabMode grabMode, int time
         if (Settings::hideWindowDuringCapture()) {
             SpectacleWindow::setVisibilityForAll(QWindow::Hidden);
         }
-        QTimer::singleShot(timeout, this, [this]() {
-            m_imagePlatform->doGrab(ImagePlatform::ShutterMode::Immediate, m_lastGrabMode, m_lastIncludePointer, m_lastIncludeDecorations, m_lastIncludeShadow);
-        });
+        m_grabTimer.start(timeout);
         return;
     }
 
@@ -1720,14 +1731,15 @@ void SpectacleCore::takeNewScreenshot(int captureMode, int timeout, bool include
 
 void SpectacleCore::cancelScreenshot()
 {
+    const int currentTime = m_delayAnimation->currentTime();
+    m_delayAnimation->stop();
+    m_grabTimer.stop();
     m_imagePlatform->cancelGrab();
     if (m_startMode != StartMode::Gui || !m_returnToViewer) {
         Q_EMIT allDone();
         return;
     }
 
-    int currentTime = m_delayAnimation->currentTime();
-    m_delayAnimation->stop();
     if (currentTime > 0) {
         SpectacleWindow::setTitleForAll(SpectacleWindow::Previous);
         if (auto viewer = ViewerWindow::instance()) {
@@ -2018,7 +2030,7 @@ void SpectacleCore::initCaptureWindows(CaptureWindow::Mode mode)
         const auto screenRect = Geometry::mapFromPlatformRect(screen->geometry(), screen->devicePixelRatio());
         // Don't show windows for screens that don't have an image.
         auto document = annotationDocument();
-        if (!m_videoMode && document && !document->canvasRect().isEmpty() && !screenRect.translated(-origin).intersects(document->canvasRect())) {
+        if (!m_videoMode && document && !document->canvasRect().isEmpty() && !ImageMetaData::documentRect(screenRect, origin).intersects(document->canvasRect())) {
             continue;
         }
         m_captureWindows.emplace_back(CaptureWindow::makeUnique(mode, screen, engine, origin));

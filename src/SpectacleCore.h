@@ -11,6 +11,7 @@
 #include <QPointer>
 #include <QQmlEngine>
 #include <QQuickItem>
+#include <QTimer>
 #include <QVariantAnimation>
 
 #include "CaptureModeModel.h"
@@ -222,6 +223,7 @@ private:
     std::unique_ptr<QQmlEngine> m_engine;
     std::unique_ptr<QTimer> m_annotationSyncTimer;
     std::unique_ptr<QVariantAnimation> m_delayAnimation;
+    QTimer m_grabTimer;
     std::unique_ptr<QEventLoopLocker> m_eventLoopLocker;
 
     // Use ViewerWindow::instance() to get the viewer window.
