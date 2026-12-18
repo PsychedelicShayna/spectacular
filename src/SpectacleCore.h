@@ -224,6 +224,7 @@ private:
     std::unique_ptr<QTimer> m_annotationSyncTimer;
     std::unique_ptr<QVariantAnimation> m_delayAnimation;
     QTimer m_grabTimer;
+    quint64 m_captureGeneration = 0;
     std::unique_ptr<QEventLoopLocker> m_eventLoopLocker;
 
     // Use ViewerWindow::instance() to get the viewer window.
