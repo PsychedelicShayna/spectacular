@@ -92,6 +92,8 @@ public:
     void setZoom(qreal zoom);
     void setViewportPosition(const QPointF &position);
     void markClean(quint64 revision);
+    /// Returns false if a placement or edited transform could not be recorded.
+    bool commitTransformForSave();
     void setCaptureMetadata(const CaptureMetadata &metadata);
     /// The composed image to save, copy or share, carrying its capture metadata.
     QImage renderImage() const;
@@ -118,6 +120,7 @@ private:
     QDateTime m_timestamp;
     quint64 m_revision = 0;
     bool m_baseDirty = false;
+    bool m_transformEdited = false;
     qreal m_zoom = 0;
     QPointF m_viewportPosition;
     CaptureMetadata m_captureMetadata;

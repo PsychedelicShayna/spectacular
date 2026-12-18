@@ -239,7 +239,13 @@ void SpectacleWindow::setSource(const QUrl &source, const QVariantMap &initialPr
 void SpectacleWindow::save()
 {
     auto core = SpectacleCore::instance();
-    ExportManager::instance()->exportImage(core->exportTarget(), ExportManager::Save | ExportManager::UserAction, core->outputUrl());
+    if (core->videoMode() || (core->historyVisible() && core->viewerSubjectIsHistory())) {
+        return;
+    }
+    const auto target = core->exportTarget(ExportManager::Save);
+    if (!target.image.isNull()) {
+        ExportManager::instance()->exportImage(target, ExportManager::Save | ExportManager::UserAction, target.saveUrl);
+    }
 }
 
 void SpectacleWindow::saveAs()
@@ -249,7 +255,10 @@ void SpectacleWindow::saveAs()
         return;
     }
     auto core = SpectacleCore::instance();
-    ExportManager::instance()->exportImage(core->exportTarget(), ExportManager::SaveAs | ExportManager::UserAction);
+    const auto target = core->exportTarget(ExportManager::SaveAs);
+    if (!target.image.isNull()) {
+        ExportManager::instance()->exportImage(target, ExportManager::SaveAs | ExportManager::UserAction);
+    }
 }
 
 void SpectacleWindow::copyImage()

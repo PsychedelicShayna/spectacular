@@ -1182,7 +1182,22 @@ ExportManager::ExportTarget SpectacleCore::historyTarget(const HistoryRecord &re
     return target;
 }
 
-ExportManager::ExportTarget SpectacleCore::sessionTarget(DocumentSession *session)
+static bool needsClosePrompt(const DocumentSession *session)
+{
+    // An image being placed is also an active transform, not yet an undo entry.
+    return session->dirty() || session->document()->transformActive();
+}
+
+static bool commitTransformForSave(DocumentSession *session)
+{
+    if (!session->commitTransformForSave()) {
+        InlineMessageModel::instance()->push(InlineMessageModel::Error, i18nc("@info", "The transform could not be applied. The document was not saved."));
+        return false;
+    }
+    return true;
+}
+
+ExportManager::ExportTarget SpectacleCore::sessionTarget(DocumentSession *session, bool forClose)
 {
     if (!session) {
         return {};
@@ -1193,31 +1208,47 @@ ExportManager::ExportTarget SpectacleCore::sessionTarget(DocumentSession *sessio
     target.timestamp = session->timestamp();
     target.sessionId = sessionId;
     target.revision = session->revision();
-    target.destinationAllowed = [core = QPointer(this), sessionId](const QUrl &url) {
+    target.destinationAllowed = [core = QPointer(this), sessionId, forClose, revision = target.revision](const QUrl &url) {
         if (!core) {
             return false;
         }
         auto session = core->m_documents->sessionById(sessionId);
+        if (session && session->document()->transformActive()) {
+            // A newer preview can start while Save As is waiting for a destination.
+            InlineMessageModel::instance()->push(InlineMessageModel::Error, i18nc("@info", "Finish or cancel the transform before saving this document."));
+            return false;
+        }
+        if (forClose && session && session->revision() != revision) {
+            InlineMessageModel::instance()->push(InlineMessageModel::Error,
+                                                 i18nc("@info", "Nothing was closed because a document changed while it was being saved."));
+            return false;
+        }
         return session && core->saveDestinationAllowed(url, session);
     };
     target.saveUrl = session->saveUrl();
     target.suggestedSaveUrl = session->suggestedSaveUrl();
-    target.dirty = session->dirty();
-    // A dialog that finishes later writes the tab as it is then, or nothing once it is closed.
-    target.refresh = [core = QPointer(this), sessionId] {
-        auto session = core ? core->m_documents->sessionById(sessionId) : nullptr;
-        return session ? core->sessionTarget(session) : ExportManager::ExportTarget{};
-    };
+    target.dirty = needsClosePrompt(session);
+    // Ordinary Save As follows edits until the dialog finishes. A close decision authorizes
+    // only this snapshot, checked again above before any file can be overwritten.
+    if (!forClose) {
+        target.refresh = [core = QPointer(this), sessionId] {
+            auto session = core ? core->m_documents->sessionById(sessionId) : nullptr;
+            return session ? core->sessionTarget(session) : ExportManager::ExportTarget{};
+        };
+    }
     return target;
 }
 
-ExportManager::ExportTarget SpectacleCore::exportTarget()
+ExportManager::ExportTarget SpectacleCore::exportTarget(ExportManager::Actions actions)
 {
-    Q_EMIT pendingEditsFlushRequested();
     if (m_historyVisible) {
         if (const auto record = viewerHistoryRecord()) {
             return historyTarget(*record);
         }
+    }
+    Q_EMIT pendingEditsFlushRequested();
+    if (actions.testAnyFlags(ExportManager::AnySave) && m_currentSession && !commitTransformForSave(m_currentSession)) {
+        return {};
     }
     return sessionTarget(m_currentSession);
 }
@@ -1758,7 +1789,7 @@ void SpectacleCore::beginClose(const QList<quint64> &sessionIds, bool quit)
     for (const auto sessionId : sessionIds) {
         if (auto session = m_documents->sessionById(sessionId)) {
             request.sessionIds.append(sessionId);
-            if (session->dirty()) {
+            if (needsClosePrompt(session)) {
                 request.unsavedRevisions.insert(sessionId, session->revision());
             }
         }
@@ -1808,7 +1839,7 @@ void SpectacleCore::beginClose(const QList<quint64> &sessionIds, bool quit)
         if (request.quit) {
             for (int index = 0; index < m_documents->rowCount(); ++index) {
                 const auto session = m_documents->at(index);
-                if (session->dirty() && !request.unsavedRevisions.contains(session->sessionId())) {
+                if (needsClosePrompt(session) && !request.unsavedRevisions.contains(session->sessionId())) {
                     abandonClose(i18nc("@info", "Nothing was closed because a document changed while you were being asked."));
                     return;
                 }
@@ -1840,12 +1871,16 @@ void SpectacleCore::saveNextForClose()
             abandonClose(i18nc("@info", "Nothing was closed because a document changed while it was being saved."));
             return;
         }
-        auto target = sessionTarget(session);
+        if (!commitTransformForSave(session)) {
+            abandonClose();
+            return;
+        }
+        auto target = sessionTarget(session, true);
         // Saves run one after another; each reports back to this request alone.
-        target.completion = [this, sessionId](bool saved, const QUrl &) {
+        target.completion = [this, sessionId, revision = target.revision](bool saved, const QUrl &) {
             QMetaObject::invokeMethod(
                 this,
-                [this, sessionId, saved] {
+                [this, sessionId, revision, saved] {
                     if (!m_closeRequest) {
                         return;
                     }
@@ -1855,7 +1890,7 @@ void SpectacleCore::saveNextForClose()
                         return;
                     }
                     auto session = m_documents->sessionById(sessionId);
-                    if (!session || session->dirty()) {
+                    if (!session || session->revision() != revision || needsClosePrompt(session)) {
                         abandonClose(i18nc("@info", "Nothing was closed because a document changed while it was being saved."));
                         return;
                     }
@@ -1896,7 +1931,7 @@ void SpectacleCore::finishClose()
         }
         const auto agreed = request->unsavedRevisions.constFind(sessionId);
         const bool discardable = request->discard && agreed != request->unsavedRevisions.cend() && *agreed == session->revision();
-        if (session->dirty() && !discardable) {
+        if (needsClosePrompt(session) && !discardable) {
             abandonClose(i18nc("@info", "Nothing was closed because a document changed while it was being closed."));
             return;
         }
@@ -1907,16 +1942,30 @@ void SpectacleCore::finishClose()
         return;
     }
     for (auto session : std::as_const(sessions)) {
+        if (request->discard && session->document()->transformActive()) {
+            // Detaching the viewport would otherwise commit the discarded preview as a tab switch.
+            session->document()->cancelSelectionTransform();
+        }
         removeSession(session);
     }
     if (!request->quit) {
         return;
     }
-    // Every tab is saved or discarded: let the window close, and with it the application.
-    m_quitApproved = true;
-    m_worksetLocker.reset();
+    // The original close event is still being handled. A capture queued ahead of the retry
+    // can open a new tab in this same window; the previous approval never covers it.
     if (auto viewer = ViewerWindow::instance()) {
-        QMetaObject::invokeMethod(viewer, &QWindow::close, Qt::QueuedConnection);
+        QMetaObject::invokeMethod(
+            viewer,
+            [this, viewer] {
+                if (viewer == ViewerWindow::instance() && m_documents->rowCount() == 0 && !m_closeRequest) {
+                    m_quitApproved = true;
+                    m_worksetLocker.reset();
+                    viewer->close();
+                }
+            },
+            Qt::QueuedConnection);
+    } else {
+        m_worksetLocker.reset();
     }
 }
 
@@ -1941,16 +1990,6 @@ void SpectacleCore::setScreenCaptureUrl(const QString &filePath)
     } else {
         setScreenCaptureUrl(QUrl::fromUserInput(filePath));
     }
-}
-
-QUrl SpectacleCore::outputUrl() const
-{
-    if (m_historyVisible) {
-        if (const auto record = viewerHistoryRecord()) {
-            return record->url;
-        }
-    }
-    return m_currentSession ? m_currentSession->saveUrl() : QUrl();
 }
 
 int SpectacleCore::captureTimeRemaining() const
@@ -2423,13 +2462,17 @@ void SpectacleCore::requestAllDone()
 
 void SpectacleCore::quitAfterExport(quint64 exportedSession, quint64 exportedRevision)
 {
-    Q_EMIT pendingEditsFlushRequested();
+    // A completed export cannot answer a close prompt, interrupt a capture or settle a
+    // different tab's pending property edit. Explicit tab exports already flushed their edits.
+    if (m_closeRequest || m_pendingDocument || m_viewerEditPending) {
+        return;
+    }
     for (int index = 0; index < m_documents->rowCount(); ++index) {
         const auto session = m_documents->at(index);
         // Only the exported tab, exactly as it was exported, may be closed unsaved.
         const bool exported = exportedSession && session->sessionId() == exportedSession && session->revision() == exportedRevision;
-        if (session->dirty() && !exported) {
-            // Quitting would throw away another tab's unsaved work.
+        if (session->document()->transformActive() || (session->dirty() && !exported)) {
+            // A live preview was not part of the exported pixels, even at the same revision.
             return;
         }
     }

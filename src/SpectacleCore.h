@@ -53,6 +53,8 @@ class SpectacleCore : public QObject
     Q_PROPERTY(DocumentSession *currentSession READ currentSession NOTIFY currentSessionChanged FINAL)
     Q_PROPERTY(int currentSessionIndex READ currentSessionIndex WRITE setCurrentSessionIndex NOTIFY currentSessionChanged FINAL)
     Q_PROPERTY(AnnotationDocument *annotationDocument READ annotationDocument NOTIFY currentSessionChanged FINAL)
+    /// Bound by the viewer's properties panel while its delayed commit is outstanding.
+    Q_PROPERTY(bool viewerEditPending MEMBER m_viewerEditPending FINAL)
     Q_PROPERTY(HistoryModel *history READ history CONSTANT FINAL)
     Q_PROPERTY(bool historyVisible READ historyVisible WRITE setHistoryVisible NOTIFY historyVisibleChanged FINAL)
     // The image viewer mode previews: a history file after its thumbnail was clicked, else the active tab.
@@ -89,7 +91,8 @@ public:
     Q_INVOKABLE void previewActiveTab();
     Q_INVOKABLE void stepViewerSubject(int delta);
     /// What Copy, Save, Export, Hooks and OCR act on: the viewer subject in viewer mode, else the active tab.
-    ExportManager::ExportTarget exportTarget();
+    /// Explicit saves accept the subject's live transform before taking the snapshot.
+    ExportManager::ExportTarget exportTarget(ExportManager::Actions actions = {});
     /// Whether there is anything for those actions to act on, without rendering it.
     Q_INVOKABLE bool hasExportSubject() const;
     /**
@@ -102,8 +105,6 @@ public:
     void setScreenCaptureUrl(const QUrl &url);
     // Used when setting the URL from CLI
     void setScreenCaptureUrl(const QString &filePath);
-
-    QUrl outputUrl() const;
 
     int captureTimeRemaining() const;
     /// Closes one tab, asking first if it has unsaved changes.
@@ -217,7 +218,7 @@ private:
     DocumentSession *openHistoryRecord(const QString &id);
     const HistoryRecord *viewerHistoryRecord() const;
     ExportManager::ExportTarget historyTarget(const HistoryRecord &record);
-    ExportManager::ExportTarget sessionTarget(DocumentSession *session);
+    ExportManager::ExportTarget sessionTarget(DocumentSession *session, bool forClose = false);
     void updateSessionHistoryAfterSave(DocumentSession *session, const QUrl &url);
     void removeSession(DocumentSession *session);
     void beginClose(const QList<quint64> &sessionIds, bool quit);
@@ -261,6 +262,7 @@ private:
     std::optional<CloseRequest> m_closeRequest;
     QPointer<QMessageBox> m_closePrompt;
     bool m_quitApproved = false;
+    bool m_viewerEditPending = false;
     // The tab and revision the last image export wrote, for "quit after save or copy".
     std::pair<quint64, quint64> m_lastExported;
     std::array<QMetaObject::Connection, 2> m_titleConnections;

@@ -81,8 +81,17 @@ EmptyPage {
     LayoutMirroring.childrenInherit: true
     // Needed for scrolling via keyboard input
     Keys.priority: Keys.AfterItem
-    Keys.enabled: root.editorActive
-    Keys.forwardTo: contentLoader.item
+    Keys.enabled: root.editorActive || (!SpectacleCore.videoMode && !root.previewingFile
+        && !!SpectacleCore.currentSession?.document.transformActive)
+    Keys.forwardTo: root.editorActive && contentLoader.item ? [contentLoader.item] : []
+    Keys.onEscapePressed: event => {
+        // Keyboard activation of a tab's Close button can leave focus in the tab bar after Cancel.
+        const document = SpectacleCore.currentSession?.document;
+        if (document?.transformActive)
+            document.cancelSelectionTransform();
+        else
+            event.accepted = false;
+    }
 
     Dialogs.FileDialog {
         id: openDialog
@@ -369,6 +378,8 @@ EmptyPage {
                     QQC.ToolButton {
                         text: qsTr("×")
                         display: QQC.AbstractButton.TextOnly
+                        // Cancelling the close prompt must leave Escape with the transform viewport.
+                        focusPolicy: Qt.TabFocus
                         onClicked: SpectacleCore.requestCloseSession(tabButton.session.sessionId)
                         QQC.ToolTip.text: i18nc("@info:tooltip", "Close")
                         QQC.ToolTip.visible: hovered
