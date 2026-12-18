@@ -112,6 +112,13 @@ QQC.Pane {
             enabled: entryMenu.available
             onTriggered: SpectacleCore.history.moveToTrash(entryMenu.row)
         }
+
+        QQC.MenuItem {
+            icon.name: "edit-cut"
+            text: i18nc("@action:inmenu", "Copy && Eject")
+            enabled: entryMenu.available
+            onTriggered: SpectacleCore.history.copyAndEject(entryMenu.row)
+        }
     }
 
     Connections {

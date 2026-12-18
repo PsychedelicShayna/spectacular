@@ -1169,6 +1169,11 @@ EmptyPage {
         onActivated: SpectacleCore.stepViewerSubject(1)
     }
 
+    Shortcut {
+        sequences: ["Ctrl+Shift+C"]
+        onActivated: SpectacleCore.copyAndEject()
+    }
+
     // FIXME: This shortcut only exists here because spectacle interprets "Ctrl+Shift+,"
     // as "Ctrl+Shift+<" for some reason unless we use a QML Shortcut.
     Shortcut {

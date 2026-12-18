@@ -93,6 +93,8 @@ public:
     Q_INVOKABLE void forget(int row);
     /// Moves the file to the trash and removes its entry. On failure the entry stays.
     Q_INVOKABLE void moveToTrash(int row);
+    /// Copies the image, then moves its file to the trash; refused while a tab has unsaved changes.
+    Q_INVOKABLE void copyAndEject(int row);
 
 Q_SIGNALS:
     void countChanged();
@@ -100,6 +102,7 @@ Q_SIGNALS:
     void openInTabRequested(const QString &id);
     void showInFolderRequested(const QString &id);
     void copyImageRequested(const QString &id);
+    void copyAndEjectRequested(const QString &id);
     void copyPathRequested(const QString &id);
     void runHookRequested(const QString &id, const QString &hookId);
 
