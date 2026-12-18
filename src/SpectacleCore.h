@@ -231,6 +231,10 @@ private:
     void beginCaptureRequest();
     /// Stops a pending delayed grab and closes an overlay that was never accepted.
     void retireCapture();
+    /// Brings an overlay holding drawings back to the front instead of letting a request replace it.
+    bool protectAnnotatedOverlay();
+    /// After the overlay closes, gives X focus back to the editor the user was in, if nothing took it.
+    void returnFocusToViewer();
     void hideViewerForCapture();
     void leaveVideoMode();
     void showViewerIfGuiMode(bool minimized = false, std::optional<QPointF> anchor = std::nullopt);
@@ -287,7 +291,7 @@ private:
     bool m_terminalSaveFailed = false;
     // Keeps a windowless process with open tabs running after an overlay Copy or Save.
     std::unique_ptr<QEventLoopLocker> m_worksetLocker;
-    // Whether the editor had keyboard focus when the capture started, so an overlay Copy or Save can
+    // Whether the editor had keyboard focus when the capture started, so closing the overlay can
     // hand it back without taking focus from another application.
     bool m_viewerHadFocus = false;
     QString m_terminalCaptureError;

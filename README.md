@@ -32,6 +32,13 @@ A save that is cancelled or fails keeps every tab open. Running
 any tab, and the first time the window opens it appears on the screen where the
 capture was taken.
 
+Leaving the capture overlay with Esc, Copy or Save gives the keyboard back to
+the editor if you were in it and it is still on screen. An editor that was
+hidden or minimized stays that way. A screenshot shortcut works like the
+window's own New Screenshot, so Enter opens the capture in the editor. While the
+overlay holds a drawing, another capture request is refused and the overlay is
+brought back to the front; an untouched overlay or a countdown is replaced.
+
 ## Get help
 You can get help in :
 * Forum: https://discuss.kde.org/tag/spectacle
