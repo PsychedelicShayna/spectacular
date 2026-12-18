@@ -31,13 +31,19 @@
 #include <QtMath>
 #include <private/qtx11extras_p.h>
 
+#include <X11/XKBlib.h>
+#include <X11/keysym.h>
+
+#include <KKeyServer>
 #include <KWindowInfo>
 #include <KWindowSystem>
 #include <KX11Extras>
 
 using namespace Qt::StringLiterals;
 
+#include <algorithm>
 #include <memory>
+#include <utility>
 
 /* -- XCB Image Smart Pointer ------------------------------------------------------------------ */
 
@@ -78,48 +84,93 @@ public:
         m_includeShadow = includeShadow;
     }
 
+    bool grabEscapeKeys(xcb_connection_t *connection, xcb_window_t root);
+    void releaseEscapeKeys(xcb_connection_t *connection);
+
     bool nativeEventFilter(const QByteArray &eventType, void *message, qintptr * /*result*/) override
     {
-        if (eventType == "xcb_generic_event_t") {
-            auto firstEvent = static_cast<xcb_generic_event_t *>(message);
-
-            switch (firstEvent->response_type & ~0x80) {
-            case XCB_BUTTON_RELEASE: {
-                // uninstall the eventfilter and release the mouse
-                qApp->removeNativeEventFilter(this);
-                xcb_ungrab_pointer(QX11Info::connection(), XCB_TIME_CURRENT_TIME);
-
-                // decide whether to grab or abort. regrab the mouse on mouse-wheel events
-                {
-                    auto secondEvent = static_cast<xcb_button_release_event_t *>(message);
-                    const xcb_button_t button = secondEvent->detail;
-                    if (button == XCB_BUTTON_INDEX_1) {
-                        QTimer::singleShot(0, nullptr, [this]() {
-                            m_platformPtr->doGrabNow(m_grabMode, m_includePointer, m_includeDecorations, m_includeShadow);
-                        });
-                    } else if (button == XCB_BUTTON_INDEX_2 || button == XCB_BUTTON_INDEX_3) {
-                        // 2: middle click, 3: right click; both cancel
-                        Q_EMIT m_platformPtr->newScreenshotTaken();
-                    } else if (button < XCB_BUTTON_INDEX_4) {
-                        // This code makes no sense, but it's replicating the original behavior
-                        // with more descriptive code.
-                        Q_EMIT m_platformPtr->newScreenshotFailed();
-                    } else {
-                        QTimer::singleShot(0, nullptr, [this]() {
-                            m_platformPtr->doGrabOnClick(m_grabMode, m_includePointer, m_includeDecorations, m_includeShadow);
-                        });
-                    }
-                }
-                return true;
-            }
-            default:
+        if (eventType != "xcb_generic_event_t") {
+            return false;
+        }
+        auto firstEvent = static_cast<xcb_generic_event_t *>(message);
+        switch (firstEvent->response_type & ~0x80) {
+        case XCB_KEY_PRESS: {
+            const auto key = static_cast<xcb_key_press_event_t *>(message);
+            if (key->event != QX11Info::appRootWindow() || !m_escapeKeycodes.contains(key->detail)) {
                 return false;
             }
+            // A key can be remapped after arming. Use the map at activation and the
+            // event's lookup state: a one-shot group latch may already have cleared.
+            const auto map = readKeymap();
+            KeySym symbol;
+            unsigned int consumed;
+            if (!map || !XkbTranslateKeyCode(map.get(), key->detail, key->state, &consumed, &symbol) || symbol != XK_Escape) {
+                auto connection = QX11Info::connection();
+                xcb_allow_events(connection, XCB_ALLOW_REPLAY_KEYBOARD, key->time);
+                xcb_flush(connection);
+                return true;
+            }
+            // End the synchronous grab now, before dispatching any queued non-Escape keys.
+            xcb_ungrab_keyboard(QX11Info::connection(), key->time);
+            m_platformPtr->cancelGrab();
+            Q_EMIT m_platformPtr->newScreenshotCanceled();
+            return true;
         }
-        return false;
+        case XCB_BUTTON_RELEASE: {
+            const auto release = static_cast<xcb_button_release_event_t *>(message);
+            if (release->event != QX11Info::appRootWindow()) {
+                return false;
+            }
+            auto platform = m_platformPtr;
+            if (release->detail == XCB_BUTTON_INDEX_2 || release->detail == XCB_BUTTON_INDEX_3) {
+                platform->cancelGrab();
+                Q_EMIT platform->newScreenshotCanceled();
+                return true;
+            }
+            if (release->detail != XCB_BUTTON_INDEX_1) {
+                // Wheel and extra buttons only thaw the pointer. Keep listening for Escape
+                // even when the next key press is already in this batch of native events.
+                auto connection = QX11Info::connection();
+                xcb_allow_events(connection, XCB_ALLOW_SYNC_POINTER, XCB_TIME_CURRENT_TIME);
+                xcb_flush(connection);
+                return true;
+            }
+            const auto generation = platform->m_onClickGeneration;
+            const auto grabMode = m_grabMode;
+            const bool includePointer = m_includePointer;
+            const bool includeDecorations = m_includeDecorations;
+            const bool includeShadow = m_includeShadow;
+            platform->releaseOnClickGrab();
+            QTimer::singleShot(0, platform, [=] {
+                if (platform->m_onClickGeneration == generation) {
+                    platform->doGrabNow(grabMode, includePointer, includeDecorations, includeShadow);
+                }
+            });
+            return true;
+        }
+        default:
+            return false;
+        }
     }
 
 private:
+    struct KeymapDeleter {
+        void operator()(XkbDescPtr keymap) const
+        {
+            XkbFreeKeyboard(keymap, XkbAllComponentsMask, true);
+        }
+    };
+    using Keymap = std::unique_ptr<XkbDescRec, KeymapDeleter>;
+    static Keymap readKeymap()
+    {
+        // Qt owns the XCB event queue, so Xlib's cached map can miss mapping changes.
+        auto display = QX11Info::display();
+        return Keymap(display ? XkbGetMap(display, XkbKeyTypesMask | XkbKeySymsMask, XkbUseCoreKbd) : nullptr);
+    }
+
+    static constexpr unsigned int lookupControls = XkbPCF_GrabsUseXKBStateMask | XkbPCF_LookupStateWhenGrabbed;
+    unsigned int m_previousControls = 0;
+    QList<xcb_keycode_t> m_escapeKeycodes;
     ImagePlatformXcb *m_platformPtr;
     ImagePlatform::GrabMode m_grabMode{GrabMode::AllScreens};
     bool m_includePointer{true};
@@ -136,10 +187,13 @@ ImagePlatformXcb::ImagePlatformXcb(QObject *parent)
     updateSupportedGrabModes();
     connect(qGuiApp, &QGuiApplication::screenAdded, this, &ImagePlatformXcb::updateSupportedGrabModes);
     connect(qGuiApp, &QGuiApplication::screenRemoved, this, &ImagePlatformXcb::updateSupportedGrabModes);
+    // Release an armed shutter while the X connection still exists.
+    connect(qGuiApp, &QCoreApplication::aboutToQuit, this, &ImagePlatformXcb::cancelGrab);
 }
 
 ImagePlatformXcb::~ImagePlatformXcb()
 {
+    cancelGrab();
 }
 
 ImagePlatform::GrabModes ImagePlatformXcb::supportedGrabModes() const
@@ -172,6 +226,8 @@ ImagePlatform::ShutterModes ImagePlatformXcb::supportedShutterModes() const
 
 void ImagePlatformXcb::doGrab(ShutterMode shutterMode, GrabMode grabMode, bool includePointer, bool includeDecorations, bool includeShadow)
 {
+    // A new request supersedes any armed shutter and anything its release already queued.
+    cancelGrab();
     switch (shutterMode) {
     case ShutterMode::Immediate: {
         doGrabNow(grabMode, includePointer, includeDecorations, includeShadow);
@@ -186,7 +242,7 @@ void ImagePlatformXcb::doGrab(ShutterMode shutterMode, GrabMode grabMode, bool i
 
 /* -- XCB Utilities ---------------------------------------------------------------------------- */
 
-QPoint ImagePlatformXcb::getCursorPosition()
+std::optional<QPoint> ImagePlatformXcb::getCursorPosition()
 {
     // QCursor::pos() is not used because it requires additional calculations.
     // Its value is the offset to the origin of the current screen is in
@@ -195,7 +251,9 @@ QPoint ImagePlatformXcb::getCursorPosition()
     auto xcbConn = QX11Info::connection();
     auto pointerCookie = xcb_query_pointer_unchecked(xcbConn, QX11Info::appRootWindow());
     XcbReplyPtr<xcb_query_pointer_reply_t> pointerReply(xcb_query_pointer_reply(xcbConn, pointerCookie, nullptr));
-
+    if (!pointerReply) {
+        return std::nullopt;
+    }
     return QPoint(pointerReply->root_x, pointerReply->root_y);
 }
 
@@ -216,13 +274,20 @@ xcb_window_t ImagePlatformXcb::getWindowUnderCursor()
     auto appWin = QX11Info::appRootWindow();
 
     const QByteArray atomName("WM_STATE");
-    auto atomCookie = xcb_intern_atom_unchecked(xcbConn, 0, atomName.length(), atomName.constData());
+    auto atomCookie = xcb_intern_atom_unchecked(xcbConn, 1, atomName.length(), atomName.constData());
     auto pointerCookie = xcb_query_pointer_unchecked(xcbConn, appWin);
     XcbReplyPtr<xcb_intern_atom_reply_t> atomReply(xcb_intern_atom_reply(xcbConn, atomCookie, nullptr));
     XcbReplyPtr<xcb_query_pointer_reply_t> pointerReply(xcb_query_pointer_reply(xcbConn, pointerCookie, nullptr));
 
+    if (!pointerReply || !pointerReply->same_screen || !atomReply) {
+        return XCB_WINDOW_NONE;
+    }
+    if (pointerReply->child == XCB_WINDOW_NONE) {
+        return appWin;
+    }
+    // Without a window manager there may be no WM_STATE atom or frame to walk.
     if (atomReply->atom == XCB_ATOM_NONE) {
-        return QX11Info::appRootWindow();
+        return pointerReply->child;
     }
 
     // now start testing
@@ -236,7 +301,13 @@ xcb_window_t ImagePlatformXcb::getWindowUnderCursor()
         // the window. if yes, return the window - we have found it
         auto propCookie = xcb_get_property_unchecked(xcbConn, 0, appWin, atomReply->atom, XCB_ATOM_ANY, 0, 0);
         XcbReplyPtr<xcb_get_property_reply_t> propReply(xcb_get_property_reply(xcbConn, propCookie, nullptr));
-
+        // Losing a descendant need not end the search, but never return a vanished target.
+        if (!propReply) {
+            if (appWin == pointerReply->child) {
+                return XCB_WINDOW_NONE;
+            }
+            continue;
+        }
         if (propReply->type != XCB_ATOM_NONE) {
             return appWin;
         }
@@ -245,6 +316,12 @@ xcb_window_t ImagePlatformXcb::getWindowUnderCursor()
         // we should start looking at its children
         auto treeCookie = xcb_query_tree_unchecked(xcbConn, appWin);
         XcbReplyPtr<xcb_query_tree_reply_t> treeReply(xcb_query_tree_reply(xcbConn, treeCookie, nullptr));
+        if (!treeReply) {
+            if (appWin == pointerReply->child) {
+                return XCB_WINDOW_NONE;
+            }
+            continue;
+        }
         auto windowChildren = xcb_query_tree_children(treeReply.get());
         auto windowChildrenLength = xcb_query_tree_children_length(treeReply.get());
 
@@ -261,6 +338,11 @@ xcb_window_t ImagePlatformXcb::getTransientWindowParent(xcb_window_t childWindow
 {
     NET::Properties netProp = includeDecorations ? NET::WMFrameExtents : NET::WMGeometry;
     KWindowInfo windowInfo(childWindow, netProp, NET::WM2TransientFor);
+    // A popup can be unmanaged, but it must still exist to contribute a rectangle.
+    if (!windowInfo.valid(true)) {
+        windowRectOut = {};
+        return XCB_WINDOW_NONE;
+    }
 
     // add the current window to the image
     if (includeDecorations) {
@@ -278,6 +360,9 @@ QList<QRect> ImagePlatformXcb::getScreenRects()
     auto appWin = QX11Info::appRootWindow();
     auto monitorsCookie = xcb_randr_get_monitors(xcbConn, appWin, 1);
     XcbReplyPtr<xcb_randr_get_monitors_reply_t> monitorsReply(xcb_randr_get_monitors_reply(xcbConn, monitorsCookie, nullptr));
+    if (!monitorsReply) {
+        return screenRects;
+    }
     auto it = xcb_randr_get_monitors_monitors_iterator(monitorsReply.get());
     while (it.rem) {
         auto monitorInfo = it.data;
@@ -296,16 +381,23 @@ FrozenCaptureState ImagePlatformXcb::snapshotCaptureState(bool includeDecoration
 {
     FrozenCaptureState state;
     const auto dpr = qGuiApp->devicePixelRatio();
+    for (const auto &monitor : getScreenRects()) {
+        state.monitors.append(QRectF(QPointF(monitor.topLeft()) / dpr, QSizeF(monitor.size()) / dpr));
+    }
+    state.windows = snapshotWindows(includeDecorations);
+    return state;
+}
+
+QList<FrozenWindow> ImagePlatformXcb::snapshotWindows(bool includeDecorations)
+{
+    QList<FrozenWindow> windows;
+    const auto dpr = qGuiApp->devicePixelRatio();
     const auto fromNativeRect = [dpr](const QRect &rect) {
         return QRectF(QPointF(rect.topLeft()) / dpr, QSizeF(rect.size()) / dpr);
     };
-    for (const auto &monitor : getScreenRects()) {
-        state.monitors.append(fromNativeRect(monitor));
-    }
-
     const auto root = QX11Info::appRootWindow();
     const auto stackingOrder = KX11Extras::stackingOrder();
-    state.windows.reserve(stackingOrder.size());
+    windows.reserve(stackingOrder.size());
     for (auto it = stackingOrder.crbegin(); it != stackingOrder.crend(); ++it) {
         const auto windowId = static_cast<xcb_window_t>(*it);
         if (windowId == XCB_WINDOW_NONE || windowId == root) {
@@ -326,10 +418,10 @@ FrozenCaptureState ImagePlatformXcb::snapshotCaptureState(bool includeDecoration
         window.clientRect = fromNativeRect(clientRect);
         window.available = !window.frameRect.isEmpty() || !window.clientRect.isEmpty();
         if (window.available) {
-            state.windows.append(window);
+            windows.append(window);
         }
     }
-    return state;
+    return windows;
 }
 
 /* -- Image Processing Utilities --------------------------------------------------------------- */
@@ -338,14 +430,19 @@ QImage ImagePlatformXcb::addDropShadow(QImage &image)
 {
     // Create a new image that is 20px wider and 20px taller than the original image
     QImage shadowImage(image.size() + QSize(40, 40), QImage::Format_ARGB32);
+    if (shadowImage.isNull()) {
+        return {};
+    }
     shadowImage.fill(Qt::transparent);
 
     // Create a painter for the shadow image
     QPainter shadowPainter(&shadowImage);
 
-    // Create a pixmap item for the original image
-    auto pixmapItem = new QGraphicsPixmapItem;
-    pixmapItem->setPixmap(QPixmap::fromImage(image));
+    const auto pixmap = QPixmap::fromImage(image);
+    if (pixmap.isNull()) {
+        return {};
+    }
+    auto pixmapItem = new QGraphicsPixmapItem(pixmap);
 
     // Create a drop shadow effect for the pixmap item
     auto shadowEffect = new QGraphicsDropShadowEffect;
@@ -417,10 +514,11 @@ QImage ImagePlatformXcb::blendCursorImage(QImage &image, const QRect rect)
 {
     // If the cursor position lies outside the area, do not bother drawing a cursor.
 
-    auto cursorPos = getCursorPosition();
-    if (!rect.contains(cursorPos)) {
+    const auto pointer = getCursorPosition();
+    if (!pointer || !rect.contains(*pointer)) {
         return image;
     }
+    auto cursorPos = *pointer;
 
     // now we can get the image and start processing
     auto xcbConn = QX11Info::connection();
@@ -450,8 +548,7 @@ QImage ImagePlatformXcb::blendCursorImage(QImage &image, const QRect rect)
 
 QImage ImagePlatformXcb::postProcessImage(QImage &image, QRect rect, bool blendPointer)
 {
-    if (!(blendPointer)) {
-        // note: this may be a null image if an error occurred.
+    if (!blendPointer || image.isNull()) {
         return image;
     }
     return blendCursorImage(image, rect);
@@ -490,6 +587,9 @@ QImage ImagePlatformXcb::getToplevelImage(QRect rect, bool blendPointer)
         }
         rect = (screenRegion & rect).boundingRect();
     }
+    if (rect.isEmpty()) {
+        return {};
+    }
 
     auto image = getImageFromDrawable(rootWindow, rect);
     return postProcessImage(image, rect, blendPointer);
@@ -504,32 +604,32 @@ QImage ImagePlatformXcb::getWindowImage(xcb_window_t window, bool blendPointer)
 {
     auto xcbConn = QX11Info::connection();
 
-    // first get geometry information for our window
+    // The window may be destroyed at any point before or during the grab; every reply is checked.
     auto geoCookie = xcb_get_geometry_unchecked(xcbConn, window);
     XcbReplyPtr<xcb_get_geometry_reply_t> geoReply(xcb_get_geometry_reply(xcbConn, geoCookie, nullptr));
-    QRect windowRect(geoReply->x, geoReply->y, geoReply->width, geoReply->height);
+    if (!geoReply) {
+        return {};
+    }
+    // Drawable coordinates are relative to the window itself, not its parent.
+    auto image = getImageFromDrawable(window, QRect(0, 0, geoReply->width, geoReply->height));
 
-    // then proceed to get an image
-    auto image = getImageFromDrawable(window, windowRect);
-    setWindowTitle(image, window);
-
-    // translate window coordinates to global ones.
-    auto rootGeoCookie = xcb_get_geometry_unchecked(xcbConn, geoReply->root);
-    XcbReplyPtr<xcb_get_geometry_reply_t> rootGeoReply(xcb_get_geometry_reply(xcbConn, rootGeoCookie, nullptr));
-    auto translateCookie = xcb_translate_coordinates_unchecked(xcbConn, window, geoReply->root, rootGeoReply->x, rootGeoReply->y);
+    auto translateCookie = xcb_translate_coordinates_unchecked(xcbConn, window, geoReply->root, 0, 0);
     XcbReplyPtr<xcb_translate_coordinates_reply_t> translateReply(xcb_translate_coordinates_reply(xcbConn, translateCookie, nullptr));
-
-    // adjust local to global coordinates.
-    windowRect.moveRight(windowRect.x() + translateReply->dst_x);
-    windowRect.moveTop(windowRect.y() + translateReply->dst_y);
+    if (!translateReply) {
+        return {};
+    }
+    const QRect windowRect(translateReply->dst_x, translateReply->dst_y, geoReply->width, geoReply->height);
 
     // if the window capture failed, try to obtain one from the full screen.
     if (image.isNull()) {
         image = getToplevelImage(windowRect, blendPointer);
-        setWindowTitle(image, window);
-        return image;
+    } else {
+        image = postProcessImage(image, windowRect, blendPointer);
     }
-    return postProcessImage(image, windowRect, blendPointer);
+    if (!image.isNull()) {
+        setWindowTitle(image, window);
+    }
+    return image;
 }
 
 /* -- Grabber Methods -------------------------------------------------------------------------- */
@@ -542,6 +642,11 @@ void ImagePlatformXcb::grabAllScreens(bool includePointer, bool crop, bool inclu
         m_frozenCaptureState = {};
     }
     auto image = getToplevelImage(QRect(), includePointer);
+    if (image.isNull()) {
+        m_frozenCaptureState = {};
+        Q_EMIT newScreenshotFailed();
+        return;
+    }
     image.setDevicePixelRatio(qGuiApp->devicePixelRatio());
     if (crop) {
         Q_EMIT newCroppableScreenshotTaken(image);
@@ -552,24 +657,30 @@ void ImagePlatformXcb::grabAllScreens(bool includePointer, bool crop, bool inclu
 
 void ImagePlatformXcb::grabCurrentScreen(bool includePointer)
 {
-    auto cursorPosition = QCursor::pos();
+    // RandR monitors and the root pointer position are both in native pixels.
+    const auto cursorPosition = getCursorPosition();
     const auto screenRects = getScreenRects();
+    // Without the pointer or the monitor list we cannot tell which screen was meant; never
+    // widen a single-screen request to every monitor because X failed to answer.
+    if (!cursorPosition || screenRects.isEmpty()) {
+        Q_EMIT newScreenshotFailed();
+        return;
+    }
     for (auto &screenRect : screenRects) {
-        // On X11, QScreen::geometry's position is not scaled, but the size is scaled and rounded.
-        QRect qScreenRect(screenRect.topLeft(), screenRect.size() / qGuiApp->devicePixelRatio());
-        if (!qScreenRect.contains(cursorPosition)) {
+        if (!screenRect.contains(*cursorPosition)) {
             continue;
         }
-
-        // the screen origin is in native pixels, but the size is device-dependent.
-        // convert these also to native pixels.
         auto image = getToplevelImage(screenRect, includePointer);
+        if (image.isNull()) {
+            Q_EMIT newScreenshotFailed();
+            return;
+        }
         image.setDevicePixelRatio(qGuiApp->devicePixelRatio());
         Q_EMIT newScreenshotTaken(image);
         return;
     }
 
-    // no screen found with our cursor, fallback to capturing all screens
+    // The pointer is in a gap between monitors: fall back to capturing all screens.
     grabAllScreens(includePointer);
 }
 
@@ -578,7 +689,15 @@ void ImagePlatformXcb::grabApplicationWindow(xcb_window_t window, bool includePo
     // if the user doesn't want decorations captured, we're in luck. This is
     // the easiest bit
 
+    if (window == XCB_WINDOW_NONE) {
+        Q_EMIT newScreenshotFailed();
+        return;
+    }
     auto image = getWindowImage(window, includePointer);
+    if (image.isNull()) {
+        Q_EMIT newScreenshotFailed();
+        return;
+    }
     image.setDevicePixelRatio(qGuiApp->devicePixelRatio());
     if (!includeDecorations || window == QX11Info::appRootWindow()) {
         Q_EMIT newScreenshotTaken(image);
@@ -597,10 +716,13 @@ void ImagePlatformXcb::grabApplicationWindow(xcb_window_t window, bool includePo
     // crop the root image accordingly.
 
     KWindowInfo windowInfo(window, NET::WMFrameExtents);
-    if (windowInfo.valid()) {
-        auto frameGeom = windowInfo.frameGeometry();
-        image = getToplevelImage(frameGeom, includePointer);
-        setWindowTitle(image, window);
+    if (windowInfo.valid() && windowInfo.frameGeometry().isValid()) {
+        auto frameImage = getToplevelImage(windowInfo.frameGeometry(), includePointer);
+        if (!frameImage.isNull()) {
+            image = frameImage;
+            image.setDevicePixelRatio(qGuiApp->devicePixelRatio());
+            setWindowTitle(image, window);
+        }
     }
 
     // fallback is window without the frame
@@ -620,10 +742,27 @@ void ImagePlatformXcb::grabWindowUnderCursor(bool includePointer, bool includeDe
 void ImagePlatformXcb::grabTransientWithParent(bool includePointer, bool includeDecorations, bool includeShadow)
 {
     auto window = getWindowUnderCursor();
+    if (window == XCB_WINDOW_NONE) {
+        Q_EMIT newScreenshotFailed();
+        return;
+    }
 
-    // grab the image early
-    auto image = getToplevelImage(QRect(), false);
-    image.setDevicePixelRatio(qGuiApp->devicePixelRatio());
+    // Window geometries, the clip and the cursor all use native root pixels. Apply the
+    // device pixel ratio only after painting the finished image.
+    const auto desktop = getToplevelImage(QRect(), false);
+    if (desktop.isNull()) {
+        Q_EMIT newScreenshotFailed();
+        return;
+    }
+
+    // A withdrawn popup may still have geometry even after its pixels have disappeared.
+    auto connection = QX11Info::connection();
+    const auto cookie = xcb_get_window_attributes(connection, window);
+    XcbReplyPtr<xcb_get_window_attributes_reply_t> attributes(xcb_get_window_attributes_reply(connection, cookie, nullptr));
+    if (!attributes || attributes->map_state != XCB_MAP_STATE_VIEWABLE) {
+        Q_EMIT newScreenshotFailed();
+        return;
+    }
 
     // now that we know we have a transient window, let's
     // find other possible transient windows and the app window itself.
@@ -636,6 +775,13 @@ void ImagePlatformXcb::grabTransientWithParent(bool includePointer, bool include
         auto winId = parentWindow;
         QRect winRect;
         parentWindow = getTransientWindowParent(winId, winRect, includeDecorations);
+        if (winId == window && (winRect == desktopRect || !winRect.intersects(desktop.rect()))) {
+            Q_EMIT newScreenshotFailed();
+            return;
+        }
+        if (winRect.isEmpty()) {
+            break;
+        }
         transientWindows << winId;
 
         // Don't include the 1x1 pixel sized desktop window in the top left corner that is present
@@ -645,8 +791,8 @@ void ImagePlatformXcb::grabTransientWithParent(bool includePointer, bool include
             clipRegion += winRect;
         }
 
-        // Continue walking only if this is a transient window (having a parent)
-    } while (parentWindow != XCB_WINDOW_NONE && !transientWindows.contains(parentWindow));
+        // WM_TRANSIENT_FOR can name the root for a group modal, not a fullscreen parent.
+    } while (parentWindow != XCB_WINDOW_NONE && parentWindow != QX11Info::appRootWindow() && !transientWindows.contains(parentWindow));
 
     // All parents are known now, find other transient children.
     // Assume that the lowest window is behind everything else, then if a new
@@ -665,26 +811,39 @@ void ImagePlatformXcb::grabTransientWithParent(bool includePointer, bool include
         }
     }
 
-    // we can probably go ahead and generate the image now
-    QImage clippedImage(image.size(), QImage::Format_ARGB32);
-    clippedImage.fill(Qt::transparent);
-
-    QPainter painter(&clippedImage);
+    clipRegion &= desktop.rect();
+    if (clipRegion.isEmpty()) {
+        Q_EMIT newScreenshotFailed();
+        return;
+    }
+    const auto bounds = clipRegion.boundingRect();
+    QImage image(bounds.size(), QImage::Format_ARGB32);
+    if (image.isNull()) {
+        Q_EMIT newScreenshotFailed();
+        return;
+    }
+    image.fill(Qt::transparent);
+    QPainter painter(&image);
+    painter.translate(-bounds.topLeft());
     painter.setClipRegion(clipRegion);
-    painter.drawImage(0, 0, image);
+    painter.drawImage(0, 0, desktop);
     painter.end();
-    image = clippedImage.copy(clipRegion.boundingRect());
 
     // add a drop shadow if requested
     if (includeShadow) {
         image = addDropShadow(image);
+        if (image.isNull()) {
+            Q_EMIT newScreenshotFailed();
+            return;
+        }
     }
 
     if (includePointer) {
-        auto topLeft = clipRegion.boundingRect().topLeft() - QPoint(20, 20);
-        image = blendCursorImage(image, QRect(topLeft, QSize(image.width(), image.height())));
+        const auto inset = (image.width() - bounds.width()) / 2;
+        image = blendCursorImage(image, QRect(bounds.topLeft() - QPoint(inset, inset), image.size()));
     }
 
+    image.setDevicePixelRatio(qGuiApp->devicePixelRatio());
     Q_EMIT newScreenshotTaken(image);
 }
 
@@ -718,12 +877,15 @@ void ImagePlatformXcb::doGrabNow(GrabMode grabMode, bool includePointer, bool in
 
 void ImagePlatformXcb::doGrabOnClick(GrabMode grabMode, bool includePointer, bool includeDecorations, bool includeShadow)
 {
+    auto connection = QX11Info::connection();
+    const auto root = QX11Info::appRootWindow();
+
     // get the cursor image
     xcb_cursor_t xcbCursor = XCB_CURSOR_NONE;
     xcb_cursor_context_t *xcbCursorCtx = nullptr;
-    xcb_screen_t *xcbAppScreen = xcb_aux_get_screen(QX11Info::connection(), QX11Info::appScreen());
+    xcb_screen_t *xcbAppScreen = xcb_aux_get_screen(connection, QX11Info::appScreen());
 
-    if (xcb_cursor_context_new(QX11Info::connection(), xcbAppScreen, &xcbCursorCtx) >= 0) {
+    if (xcb_cursor_context_new(connection, xcbAppScreen, &xcbCursorCtx) >= 0) {
         QList<QByteArray> cursorNames = {"cross"_ba, "crosshair"_ba, "diamond-cross"_ba, "cross-reverse"_ba};
 
         for (const auto &cursorName : cursorNames) {
@@ -735,33 +897,130 @@ void ImagePlatformXcb::doGrabOnClick(GrabMode grabMode, bool includePointer, boo
         }
     }
 
-    // grab the cursor
-    xcb_grab_pointer_cookie_t grabPointerCookie = xcb_grab_pointer_unchecked(QX11Info::connection(), // xcb connection
-                                                                             0, // deliver events to owner? nope
-                                                                             QX11Info::appRootWindow(), // window to grab pointer for (root)
-                                                                             XCB_EVENT_MASK_BUTTON_RELEASE, // which events do I want
-                                                                             XCB_GRAB_MODE_SYNC, // pointer grab mode
-                                                                             XCB_GRAB_MODE_ASYNC, // keyboard grab mode (why is this even here)
-                                                                             XCB_NONE, // confine pointer to which window (none)
-                                                                             xcbCursor, // cursor to change to for the duration of grab
-                                                                             XCB_TIME_CURRENT_TIME // do this right now
-    );
-    XcbReplyPtr<xcb_grab_pointer_reply_t> grabPointerReply(xcb_grab_pointer_reply(QX11Info::connection(), grabPointerCookie, nullptr));
+    auto grabPointerCookie = xcb_grab_pointer_unchecked(connection,
+                                                        0, // do not deliver events to the owner
+                                                        root,
+                                                        XCB_EVENT_MASK_BUTTON_RELEASE,
+                                                        XCB_GRAB_MODE_SYNC,
+                                                        XCB_GRAB_MODE_ASYNC,
+                                                        XCB_NONE,
+                                                        xcbCursor,
+                                                        XCB_TIME_CURRENT_TIME);
+    XcbReplyPtr<xcb_grab_pointer_reply_t> grabPointerReply(xcb_grab_pointer_reply(connection, grabPointerCookie, nullptr));
+    if (xcbCursorCtx) {
+        xcb_cursor_context_free(xcbCursorCtx);
+    }
+    if (xcbCursor != XCB_CURSOR_NONE) {
+        xcb_free_cursor(connection, xcbCursor);
+    }
 
     // if the grab failed, take the screenshot right away
-    if (grabPointerReply->status != XCB_GRAB_STATUS_SUCCESS) {
+    if (!grabPointerReply || grabPointerReply->status != XCB_GRAB_STATUS_SUCCESS) {
         doGrabNow(grabMode, includePointer, includeDecorations, includeShadow);
         return;
     }
+    m_onClickGrabbed = true;
 
-    // fix things if our pointer grab causes a lockup and install our event filter
+    if (!m_nativeEventFilter->grabEscapeKeys(connection, root)) {
+        qWarning() << "X11 click capture: Escape cancellation is unavailable; middle-click or right-click to cancel.";
+    }
     m_nativeEventFilter->setCaptureOptions(grabMode, includePointer, includeDecorations, includeShadow);
-    xcb_allow_events(QX11Info::connection(), XCB_ALLOW_SYNC_POINTER, XCB_TIME_CURRENT_TIME);
+    xcb_allow_events(connection, XCB_ALLOW_SYNC_POINTER, XCB_TIME_CURRENT_TIME);
     qApp->installNativeEventFilter(m_nativeEventFilter.get());
+    xcb_flush(connection);
+}
 
-    // done. clean stuff up
-    xcb_cursor_context_free(xcbCursorCtx);
-    xcb_free_cursor(QX11Info::connection(), xcbCursor);
+bool ImagePlatformXcb::OnClickEventFilter::grabEscapeKeys(xcb_connection_t *connection, xcb_window_t root)
+{
+    const auto keymap = readKeymap();
+    const auto map = keymap.get();
+    auto display = QX11Info::display();
+    if (!map || !map->map || !XkbGetPerClientControls(display, &m_previousControls)) {
+        return false;
+    }
+
+    // A passive root grab works regardless of focus, without taking keys from the target
+    // application. Only a matching press freezes the keyboard, until we ungrab or replay it.
+    const auto grabKey = [connection, root](xcb_keycode_t keycode, uint16_t modifiers) {
+        const auto cookie = xcb_grab_key_checked(connection, 0, root, modifiers, keycode, XCB_GRAB_MODE_ASYNC, XCB_GRAB_MODE_SYNC);
+        XcbReplyPtr<xcb_generic_error_t> error(xcb_request_check(connection, cookie));
+        return !error;
+    };
+    for (int code = map->min_key_code; code <= map->max_key_code; ++code) {
+        const auto symbols = XkbKeySymsPtr(map, code);
+        const auto end = symbols + XkbKeyNumSyms(map, code);
+        if (std::find(symbols, end, XK_Escape) == end) {
+            continue;
+        }
+        const auto keycode = static_cast<xcb_keycode_t>(code);
+        if (!grabKey(keycode, XCB_MOD_MASK_ANY)) {
+            // One WM binding (e.g. Ctrl+Escape) defeats AnyModifier. Try plain Escape
+            // independently, including combinations of the keyboard's lock modifiers.
+            if (!grabKey(keycode, 0)) {
+                continue;
+            }
+            const auto locks = KKeyServer::modXLock() | KKeyServer::modXNumLock() | KKeyServer::modXScrollLock();
+            for (unsigned int mask = 1; mask <= locks; ++mask) {
+                if ((mask & ~locks) == 0) {
+                    grabKey(keycode, mask);
+                }
+            }
+        }
+        m_escapeKeycodes.append(keycode);
+    }
+    if (m_escapeKeycodes.isEmpty()) {
+        return false;
+    }
+    // Request the pre-press lookup state, including the effective group, rather than
+    // the modifier state used for matching passive grabs. Keep Qt's other flags intact.
+    unsigned int controls = lookupControls;
+    if (!XkbSetPerClientControls(display, lookupControls, &controls) || (controls & lookupControls) != lookupControls) {
+        releaseEscapeKeys(connection);
+        return false;
+    }
+    return true;
+}
+
+void ImagePlatformXcb::OnClickEventFilter::releaseEscapeKeys(xcb_connection_t *connection)
+{
+    if (m_escapeKeycodes.isEmpty()) {
+        return;
+    }
+    const auto root = QX11Info::appRootWindow();
+    for (const auto keycode : std::as_const(m_escapeKeycodes)) {
+        xcb_ungrab_key(connection, keycode, root, XCB_MOD_MASK_ANY);
+    }
+    m_escapeKeycodes.clear();
+    // A pointer release or external cancel may precede delivery of a matching key.
+    // Replay such a pending press, without dropping an unrelated application grab.
+    xcb_allow_events(connection, XCB_ALLOW_REPLAY_KEYBOARD, XCB_TIME_CURRENT_TIME);
+    unsigned int controls = m_previousControls & lookupControls;
+    XkbSetPerClientControls(QX11Info::display(), lookupControls, &controls);
+}
+
+void ImagePlatformXcb::releaseOnClickGrab()
+{
+    if (!m_onClickGrabbed) {
+        return;
+    }
+    m_onClickGrabbed = false;
+    // Past aboutToQuit the X connection may already be gone; the server drops grabs with it.
+    if (!qApp || QCoreApplication::closingDown()) {
+        return;
+    }
+    auto connection = QX11Info::connection();
+    qApp->removeNativeEventFilter(m_nativeEventFilter.get());
+    xcb_ungrab_pointer(connection, XCB_TIME_CURRENT_TIME);
+    m_nativeEventFilter->releaseEscapeKeys(connection);
+    xcb_flush(connection);
+}
+
+bool ImagePlatformXcb::cancelGrab()
+{
+    // Any capture queued by a left release checks this generation before running.
+    ++m_onClickGeneration;
+    releaseOnClickGrab();
+    return true;
 }
 
 #include "moc_ImagePlatformXcb.cpp"

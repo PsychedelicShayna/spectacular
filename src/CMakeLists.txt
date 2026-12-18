@@ -66,6 +66,7 @@ target_sources(spectacular PRIVATE
     PlasmaVersion.cpp
     Platforms/ImagePlatform.cpp
     Platforms/ImagePlatformKWin.cpp
+    Platforms/KWinImage.cpp
     Platforms/PlatformLoader.cpp
     Platforms/PlatformNull.cpp
     Platforms/screencasting.cpp
@@ -85,6 +86,7 @@ if(WITH_X11)
     target_sources(spectacular PRIVATE Platforms/ImagePlatformXcb.cpp Platforms/ImagePlatformXcb.h)
 
     target_link_libraries(spectacular PRIVATE
+        X11::X11 # XkbLookupKeySym for the active keyboard layout
         XCB::XFIXES
         XCB::IMAGE
         XCB::CURSOR

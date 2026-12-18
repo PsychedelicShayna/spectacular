@@ -185,6 +185,8 @@ public Q_SLOTS:
 Q_SIGNALS:
     void currentSessionChanged();
     void imageFitRequested(AnnotationDocument *document, quint64 layerId);
+    /// The capture overlay showing `document` could not accept it; the overlay shows `reason`.
+    void captureRefused(AnnotationDocument *document, const QString &reason);
     /// Panels commit edits they are still debouncing, before a document is saved or closed.
     void pendingEditsFlushRequested();
     void historyVisibleChanged();

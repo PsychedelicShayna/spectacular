@@ -12,6 +12,7 @@
 #include <memory>
 
 class Screencasting;
+class ScreencastingStream;
 
 /**
  * The VideoPlatformWayland class uses the org.kde.KWin.ScreenShot2 dbus interface
@@ -23,6 +24,7 @@ class VideoPlatformWayland final : public VideoPlatform
 
 public:
     VideoPlatformWayland(QObject *parent = nullptr);
+    ~VideoPlatformWayland() override;
 
     RecordingModes supportedRecordingModes() const override;
     Formats supportedFormats() const override;
@@ -37,10 +39,22 @@ protected:
 
 private:
     void initialize();
+    void recorderStateChanged();
+    void releaseStream();
+    void abortRecording(RecordingState state);
+    bool configureOutput(const QUrl &fileUrl, const QVariantMap &options);
     bool mkDirPath(const QUrl &fileUrl);
     void selectAndRecord(const QUrl &fileUrl, RecordingMode recordingMode, bool includePointer);
 
     Screencasting *const m_screencasting;
+    ScreencastingStream *m_activeStream = nullptr;
+    quint64 m_streamGeneration = 0;
+    bool m_selectionPending = false;
+    // PipeWire still reports Idle while its producer thread is starting.
+    enum class ProducerState { Inactive, Starting, Started };
+    ProducerState m_producerState = ProducerState::Inactive;
+    // Set once the user stops; the stream may then close while the recorder finishes writing.
+    bool m_stopRequested = false;
     std::unique_ptr<PipeWireRecord> m_recorder;
     QFuture<void> m_recorderFuture;
     int m_frameBytes;

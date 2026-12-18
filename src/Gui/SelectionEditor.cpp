@@ -10,6 +10,7 @@
 #include "DebugUtils.h"
 #include "Geometry.h"
 #include "Selection.h"
+#include "SpectacleCore.h"
 #include "settings.h"
 
 #include <KLocalizedString>
@@ -22,8 +23,10 @@
 #include <QPalette>
 #include <QPixmapCache>
 #include <QQuickItem>
+#include <QPointer>
 #include <QQuickWindow>
 #include <QScreen>
+#include <QTimer>
 #include <QtMath>
 #include <qnamespace.h>
 
@@ -56,6 +59,23 @@ QPointF mapSceneToLogicalGlobalPoint(const QPointF &point, QQuickItem *item)
     return point + G::mapFromPlatformPoint(window->position(), window->devicePixelRatio());
 }
 
+// Crop is the overlay's NoTool. Only then does the overlay itself own left-button gestures
+// and plain right-clicks; with any other tool a press that reaches the overlay was refused by
+// the annotation editor and must not move the selection or change its scope.
+static bool cropOwnsPointer()
+{
+    const auto core = SpectacleCore::instance();
+    if (core->videoMode()) {
+        return true;
+    }
+    const auto document = core->annotationDocument();
+    if (!document) {
+        return true;
+    }
+    const auto type = document->tool()->type();
+    return type == AnnotationTool::NoTool || type == AnnotationTool::CropTool;
+}
+
 // SelectionEditorPrivate =====================
 class SelectionEditorPrivate
 {
@@ -69,6 +89,13 @@ public:
     void cycleScope();
 
     qreal dprRound(qreal value) const;
+
+    // Pointer motion arrives faster than frames are presented. Only the latest sample is
+    // applied, at most once per display refresh; presses, releases and keys flush it first.
+    void queueMotion(QQuickItem *item, const QPointF &scenePosition);
+    void flushMotion();
+    void applyMotion(QQuickItem *item, const QPointF &position);
+    void clearInteraction();
 
     void handleArrowKey(QKeyEvent *event);
 
@@ -147,23 +174,80 @@ public:
     qreal handleRadius = s_handleRadiusMouse;
     bool forceReleaseCapture = false;
     SelectionEditor::Scope scope = SelectionEditor::Region;
-    QRectF lastRegionRect;
     FrozenCaptureState frozenCaptureState;
+    QTimer motionTimer;
+    QPointer<QQuickItem> motionItem;
+    QPointF pendingMousePos;
+    bool motionPending = false;
+    // Whether the current left-button gesture belongs to the crop tool.
+    bool pointerOwned = false;
+    // Whether the owned gesture has moved since its press. Scope changes and release-to-capture
+    // wait for actual movement, so clicks and double-clicks keep a Window or Monitor selection.
+    bool dragStarted = false;
+    QPointF pressPos;
+    // True until a sample has been applied for the frame being prepared. Reopened when that
+    // frame is presented, or after one refresh interval when the sample changed nothing visible.
+    bool frameOpen = true;
 };
 
 SelectionEditorPrivate::SelectionEditorPrivate(SelectionEditor *q)
     : q(q)
     , selection(new Selection(q))
 {
+    motionTimer.setSingleShot(true);
+    motionTimer.setTimerType(Qt::PreciseTimer);
+    QObject::connect(&motionTimer, &QTimer::timeout, q, [this] {
+        frameOpen = true;
+        flushMotion();
+    });
+}
+
+void SelectionEditorPrivate::queueMotion(QQuickItem *item, const QPointF &scenePosition)
+{
+    pendingMousePos = mapSceneToLogicalGlobalPoint(G::dprRound(scenePosition, item->window()->devicePixelRatio()), item);
+    motionItem = item;
+    motionPending = true;
+    if (frameOpen) {
+        flushMotion();
+    }
+}
+
+void SelectionEditorPrivate::flushMotion()
+{
+    if (!motionPending) {
+        return;
+    }
+    motionPending = false;
+    if (!motionItem || !motionItem->window()) {
+        return;
+    }
+    frameOpen = false;
+    const auto screen = motionItem->window()->screen();
+    const qreal rate = screen && screen->refreshRate() > 0 ? screen->refreshRate() : 60;
+    motionTimer.start(qMax(1, qRound(1000 / rate)));
+    applyMotion(motionItem, pendingMousePos);
+}
+
+void SelectionEditorPrivate::clearInteraction()
+{
+    motionTimer.stop();
+    motionPending = false;
+    frameOpen = true;
+    motionItem.clear();
+    pressedKeys.clear();
+    disableArrowKeys = false;
+    pointerOwned = false;
+    dragStarted = false;
+    initialMouseOffset = {};
+    setDragLocation(Location::None);
+    setMagnifierLocation(Location::FollowMouse);
+    setShowMagnifier(false);
 }
 
 void SelectionEditorPrivate::setScope(SelectionEditor::Scope newScope, const QRectF &rect)
 {
     const bool scopeChanged = scope != newScope;
     scope = newScope;
-    if (scope == SelectionEditor::Region && !rect.isEmpty()) {
-        lastRegionRect = rect.normalized();
-    }
     selection->setRect(rect);
     if (scopeChanged) {
         Q_EMIT q->scopeChanged();
@@ -201,18 +285,17 @@ void SelectionEditorPrivate::updateHandlePositions()
     if (minEdgeLength < minDragHandleSpace) {
         offset = (minDragHandleSpace - minEdgeLength) / 2.0;
     } else {
-        const auto translatedScreensRect = screensRect.translated(-screensRect.topLeft());
-
-        offsetTop = top - translatedScreensRect.top() - handleRadius;
+        // Selection and handles are in global logical coordinates, including negative origins.
+        offsetTop = top - screensRect.top() - handleRadius;
         offsetTop = (offsetTop >= 0) ? 0 : offsetTop;
 
-        offsetRight = translatedScreensRect.right() - right - handleRadius + devicePixel;
+        offsetRight = screensRect.right() - right - handleRadius + devicePixel;
         offsetRight = (offsetRight >= 0) ? 0 : offsetRight;
 
-        offsetBottom = translatedScreensRect.bottom() - bottom - handleRadius + devicePixel;
+        offsetBottom = screensRect.bottom() - bottom - handleRadius + devicePixel;
         offsetBottom = (offsetBottom >= 0) ? 0 : offsetBottom;
 
-        offsetLeft = left - translatedScreensRect.left() - handleRadius;
+        offsetLeft = left - screensRect.left() - handleRadius;
         offsetLeft = (offsetLeft >= 0) ? 0 : offsetLeft;
     }
 
@@ -320,7 +403,8 @@ void SelectionEditorPrivate::handleArrowKey(QKeyEvent *event)
 // TODO: change cursor with pointerhandlers in qml?
 void SelectionEditorPrivate::setMouseCursor(QQuickItem *item, const QPointF &pos)
 {
-    const auto mouseState = mouseLocation(pos);
+    // Only a Region selection can be resized or moved; pressing a scoped selection draws anew.
+    const auto mouseState = scope == SelectionEditor::Region ? mouseLocation(pos) : Location::Outside;
     if (mouseState == Location::Outside) {
         item->setCursor(Qt::CrossCursor);
     } else if (mouseState == Location::TopLeft || mouseState == Location::BottomRight) {
@@ -424,9 +508,6 @@ SelectionEditor::SelectionEditor(QObject *parent)
 
     connect(d->selection.get(), &Selection::rectChanged, this, [this]() {
         d->updateHandlePositions();
-        if (d->scope == Region && !d->selection->isEmpty()) {
-            d->lastRegionRect = d->selection->normalized();
-        }
     });
 }
 
@@ -515,8 +596,15 @@ void SelectionEditor::forceReleaseCapture(const bool enabled) const
     d->forceReleaseCapture = enabled;
 }
 
+void SelectionEditor::framePresented()
+{
+    d->frameOpen = true;
+    d->flushMotion();
+}
+
 bool SelectionEditor::acceptSelection(ExportManager::Actions actions)
 {
+    d->flushMotion();
     if (d->screensRect.isEmpty()) {
         return false;
     }
@@ -560,7 +648,7 @@ void SelectionEditor::reset()
         d->screensRect = rect;
         Q_EMIT screensRectChanged();
     }
-
+    d->clearInteraction();
     auto remember = Settings::rememberSelectionRect();
     if (remember == Settings::Never) {
         d->selection->setRect({});
@@ -577,15 +665,25 @@ void SelectionEditor::reset()
 bool SelectionEditor::eventFilter(QObject *watched, QEvent *event)
 {
     if (const auto window = qobject_cast<CaptureWindow *>(watched)) {
-        if (event->type() == QEvent::MouseButtonPress) {
-            auto mouseEvent = static_cast<QMouseEvent *>(event);
-            if (mouseEvent->button() == Qt::RightButton) {
-                mousePressEvent(window->contentItem(), mouseEvent);
+        switch (event->type()) {
+        case QEvent::MouseButtonPress:
+        case QEvent::MouseButtonRelease:
+        case QEvent::MouseButtonDblClick:
+        case QEvent::MouseMove:
+        case QEvent::Wheel:
+            // While a decision is pending on the interactive overlay, the others stay inert.
+            if (CaptureWindow::isInteractionHeld() && !window->isInteractive()) {
+                event->accept();
                 return true;
             }
-        } else if (event->type() == QEvent::MouseButtonRelease && static_cast<QMouseEvent *>(event)->button() == Qt::RightButton) {
-            event->accept();
-            return true;
+            if (event->type() == QEvent::MouseButtonPress) {
+                // A press on an overlay that is not interactive (entered mid-drag or while typing
+                // elsewhere) moves the editor here before the press is delivered.
+                window->claimInteraction();
+            }
+            break;
+        default:
+            break;
         }
         return false;
     }
@@ -626,12 +724,22 @@ bool SelectionEditor::eventFilter(QObject *watched, QEvent *event)
 
 void SelectionEditor::keyPressEvent(QQuickItem *item, QKeyEvent *event)
 {
-    d->pressedKeys.insert(event->keyCombination().key());
     Q_UNUSED(item);
+    // A pending decision owns the keyboard; the overlay must not accept or nudge behind it.
+    if (CaptureWindow::isInteractionHeld()) {
+        return;
+    }
+    d->flushMotion();
+    d->pressedKeys.insert(event->keyCombination().key());
     switch (event->key()) {
     case Qt::Key_Return:
     case Qt::Key_Enter:
-        acceptSelection();
+        // Enter finishes a transform or placement before it can accept the capture.
+        if (const auto document = SpectacleCore::instance()->annotationDocument(); document && document->transformActive()) {
+            document->commitSelectionTransform();
+        } else if ((event->modifiers() & ~Qt::KeypadModifier) == Qt::NoModifier) {
+            acceptSelection();
+        }
         event->accept();
         break;
     case Qt::Key_Up:
@@ -678,10 +786,7 @@ void SelectionEditor::hoverMoveEvent(QQuickItem *item, QHoverEvent *event)
     if (!item->window() || !item->window()->screen()) {
         return;
     }
-    auto scenePosition = G::dprRound(event->scenePosition(), item->window()->devicePixelRatio());
-    d->mousePos = mapSceneToLogicalGlobalPoint(scenePosition, item);
-    Q_EMIT mousePositionChanged();
-    d->setMouseCursor(item, d->mousePos);
+    d->queueMotion(item, event->scenePosition());
 }
 
 void SelectionEditor::mousePressEvent(QQuickItem *item, QMouseEvent *event)
@@ -697,19 +802,29 @@ void SelectionEditor::mousePressEvent(QQuickItem *item, QMouseEvent *event)
     }
 
     if (event->button() & (Qt::LeftButton | Qt::RightButton)) {
-        item->setFocus(true);
+        if (!cropOwnsPointer()) {
+            return;
+        }
+        d->flushMotion();
         auto scenePosition = G::dprRound(event->scenePosition(), item->window()->devicePixelRatio());
         d->mousePos = mapSceneToLogicalGlobalPoint(scenePosition, item);
         Q_EMIT mousePositionChanged();
         if (event->button() & Qt::RightButton) {
-            d->cycleScope();
+            // Shift+right belongs to the editor's layer move, even when it misses every layer.
+            // A right-click during a crop drag must not change the scope under it.
+            if (event->modifiers() == Qt::NoModifier && !d->pointerOwned) {
+                d->cycleScope();
+            }
             event->accept();
             return;
         }
-        if (d->scope != Region) {
-            d->setScope(Region, d->lastRegionRect);
-        }
-        d->setDragLocation(d->mouseLocation(d->mousePos));
+        item->setFocus(true);
+        d->pointerOwned = true;
+        d->dragStarted = false;
+        d->pressPos = d->mousePos;
+        // A Window, Monitor or All Screens selection stays until the pointer actually moves, so a
+        // click or double-click acts on it. A drag from it draws a new region.
+        d->setDragLocation(d->scope == Region ? d->mouseLocation(d->mousePos) : Location::Outside);
         d->setMagnifierLocation(d->dragLocation);
         d->initialMouseOffset = d->determineInitialMouseOffset();
         d->disableArrowKeys = true;
@@ -751,95 +866,124 @@ void SelectionEditor::mouseMoveEvent(QQuickItem *item, QMouseEvent *event)
     if (!item->window() || !item->window()->screen()) {
         return;
     }
+    d->queueMotion(item, event->scenePosition());
+    event->accept();
+}
 
-    auto scenePosition = G::dprRound(event->scenePosition(), item->window()->devicePixelRatio());
-    d->mousePos = mapSceneToLogicalGlobalPoint(scenePosition, item);
-    Q_EMIT mousePositionChanged();
-    d->setMagnifierLocation(d->dragLocation);
-    switch (d->dragLocation) {
+void SelectionEditorPrivate::applyMotion(QQuickItem *item, const QPointF &position)
+{
+    // A stationary hover refresh must not steal the lens back from a keyboard nudge.
+    const bool moved = position != mousePos;
+    mousePos = position;
+    Q_EMIT q->mousePositionChanged();
+    if (dragLocation != Location::None) {
+        if (!dragStarted) {
+            if (position == pressPos) {
+                return;
+            }
+            dragStarted = true;
+            if (scope != SelectionEditor::Region) {
+                setScope(SelectionEditor::Region, {});
+            }
+        }
+        setMagnifierLocation(dragLocation);
+    } else if (moved) {
+        setMagnifierLocation(Location::FollowMouse);
+    }
+    switch (dragLocation) {
     case Location::None: {
-        d->setMouseCursor(item, d->mousePos);
+        setMouseCursor(item, mousePos);
         break;
     }
     case Location::TopLeft:
     case Location::TopRight:
     case Location::BottomRight:
     case Location::BottomLeft: {
-        const auto adjustedMousePos = d->mousePos - d->initialMouseOffset;
-        const bool afterX = adjustedMousePos.x() >= d->startPos.x();
-        const bool afterY = adjustedMousePos.y() >= d->startPos.y();
-        d->selection->setRect(afterX ? d->startPos.x() : adjustedMousePos.x(),
-                              afterY ? d->startPos.y() : adjustedMousePos.y(),
-                              qAbs(adjustedMousePos.x() - d->startPos.x()) + (afterX ? d->devicePixel : 0),
-                              qAbs(adjustedMousePos.y() - d->startPos.y()) + (afterY ? d->devicePixel : 0));
+        const auto adjustedMousePos = mousePos - initialMouseOffset;
+        const bool afterX = adjustedMousePos.x() >= startPos.x();
+        const bool afterY = adjustedMousePos.y() >= startPos.y();
+        selection->setRect(afterX ? startPos.x() : adjustedMousePos.x(),
+                           afterY ? startPos.y() : adjustedMousePos.y(),
+                           qAbs(adjustedMousePos.x() - startPos.x()) + (afterX ? devicePixel : 0),
+                           qAbs(adjustedMousePos.y() - startPos.y()) + (afterY ? devicePixel : 0));
         break;
     }
     case Location::Outside: {
-        d->selection->setRect(qMin(d->mousePos.x(), d->startPos.x()),
-                              qMin(d->mousePos.y(), d->startPos.y()),
-                              qAbs(d->mousePos.x() - d->startPos.x()) + d->devicePixel,
-                              qAbs(d->mousePos.y() - d->startPos.y()) + d->devicePixel);
+        selection->setRect(qMin(mousePos.x(), startPos.x()),
+                           qMin(mousePos.y(), startPos.y()),
+                           qAbs(mousePos.x() - startPos.x()) + devicePixel,
+                           qAbs(mousePos.y() - startPos.y()) + devicePixel);
         break;
     }
     case Location::Top:
     case Location::Bottom: {
-        const auto adjustedMousePos = d->mousePos - d->initialMouseOffset;
-        const bool afterY = adjustedMousePos.y() >= d->startPos.y();
-        d->selection->setRect(d->selection->x(),
-                              afterY ? d->startPos.y() : adjustedMousePos.y(),
-                              d->selection->width(),
-                              qAbs(adjustedMousePos.y() - d->startPos.y()) + (afterY ? d->devicePixel : 0));
+        const auto adjustedMousePos = mousePos - initialMouseOffset;
+        const bool afterY = adjustedMousePos.y() >= startPos.y();
+        selection->setRect(selection->x(),
+                           afterY ? startPos.y() : adjustedMousePos.y(),
+                           selection->width(),
+                           qAbs(adjustedMousePos.y() - startPos.y()) + (afterY ? devicePixel : 0));
         break;
     }
     case Location::Right:
     case Location::Left: {
-        const auto adjustedMousePos = d->mousePos - d->initialMouseOffset;
-        const bool afterX = adjustedMousePos.x() >= d->startPos.x();
-        d->selection->setRect(afterX ? d->startPos.x() : adjustedMousePos.x(),
-                              d->selection->y(),
-                              qAbs(adjustedMousePos.x() - d->startPos.x()) + (afterX ? d->devicePixel : 0),
-                              d->selection->height());
+        const auto adjustedMousePos = mousePos - initialMouseOffset;
+        const bool afterX = adjustedMousePos.x() >= startPos.x();
+        selection->setRect(afterX ? startPos.x() : adjustedMousePos.x(),
+                           selection->y(),
+                           qAbs(adjustedMousePos.x() - startPos.x()) + (afterX ? devicePixel : 0),
+                           selection->height());
         break;
     }
     case Location::Inside: {
-        // We use some math here to figure out if the diff with which we move the rectangle
-        QRectF newRect(d->mousePos - d->startPos + d->initialTopLeft, d->selection->sizeF());
-        d->selection->setRect(G::rectBounded(newRect, d->screensRect));
+        QRectF newRect(mousePos - startPos + initialTopLeft, selection->sizeF());
+        selection->setRect(G::rectBounded(newRect, screensRect));
         break;
     }
     default:
         break;
     }
-
-    event->accept();
 }
 
 void SelectionEditor::mouseReleaseEvent(QQuickItem *item, QMouseEvent *event)
 {
-    switch (event->button()) {
-    case Qt::LeftButton:
-        if (d->dragLocation == Location::Outside && (Settings::useReleaseToCapture() || d->forceReleaseCapture)) {
-            acceptSelection();
-        } else {
-            d->disableArrowKeys = false;
-            if (d->dragLocation == Location::Inside) {
-                item->setCursor(Qt::OpenHandCursor);
-            }
-        }
-        break;
-    default:
-        break;
+    d->flushMotion();
+    if (!d->pointerOwned || event->button() != Qt::LeftButton) {
+        return;
     }
+    if (d->dragLocation != Location::None && item->window()) {
+        // The release carries the true end of the drag; a click without motion stays a click.
+        const auto scenePosition = G::dprRound(event->scenePosition(), item->window()->devicePixelRatio());
+        const auto position = mapSceneToLogicalGlobalPoint(scenePosition, item);
+        if (position != d->mousePos) {
+            d->applyMotion(item, position);
+        }
+    }
+    const auto releasedLocation = d->dragLocation;
+    const bool dragged = d->dragStarted;
+    d->pointerOwned = false;
+    d->dragStarted = false;
+    d->disableArrowKeys = false;
     d->setDragLocation(Location::None);
     d->setMagnifierLocation(Location::FollowMouse);
     d->initialMouseOffset = {};
+    if (releasedLocation == Location::Outside && dragged && (Settings::useReleaseToCapture() || d->forceReleaseCapture)) {
+        acceptSelection();
+    } else if (releasedLocation == Location::Inside) {
+        item->setCursor(Qt::OpenHandCursor);
+    }
     event->accept();
 }
 
 void SelectionEditor::mouseDoubleClickEvent(QQuickItem *item, QMouseEvent *event)
 {
-    Q_UNUSED(item)
-    if (event->button() == Qt::LeftButton && (d->selection->contains(d->mousePos) || d->selection->isEmpty())) {
+    d->flushMotion();
+    if (event->button() != Qt::LeftButton || !item->window() || !cropOwnsPointer()) {
+        return;
+    }
+    const auto scenePosition = G::dprRound(event->scenePosition(), item->window()->devicePixelRatio());
+    const auto position = mapSceneToLogicalGlobalPoint(scenePosition, item);
+    if (d->selection->contains(position)) {
         acceptSelection();
     }
     d->setMagnifierLocation(Location::FollowMouse);

@@ -8,6 +8,13 @@
 
 namespace
 {
+// Adjacent monitors and windows share an edge; a point on it belongs to the next rect.
+bool hit(const QRectF &rect, const QPointF &point)
+{
+    const auto r = rect.normalized();
+    return !r.isEmpty() && point.x() >= r.left() && point.x() < r.right() && point.y() >= r.top() && point.y() < r.bottom();
+}
+
 const FrozenWindow *windowById(const FrozenCaptureState &state, quint32 id)
 {
     for (const auto &window : state.windows) {
@@ -60,7 +67,7 @@ CaptureScopeResolution resolveWindow(const QPointF &pointer, const FrozenCapture
 {
     for (const auto &window : state.windows) {
         const auto hitRect = window.frameRect.isEmpty() ? window.clientRect : window.frameRect;
-        if (!window.available || hitRect.isEmpty() || !hitRect.contains(pointer)) {
+        if (!window.available || !hit(hitRect, pointer)) {
             continue;
         }
         const auto rootId = rootTransientId(state, window);
@@ -80,7 +87,7 @@ CaptureScopeResolution resolveWindow(const QPointF &pointer, const FrozenCapture
 CaptureScopeResolution resolveMonitor(const QPointF &pointer, const FrozenCaptureState &state)
 {
     for (const auto &monitor : state.monitors) {
-        if (monitor.contains(pointer)) {
+        if (hit(monitor, pointer)) {
             return {CaptureScopeKind::Monitor, monitor, true};
         }
     }
@@ -106,7 +113,7 @@ CaptureScopeResolution resolvePointer(const QPointF &pointer, const QRectF &scre
 CaptureScopeResolution
 resolveCaptureScope(CaptureScopeKind scope, const QPointF &pointer, const QRectF &region, const QRectF &screensRect, const FrozenCaptureState &state)
 {
-    const bool inside = !region.isEmpty() && region.normalized().contains(pointer);
+    const bool inside = hit(region, pointer);
     if (!inside || scope == CaptureScopeKind::Region || scope == CaptureScopeKind::AllScreens) {
         return resolvePointer(pointer, screensRect, state);
     }

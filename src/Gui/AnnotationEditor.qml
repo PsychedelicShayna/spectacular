@@ -124,7 +124,7 @@ AnnotationViewport {
 
         // The capture overlay must not accept or cancel the capture behind the question.
         function holdCapture(held) {
-            if (root.captureMode && typeof contextWindow.holdInteraction === "function")
+            if (root.captureMode)
                 contextWindow.holdInteraction(held);
         }
 
@@ -144,9 +144,9 @@ AnnotationViewport {
             }
             answered = true;
             if (root.captureMode) {
-                // A refused accept (nothing selected to capture) explains itself through an
-                // inline message and leaves the image placed with its handles: Enter keeps it
-                // in the capture, Escape removes it. The button box closes the question either way.
+                // A refused accept (nothing selected to capture) explains itself in the overlay
+                // and leaves the image placed with its handles: Enter keeps it in the capture,
+                // Escape removes it. The button box closes the question either way.
                 if (fit)
                     SpectacleCore.acceptCaptureAndPlace(targetDocument, layerId);
                 else

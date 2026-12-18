@@ -8,7 +8,6 @@
 #include "qwayland-zkde-screencast-unstable-v1.h"
 #include <QDebug>
 #include <QGuiApplication>
-#include <QPointer>
 #include <QRect>
 #include <QtWaylandClient/QWaylandClientExtensionTemplate>
 #include <QtWaylandClient/qtwaylandclientversion.h>
@@ -29,7 +28,6 @@ public:
         if (isInitialized()) {
             close();
         }
-        q->deleteLater();
     }
 
     void zkde_screencast_stream_unstable_v1_created(uint32_t node) override
@@ -49,7 +47,7 @@ public:
     }
 
     std::optional<uint> m_nodeId;
-    QPointer<ScreencastingStream> q;
+    ScreencastingStream *const q;
 };
 
 ScreencastingStream::ScreencastingStream(QObject *parent)

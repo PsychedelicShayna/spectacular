@@ -224,25 +224,16 @@ SpectacleCore::SpectacleCore(QObject *parent)
             SpectacleWindow::setTitleForAll(SpectacleWindow::Timer);
         }
     };
-    // The countdown's finish is queued; a capture requested or cancelled in the meantime retires it.
-    auto onFinished = [this]() {
-        QMetaObject::invokeMethod(
-            this,
-            [this, generation = m_captureGeneration] {
-                if (generation != m_captureGeneration) {
-                    return;
-                }
-                m_grabInFlight = true;
-                m_imagePlatform->doGrab(ImagePlatform::ShutterMode::Immediate, m_lastGrabMode, m_lastIncludePointer, m_lastIncludeDecorations, m_lastIncludeShadow);
-            },
-            Qt::QueuedConnection);
-    };
-    QObject::connect(delayAnimation, &QVariantAnimation::stateChanged, this, onStateChanged, Qt::QueuedConnection);
-    QObject::connect(delayAnimation, &QVariantAnimation::valueChanged, this, onValueChanged, Qt::QueuedConnection);
-    QObject::connect(delayAnimation, &QVariantAnimation::finished, this, onFinished);
+    // Both the countdown and the hide delay dispatch through a single cancellable timer, which
+    // retireCapture() stops, so a superseded or cancelled countdown never grabs.
     connect(&m_grabTimer, &QTimer::timeout, this, [this] {
         m_grabInFlight = true;
         m_imagePlatform->doGrab(ImagePlatform::ShutterMode::Immediate, m_lastGrabMode, m_lastIncludePointer, m_lastIncludeDecorations, m_lastIncludeShadow);
+    });
+    connect(delayAnimation, &QVariantAnimation::stateChanged, this, onStateChanged);
+    connect(delayAnimation, &QVariantAnimation::valueChanged, this, onValueChanged);
+    connect(delayAnimation, &QVariantAnimation::finished, this, [this] {
+        m_grabTimer.start(0);
     });
 
     m_imagePlatform = loadImagePlatform();
@@ -340,11 +331,28 @@ SpectacleCore::SpectacleCore(QObject *parent)
     });
 
     // essential connections
-    connect(
-        SelectionEditor::instance(),
-        &SelectionEditor::accepted,
-        this,
-        [this](const QRectF &rect, const ExportManager::Actions &actions) {
+    connect(SelectionEditor::instance(), &SelectionEditor::accepted, this, [this](const QRectF &rect, ExportManager::Actions actions) {
+        // Keep teardown out of the input handler, but never apply its rectangle to
+        // a replacement capture or consume that capture's output destination. Everything that
+        // identifies the capture is recorded here, while the emitting overlay's capture is current.
+        const auto generation = m_captureGeneration;
+        const QPointer<AnnotationDocument> pending = m_pendingDocument.get();
+        const bool video = m_videoMode;
+        // The overlay's Yes travels with this capture only; anything naming another
+        // document is left for that document's own acceptance.
+        QImage placementImage;
+        if (!video && pending) {
+            if (m_placeAfterAccept.document == pending) {
+                placementImage = std::exchange(m_placeAfterAccept, {}).image;
+            }
+            if (m_fitPlacement.document == pending) {
+                m_fitPlacement = {};
+            }
+        }
+        QMetaObject::invokeMethod(this, [this, rect, actions, generation, pending, video, placementImage = std::move(placementImage)] {
+            if (generation != m_captureGeneration || video != m_videoMode || (!video && (!pending || pending != m_pendingDocument.get()))) {
+                return;
+            }
             m_returnToViewer = m_startMode == StartMode::Gui;
             if (m_videoMode) {
                 const auto captureWindows = CaptureWindow::instances();
@@ -378,27 +386,14 @@ SpectacleCore::SpectacleCore(QObject *parent)
                 setCurrentVideo({});
                 m_videoPlatform->startRecording(output, VideoPlatform::Region, {{rectKey, rect}}, includePointer);
             } else {
-                if (!m_pendingDocument) {
-                    showErrorMessage(i18nc("@info", "There is no pending screenshot to accept."));
-                    return;
-                }
-                // The overlay's Yes travels with this capture only; anything naming another
-                // document is left for that document's own acceptance.
-                PendingPlacement placement;
-                if (m_placeAfterAccept.document == m_pendingDocument.get()) {
-                    placement = std::exchange(m_placeAfterAccept, {});
-                }
-                if (m_fitPlacement.document == m_pendingDocument.get()) {
-                    m_fitPlacement = {};
-                }
                 SpectacleWindow::setVisibilityForCaptureWindows(QWindow::Hidden);
                 deleteCaptureWindows();
                 // The selection is in global logical coordinates; the document starts at the source origin.
-                m_pendingDocument->cropCanvas(rect.translated(-m_pendingMetadata.origin));
-                acceptCapture(std::move(m_pendingDocument), m_pendingMetadata, actions, placement.image);
+                m_pendingDocument->cropCanvas(ImageMetaData::documentRect(rect, m_pendingMetadata.origin));
+                acceptCapture(std::move(m_pendingDocument), m_pendingMetadata, actions, placementImage);
             }
-        },
-        Qt::QueuedConnection);
+        }, Qt::QueuedConnection);
+    }, Qt::DirectConnection);
 
     connect(imagePlatform, &ImagePlatform::newScreenshotTaken, this, [this](const QImage &image) {
         m_grabInFlight = false;
@@ -433,6 +428,10 @@ SpectacleCore::SpectacleCore(QObject *parent)
         Q_EMIT currentSessionChanged();
         ExportManager::instance()->updateTimestamp();
         initCaptureWindows(CaptureWindow::Image);
+        if (m_captureWindows.empty()) {
+            Q_EMIT m_imagePlatform->newScreenshotFailed(i18nc("@info", "No screen matches the captured image."));
+            return;
+        }
         SpectacleWindow::setTitleForCaptureWindows(SpectacleWindow::Unsaved);
         SpectacleWindow::setVisibilityForCaptureWindows(QWindow::FullScreen);
         // SelectionEditor::reset has to be delayed until after all the DPRs are correct on Wayland.
@@ -991,10 +990,17 @@ SpectacleCore::SpectacleCore(QObject *parent)
     connect(qApp, &QApplication::screenRemoved, this, [this](QScreen *screen) {
         // It's dangerous to erase from within a for loop, so we use std::find_if
         auto hasScreen = [screen](const CaptureWindow::UniquePointer &window) {
-            return window->screen() == screen;
+            return window->screenToFollow() == screen;
         };
         auto it = std::find_if(m_captureWindows.begin(), m_captureWindows.end(), hasScreen);
         if (it != m_captureWindows.end()) {
+            // Only individual monitor removal needs a successor, never whole-capture teardown.
+            if ((*it)->isInteractive() && m_captureWindows.size() > 1) {
+                auto &survivor = it == m_captureWindows.begin() ? m_captureWindows.back() : m_captureWindows.front();
+                // A question on the departing screen must not prevent the survivor taking focus.
+                (*it)->holdInteraction(false);
+                survivor->claimInteraction();
+            }
             m_captureWindows.erase(it);
         }
     });
@@ -1676,10 +1682,10 @@ QRectF SpectacleCore::pendingCaptureRect() const
     if (editor->scope() != SelectionEditor::AllScreens) {
         const auto selection = editor->selection()->normalized();
         if (!selection.isEmpty()) {
-            return selection.translated(-origin);
+            return ImageMetaData::documentRect(selection, origin);
         }
     }
-    return editor->screensRect().isEmpty() ? m_pendingDocument->canvasRect() : editor->screensRect().translated(-origin);
+    return editor->screensRect().isEmpty() ? m_pendingDocument->canvasRect() : ImageMetaData::documentRect(editor->screensRect(), origin);
 }
 
 quint64 SpectacleCore::placeImage(AnnotationDocument *document, const QImage &image, const QRectF &targetRect)
@@ -1733,8 +1739,9 @@ bool SpectacleCore::acceptCaptureAndPlace(AnnotationDocument *document, quint64 
     m_placeAfterAccept = std::exchange(m_fitPlacement, {});
     if (!SelectionEditor::instance()->acceptSelection()) {
         // The image stays placed with its handles; the question is closed and not asked again.
+        // The overlay that asked shows why, since the viewer's messages are not on screen.
         m_placeAfterAccept = {};
-        InlineMessageModel::instance()->push(InlineMessageModel::Warning, i18nc("@info", "Select the area to capture first."));
+        Q_EMIT captureRefused(document, i18nc("@info", "Select the area to capture first."));
         return false;
     }
     // The accepted capture is rendered later, from the document without the image.
@@ -2456,7 +2463,10 @@ void SpectacleCore::activate(const QStringList &arguments, const QString &workin
                 takeNewScreenshot(grabMode, 0, includePointer, includeDecorations, includeShadow);
                 break;
             case Actions::FocusWindow:
-                if (auto viewer = ViewerWindow::instance()) {
+                if (!m_captureWindows.empty()) {
+                    SpectacleWindow::setVisibilityForCaptureWindows(QWindow::FullScreen);
+                    CaptureWindow::focusInteractive();
+                } else if (auto viewer = ViewerWindow::instance()) {
                     viewer->unminimize();
                     viewer->requestActivate();
                 }
@@ -2482,10 +2492,11 @@ void SpectacleCore::takeNewScreenshot(ImagePlatform::GrabMode grabMode, int time
     InlineMessageModel::instance()->clear();
     m_cliOptions[CommandLineOptions::EditExisting] = false;
 
-    // A countdown or delayed grab of an earlier request must not fire into this one.
+    // A countdown, delayed grab or backend request of an earlier request must not fire into this one.
     ++m_captureGeneration;
     m_delayAnimation->stop();
     m_grabTimer.stop();
+    m_imagePlatform->cancelGrab();
 
     m_lastGrabMode = grabMode;
     m_lastIncludePointer = includePointer;
@@ -2613,6 +2624,11 @@ void SpectacleCore::retireCapture()
         // The window title showed the countdown.
         SpectacleWindow::setTitleForAll(SpectacleWindow::Previous);
         updateWindowTitle();
+    }
+    // The backend's outstanding request is retired too. Only a backend that guarantees no
+    // result can follow frees the slot; otherwise its completion still clears it.
+    if (m_imagePlatform->cancelGrab()) {
+        m_grabInFlight = false;
     }
     m_outputUrl.clear();
     m_cliOptions.fill(false);
@@ -2965,16 +2981,16 @@ void SpectacleCore::initCaptureWindows(CaptureWindow::Mode mode)
 
     auto engine = getQmlEngine();
     const auto screens = qApp->screens();
+    // The document starts at the capture's global origin, which is negative left of or above the primary screen.
+    const QPointF origin = mode == CaptureWindow::Image && m_pendingDocument ? m_pendingMetadata.origin : QPointF();
     for (auto *screen : screens) {
         const auto screenRect = Geometry::mapFromPlatformRect(screen->geometry(), screen->devicePixelRatio());
         // Don't show windows for screens that don't have an image.
         auto document = annotationDocument();
-        // The document starts at the capture's global origin, which is negative left of or above the primary screen.
-        const QPointF origin = m_pendingDocument ? m_pendingMetadata.origin : QPointF();
-        if (!m_videoMode && document && !document->canvasRect().isEmpty() && !screenRect.intersects(document->canvasRect().translated(origin))) {
+        if (!m_videoMode && document && !document->canvasRect().isEmpty() && !ImageMetaData::documentRect(screenRect, origin).intersects(document->canvasRect())) {
             continue;
         }
-        m_captureWindows.emplace_back(CaptureWindow::makeUnique(mode, screen, engine));
+        m_captureWindows.emplace_back(CaptureWindow::makeUnique(mode, screen, engine, origin));
     }
 }
 

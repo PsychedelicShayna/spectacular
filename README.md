@@ -84,6 +84,16 @@ history thumbnail. Copy, Save As and Extract Text use the preview you see.
 If you close a tab during a transform, **Cancel** leaves the handles active.
 Press Escape to undo the preview, or choose **Save** to keep it.
 
+## Cancelling a capture
+
+On X11, middle-click or right-click to cancel a capture waiting for a click.
+Escape also cancels unless another application has reserved it. Other keys
+still go to the focused application.
+
+For a region capture, the controls follow the pointer between monitors. When
+you adjust a selection with the keyboard, the magnifier follows the edge you
+are changing.
+
 ## Get help
 You can get help in :
 * Forum: https://discuss.kde.org/tag/spectacle

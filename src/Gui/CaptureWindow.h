@@ -17,8 +17,12 @@ class CaptureWindow : public SpectacleWindow
 {
     Q_OBJECT
     Q_PROPERTY(QScreen *screenToFollow READ screenToFollow NOTIFY screenToFollowChanged FINAL)
+    Q_PROPERTY(QPointF documentOrigin READ documentOrigin CONSTANT FINAL)
     Q_PROPERTY(qreal maxDevicePixelRatio READ maxDevicePixelRatio NOTIFY maxDevicePixelRatioChanged FINAL)
     Q_PROPERTY(QList<CaptureWindow *> captureWindows READ instances CONSTANT FINAL)
+    /// Whether this overlay carries the editor, toolbars and keyboard focus. Exactly one
+    /// overlay does: the one the pointer last entered with no button held.
+    Q_PROPERTY(bool interactive READ isInteractive NOTIFY interactiveChanged FINAL)
 
 public:
     enum Mode {
@@ -28,13 +32,24 @@ public:
 
     using UniquePointer = std::unique_ptr<CaptureWindow, void (*)(CaptureWindow *)>;
 
-    static UniquePointer makeUnique(Mode mode, QScreen *screen, QQmlEngine *engine, QWindow *parent = nullptr);
+    static UniquePointer makeUnique(Mode mode, QScreen *screen, QQmlEngine *engine, const QPointF &documentOrigin);
 
     static QList<CaptureWindow *> instances();
 
     QScreen *screenToFollow() const;
+    QPointF documentOrigin() const { return m_documentOrigin; }
+    static void focusInteractive();
 
     static qreal maxDevicePixelRatio();
+
+    bool isInteractive() const;
+    // Makes this overlay the one carrying the editor, e.g. when it is clicked while another has it.
+    void claimInteraction();
+
+    /// While held, the interactive overlay keeps the editor and the other overlays ignore
+    /// pointer input. Used while a decision is pending on the interactive overlay.
+    Q_INVOKABLE void holdInteraction(bool held);
+    static bool isInteractionHeld();
 
 public Q_SLOTS:
     bool accept();
@@ -48,20 +63,30 @@ Q_SIGNALS:
     void screenToFollowChanged();
     void maxDevicePixelRatioChanged();
     void allExposed();
+    void interactiveChanged();
 
 protected:
     void exposeEvent(QExposeEvent *event) override;
     void mousePressEvent(QMouseEvent *event) override;
+    void keyReleaseEvent(QKeyEvent *event) override;
     void showEvent(QShowEvent *event) override;
+    bool event(QEvent *event) override;
 
 private:
-    explicit CaptureWindow(Mode mode, QScreen *screen, QQmlEngine *engine, QWindow *parent = nullptr);
+    explicit CaptureWindow(Mode mode, QScreen *screen, QQmlEngine *engine, const QPointF &documentOrigin);
     ~CaptureWindow();
 
     void setMode(CaptureWindow::Mode mode);
     void syncGeometryWithScreen();
+    void focusIfInteractive();
+    static void setInteractiveWindow(CaptureWindow *window);
+    static bool isEditingText();
+    static void handOverToPointerScreen();
 
     QPointer<QScreen> m_screenToFollow;
+    const QPointF m_documentOrigin;
     static QList<CaptureWindow *> s_captureWindowInstances;
     static qreal s_maxDevicePixelRatio;
+    static CaptureWindow *s_interactiveWindow;
+    static bool s_interactionHeld;
 };
