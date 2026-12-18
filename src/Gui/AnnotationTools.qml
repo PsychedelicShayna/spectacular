@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: LGPL-2.0-or-later
+/* SPDX-FileCopyrightText: 2026 Alexandra Shayna Kömmerling
+ * SPDX-License-Identifier: LGPL-2.0-or-later
  */
 
 import QtQuick

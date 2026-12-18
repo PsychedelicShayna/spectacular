@@ -18,7 +18,6 @@
 #include "SpectacleCore.h"
 
 #include <QApplication>
-#include <QColorDialog>
 #include <QFontDialog>
 #include <QPointer>
 
@@ -40,41 +39,12 @@ void commitActiveTransform()
     }
 }
 
-// Font and colour edits target the selected object when the user is editing it,
-// and the tool's defaults otherwise.
+// Font edits target the selected object when the user is editing it, and the tool's
+// defaults otherwise.
 bool editsSelection(const AnnotationTool *tool, const SelectedItemWrapper *wrapper)
 {
     return tool->type() == AnnotationTool::SelectTool
         || (tool->type() == AnnotationTool::TextTool && wrapper->options().testFlag(AnnotationTool::TextOption));
-}
-
-bool isColorOption(int option)
-{
-    return option == AnnotationTool::StrokeOption || option == AnnotationTool::FillOption || option == AnnotationTool::FontOption;
-}
-
-template<typename Target>
-QColor colorOf(const Target *target, int option)
-{
-    if (option == AnnotationTool::StrokeOption) {
-        return target->strokeColor();
-    }
-    if (option == AnnotationTool::FillOption) {
-        return target->fillColor();
-    }
-    return target->fontColor();
-}
-
-template<typename Target>
-void setColorOf(Target *target, int option, const QColor &color)
-{
-    if (option == AnnotationTool::StrokeOption) {
-        target->setStrokeColor(color);
-    } else if (option == AnnotationTool::FillOption) {
-        target->setFillColor(color);
-    } else {
-        target->setFontColor(color);
-    }
 }
 }
 
@@ -421,77 +391,6 @@ void SpectacleWindow::showFontDialog()
     dialog->setModal(false);
     dialog->show();
 }
-
-void SpectacleWindow::showColorDialog(int option)
-{
-    if (!isColorOption(option)) {
-        qmlWarning(this) << "invalid option argument";
-        return;
-    }
-    QPointer<AnnotationDocument> document = SpectacleCore::instance()->annotationDocument();
-    if (!document) {
-        return;
-    }
-    auto tool = document->tool();
-    auto wrapper = document->selectedItemWrapper();
-    const QColor color = editsSelection(tool, wrapper) ? colorOf(wrapper, option) : colorOf(tool, option);
-
-    auto dialog = new QColorDialog(color);
-    dialog->setAttribute(Qt::WA_DeleteOnClose);
-    dialog->setOption(QColorDialog::ShowAlphaChannel);
-
-    setWidgetTransientParent(dialog, this);
-
-    if (flags().testFlag(Qt::WindowStaysOnTopHint)) {
-        dialog->setWindowFlag(Qt::WindowStaysOnTopHint);
-    }
-
-    // Same targeting rule as the font dialog: only the originating document, while current.
-    connect(dialog, &QColorDialog::colorSelected, this, [document, option](const QColor &color) {
-        if (!document || document != SpectacleCore::instance()->annotationDocument()) {
-            return;
-        }
-        auto tool = document->tool();
-        auto wrapper = document->selectedItemWrapper();
-        if (tool->type() == AnnotationTool::SelectTool) {
-            setColorOf(wrapper, option, color);
-            wrapper->commitChanges();
-        } else if (editsSelection(tool, wrapper)) {
-            setColorOf(tool, option, color);
-            setColorOf(wrapper, option, color);
-            wrapper->commitChanges();
-        } else {
-            setColorOf(tool, option, color);
-        }
-    });
-
-    dialog->open();
-}
-
-void SpectacleWindow::showCanvasColorDialog()
-{
-    QPointer<AnnotationDocument> document = SpectacleCore::instance()->annotationDocument();
-    if (!document) {
-        return;
-    }
-
-    auto dialog = new QColorDialog(document->canvasBackground());
-    dialog->setAttribute(Qt::WA_DeleteOnClose);
-    dialog->setOption(QColorDialog::ShowAlphaChannel);
-    setWidgetTransientParent(dialog, this);
-
-    if (flags().testFlag(Qt::WindowStaysOnTopHint)) {
-        dialog->setWindowFlag(Qt::WindowStaysOnTopHint);
-    }
-
-    connect(dialog, &QColorDialog::colorSelected, this, [document](const QColor &color) {
-        if (document && document == SpectacleCore::instance()->annotationDocument()) {
-            document->setCanvasBackground(color);
-        }
-    });
-    dialog->open();
-}
-
 
 void SpectacleWindow::mousePressEvent(QMouseEvent *event)
 {

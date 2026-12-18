@@ -39,7 +39,8 @@ EmptyPage {
     // The canvas origin last shown, so growth to the left or top can be compensated.
     property point shownCanvasOrigin: Qt.point(0, 0)
 
-    signal imageInsertRequested(url url, point center)
+    // `document` is the document the insertion was made in: SpectacleCore.insertImage takes it.
+    signal imageInsertRequested(url url, point center, AnnotationDocument document)
 
     // The viewport size the current position was made for. While the actual size differs, a
     // resize is settling and the offsets are not yet meaningful.
@@ -70,18 +71,24 @@ EmptyPage {
         flickable.contentY = y;
     }
 
-    function writeViewState() {
+    // The zoom is remembered once the user has chosen a view, by zooming or by panning; until
+    // then the view keeps following fitZoom and session.zoom stays at 0. `moved` marks an offset
+    // change nobody but the user makes: restores, resizes and refits suppress these writes.
+    function writeViewState(moved) {
         if (restoringViewState || resizePending || !viewSession || viewSession.document !== annotationEditor.document)
             return;
         if (flickable.width !== shownViewportSize.width || flickable.height !== shownViewportSize.height)
             return;
-        viewSession.zoom = annotationEditor.scale;
+        if (viewSession.zoom > 0 || moved === true)
+            viewSession.zoom = annotationEditor.scale;
         viewSession.viewportPosition = viewCentre();
     }
 
     function restoreViewState() {
         const session = SpectacleCore.currentSession;
         if (!session || session.document !== annotationEditor.document) {
+            restoreTimer.stop();
+            restoringViewState = false;
             viewSession = null;
             viewStateRestorePending = false;
             return;
@@ -108,7 +115,7 @@ EmptyPage {
     }
 
     function finishRestore(session, remembered) {
-        if (SpectacleCore.currentSession !== session || session.document !== annotationEditor.document) {
+        if (!session || SpectacleCore.currentSession !== session || session.document !== annotationEditor.document) {
             restoringViewState = false;
             return;
         }
@@ -146,6 +153,23 @@ EmptyPage {
         writeViewState();
     }
 
+    // Until the user picks a zoom, the scale follows fitZoom: through the edit-mode reveal, window
+    // resizes and canvas growth. The remembered centre is shown again once the size settles.
+    onFitZoomChanged: {
+        if (!viewportReady)
+            return;
+        if (restoringViewState) {
+            if (restoreTimer.session && restoreTimer.session.zoom <= 0)
+                annotationEditor.scale = fitZoom;
+            return;
+        }
+        if (!viewSession || viewSession.zoom > 0 || viewSession.document !== annotationEditor.document)
+            return;
+        // Pending first, so the offsets the new scale moves are not saved as the centre.
+        keepCentreOnResize();
+        annotationEditor.scale = fitZoom;
+    }
+
     // The deferred steps above run from timers the view owns rather than Qt.callLater: a
     // timer's handler is not evaluated once the view's QML context is gone (the editor view is
     // destroyed on mode switches and at shutdown), while a queued call would still run.
@@ -166,9 +190,25 @@ EmptyPage {
         onTriggered: root.finishResize()
     }
 
+    // The keyboard and toolbar insertion point: the centre of the part of the canvas in view,
+    // or the canvas point nearest the viewport centre when none of it is. Content coordinates
+    // are canvas coordinates times the zoom, with the canvas at [0, contentWidth].
     function visibleDocumentCenter() {
-        const sceneCenter = flickable.mapToItem(null, flickable.width / 2, flickable.height / 2);
-        return Utils.sceneToDocumentPoint(sceneCenter, annotationEditor);
+        const left = Math.max(flickable.contentX, 0);
+        const right = Math.min(flickable.contentX + flickable.width, flickable.contentWidth);
+        const top = Math.max(flickable.contentY, 0);
+        const bottom = Math.min(flickable.contentY + flickable.height, flickable.contentHeight);
+        let x;
+        let y;
+        if (left < right && top < bottom) {
+            x = (left + right) / 2;
+            y = (top + bottom) / 2;
+        } else {
+            x = Math.max(0, Math.min(flickable.contentX + flickable.width / 2, flickable.contentWidth));
+            y = Math.max(0, Math.min(flickable.contentY + flickable.height / 2, flickable.contentHeight));
+        }
+        const scenePoint = flickable.mapToItem(null, x - flickable.contentX, y - flickable.contentY);
+        return Utils.sceneToDocumentPoint(scenePoint, annotationEditor);
     }
 
     function visibleDocumentSize() {
@@ -176,22 +216,23 @@ EmptyPage {
     }
 
     function pasteImage() {
-        return SpectacleCore.pasteImage(visibleDocumentCenter());
+        return SpectacleCore.pasteImage(annotationEditor.document, visibleDocumentCenter());
     }
 
     function insertImage(url) {
-        imageInsertRequested(url, visibleDocumentCenter());
+        imageInsertRequested(url, visibleDocumentCenter(), annotationEditor.document);
     }
 
     function pasteEmbedded() {
-        return SpectacleCore.pasteEmbedded(visibleDocumentCenter(), visibleDocumentSize());
+        return SpectacleCore.pasteEmbedded(annotationEditor.document, visibleDocumentCenter(), visibleDocumentSize());
     }
 
     function embedImageFile(url) {
-        return SpectacleCore.embedImageFile(url, visibleDocumentCenter(), visibleDocumentSize());
+        return SpectacleCore.embedImageFile(annotationEditor.document, url, visibleDocumentCenter(), visibleDocumentSize());
     }
 
     // Zooms keeping the canvas point under (viewX, viewY), in viewport coordinates, in place.
+    // Every caller is a user zoom, which ends following fitZoom for this session.
     function zoomToPercent(zoom, viewX = flickable.width / 2, viewY = flickable.height / 2) {
         const oldZoom = annotationEditor.scale;
         const newZoom = Math.max(minZoom, Math.min(zoom, maxZoom));
@@ -199,6 +240,8 @@ EmptyPage {
             return;
         const canvasX = (viewX + flickable.contentX) / oldZoom;
         const canvasY = (viewY + flickable.contentY) / oldZoom;
+        if (viewSession && viewSession.document === annotationEditor.document)
+            viewSession.zoom = newZoom;
         annotationEditor.scale = newZoom;
         flickable.contentX = clampContentX(canvasX * newZoom - viewX);
         flickable.contentY = clampContentY(canvasY * newZoom - viewY);
@@ -250,12 +293,17 @@ EmptyPage {
 
     Connections {
         // A canvas that grows to the left or top moves every canvas coordinate; shift the view
-        // by the same amount so the existing content stays where it is on screen.
+        // and the remembered centre by the same amount so the existing content stays where it
+        // is on screen, also when a refit is still waiting to show that centre.
         function onCanvasRectChanged() {
             const rect = root.document.canvasRect;
             if (root.viewSession && root.viewSession.document === root.document && !root.restoringViewState) {
-                flickable.contentX += (root.shownCanvasOrigin.x - rect.x) * annotationEditor.scale;
-                flickable.contentY += (root.shownCanvasOrigin.y - rect.y) * annotationEditor.scale;
+                const dx = root.shownCanvasOrigin.x - rect.x;
+                const dy = root.shownCanvasOrigin.y - rect.y;
+                const centre = root.viewSession.viewportPosition;
+                root.viewSession.viewportPosition = Qt.point(centre.x + dx, centre.y + dy);
+                flickable.contentX += dx * annotationEditor.scale;
+                flickable.contentY += dy * annotationEditor.scale;
                 root.writeViewState();
             }
             root.shownCanvasOrigin = Qt.point(rect.x, rect.y);
@@ -302,8 +350,8 @@ EmptyPage {
         rightMargin: leftMargin
         topMargin: Math.max(0, height - contentHeight * 0.1)
         bottomMargin: topMargin
-        onContentXChanged: root.writeViewState()
-        onContentYChanged: root.writeViewState()
+        onContentXChanged: root.writeViewState(true)
+        onContentYChanged: root.writeViewState(true)
         onWidthChanged: root.keepCentreOnResize()
         onHeightChanged: root.keepCentreOnResize()
 
@@ -330,8 +378,10 @@ EmptyPage {
         PinchHandler {
             acceptedButtons: Qt.LeftButton
             target: null
+            // The handler lives in the content item; zoomToPercent wants viewport coordinates.
             onScaleChanged: (delta) => {
-                root.zoomToPercent(root.currentZoom * delta, centroid.position.x, centroid.position.y);
+                const point = flickable.mapFromItem(null, centroid.scenePosition);
+                root.zoomToPercent(root.currentZoom * delta, point.x, point.y);
             }
         }
 
@@ -391,10 +441,10 @@ EmptyPage {
                 const scenePoint = imageDropArea.mapToItem(null, drop.x, drop.y);
                 const point = Utils.sceneToDocumentPoint(scenePoint, annotationEditor);
                 if (contextWindow.dropHasShift()) {
-                    if (SpectacleCore.embedImageFile(drop.urls[0], point, root.visibleDocumentSize()))
+                    if (SpectacleCore.embedImageFile(annotationEditor.document, drop.urls[0], point, root.visibleDocumentSize()))
                         drop.accept(Qt.CopyAction);
                 } else {
-                    root.imageInsertRequested(drop.urls[0], point);
+                    root.imageInsertRequested(drop.urls[0], point, annotationEditor.document);
                     drop.accept(Qt.CopyAction);
                 }
             }

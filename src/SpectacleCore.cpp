@@ -18,7 +18,6 @@
 #include "Gui/SelectionEditor.h"
 #include "Gui/SpectacleWindow.h"
 #include "HistoryThumbnailProvider.h"
-#include "VoidTileProvider.h"
 #include "ImageMetaData.h"
 #include "OcrManager.h"
 #if WITH_X11
@@ -28,6 +27,7 @@
 #include "Platforms/PlatformLoader.h"
 #include "RecordingModeModel.h"
 #include "ShortcutActions.h"
+#include "VoidTileProvider.h"
 // generated
 #include "settings.h"
 
@@ -180,13 +180,34 @@ SpectacleCore::SpectacleCore(QObject *parent)
                     showErrorMessage(i18nc("@info", "There is no pending screenshot to accept."));
                     return;
                 }
+                // The overlay's Yes travels with this capture only; anything naming another
+                // document is left for that document's own acceptance.
+                PendingPlacement placement;
+                if (m_placeAfterAccept.document == m_pendingDocument.get()) {
+                    placement = std::exchange(m_placeAfterAccept, {});
+                }
+                if (m_fitPlacement.document == m_pendingDocument.get()) {
+                    m_fitPlacement = {};
+                }
+                const bool carriesImage = !placement.image.isNull();
                 SpectacleWindow::setVisibilityForCaptureWindows(QWindow::Hidden);
                 deleteCaptureWindows();
                 m_pendingDocument->cropCanvas(rect);
                 auto document = std::move(m_pendingDocument);
                 const auto timestamp = QDateTime::currentDateTime();
                 const auto historyId = addCaptureToHistory(document->renderToImage(), i18nc("@title:history", "Capture"), timestamp);
-                appendSession(DocumentSession::DocumentOrigin::Capture, std::move(document), {}, {}, historyId, i18nc("@title:tab", "Capture"), timestamp);
+                const auto session =
+                    appendSession(DocumentSession::DocumentOrigin::Capture, std::move(document), {}, {}, historyId, i18nc("@title:tab", "Capture"), timestamp);
+                if (carriesImage && session) {
+                    // Full size in the new tab, the canvas grown to hold it; Enter places it there.
+                    const auto tabDocument = session->document();
+                    const qreal dpr = tabDocument->imageDpr() > 0 ? tabDocument->imageDpr() : 1.0;
+                    const QSizeF size = QSizeF(placement.image.size()) / dpr;
+                    const auto canvas = tabDocument->canvasRect();
+                    if (const auto layerId = placeImage(tabDocument, placement.image, QRectF(canvas.center() - QPointF(size.width() / 2, size.height() / 2), size))) {
+                        tabDocument->fitCanvasToLayer(layerId);
+                    }
+                }
                 setHistoryVisible(false);
                 syncExportImage();
                 auto exportActions = actions & ExportManager::AnyAction ? actions : autoExportActions();
@@ -1153,17 +1174,17 @@ bool SpectacleCore::openSelectedHistory()
     return true;
 }
 
-bool SpectacleCore::pasteImage(const QPointF &center)
+bool SpectacleCore::pasteImage(AnnotationDocument *document, const QPointF &center)
 {
     const QImage image = QApplication::clipboard()->image();
     if (image.isNull()) {
         showErrorMessage(i18nc("@info", "The clipboard does not contain an image."));
         return false;
     }
-    return insertImage(image, center);
+    return insertImage(document, image, center);
 }
 
-bool SpectacleCore::insertImage(const QUrl &url, const QPointF &center)
+bool SpectacleCore::insertImage(AnnotationDocument *document, const QUrl &url, const QPointF &center)
 {
     QString error;
     const QImage image = loadLocalImage(url, &error);
@@ -1171,20 +1192,20 @@ bool SpectacleCore::insertImage(const QUrl &url, const QPointF &center)
         showErrorMessage(error);
         return false;
     }
-    return insertImage(image, center);
+    return insertImage(document, image, center);
 }
 
-bool SpectacleCore::pasteEmbedded(const QPointF &center, const QSizeF &visibleViewport)
+bool SpectacleCore::pasteEmbedded(AnnotationDocument *document, const QPointF &center, const QSizeF &visibleViewport)
 {
     const QImage image = QApplication::clipboard()->image();
     if (image.isNull()) {
         showErrorMessage(i18nc("@info", "The clipboard does not contain an image."));
         return false;
     }
-    return embedImage(image, center, visibleViewport);
+    return embedImage(document, image, center, visibleViewport);
 }
 
-bool SpectacleCore::embedImageFile(const QUrl &url, const QPointF &center, const QSizeF &visibleViewport)
+bool SpectacleCore::embedImageFile(AnnotationDocument *document, const QUrl &url, const QPointF &center, const QSizeF &visibleViewport)
 {
     QString error;
     const QImage image = loadLocalImage(url, &error);
@@ -1192,12 +1213,12 @@ bool SpectacleCore::embedImageFile(const QUrl &url, const QPointF &center, const
         showErrorMessage(error);
         return false;
     }
-    return embedImage(image, center, visibleViewport);
+    return embedImage(document, image, center, visibleViewport);
 }
 
-bool SpectacleCore::embedImage(const QImage &image, const QPointF &center, const QSizeF &visibleViewport)
+bool SpectacleCore::embedImage(AnnotationDocument *document, const QImage &image, const QPointF &center, const QSizeF &visibleViewport)
 {
-    auto document = annotationDocument();
+    // Like insertion, the image goes to the document the user is looking at.
     if (!document || image.isNull()) {
         showErrorMessage(i18nc("@info", "No image document is available."));
         return false;
@@ -1215,29 +1236,96 @@ bool SpectacleCore::embedImage(const QImage &image, const QPointF &center, const
     return bool(document->embedImage(image, targetRect));
 }
 
-bool SpectacleCore::insertImage(const QImage &image, const QPointF &center)
+QRectF SpectacleCore::pendingCaptureRect() const
 {
-    auto document = annotationDocument();
+    if (!m_pendingDocument) {
+        return {};
+    }
+    // The same rectangle SelectionEditor::acceptSelection() would accept; with no region yet,
+    // the whole frozen desktop is what a capture can keep.
+    const auto editor = SelectionEditor::instance();
+    if (editor->scope() != SelectionEditor::AllScreens) {
+        const auto selection = editor->selection()->normalized();
+        if (!selection.isEmpty()) {
+            return selection;
+        }
+    }
+    return editor->screensRect().isEmpty() ? m_pendingDocument->canvasRect() : editor->screensRect();
+}
+
+quint64 SpectacleCore::placeImage(AnnotationDocument *document, const QImage &image, const QRectF &targetRect)
+{
+    // The origin lands on the document's pixel grid, so the image stays sharp and a fitted
+    // canvas does not gain a pixel, at fractional ratios too.
+    const qreal dpr = document->imageDpr() > 0 ? document->imageDpr() : 1.0;
+    const QPointF topLeft(qRound(targetRect.x() * dpr) / dpr, qRound(targetRect.y() * dpr) / dpr);
+    const quint64 layerId = document->insertImage(image, QRectF(topLeft, targetRect.size()));
+    if (!layerId) {
+        showErrorMessage(i18nc("@info", "Could not insert the image."));
+    }
+    return layerId;
+}
+
+bool SpectacleCore::insertImage(AnnotationDocument *document, const QImage &image, const QPointF &center)
+{
+    // The caller names the document it is showing: a capture still waiting in the overlay
+    // must never receive an image pasted into a tab, and the reverse.
     if (!document || image.isNull()) {
         showErrorMessage(i18nc("@info", "No image document is available."));
         return false;
     }
 
-    const auto size = image.deviceIndependentSize();
-    // Whole pixels, so the image stays sharp and a fitted canvas does not gain a pixel.
-    const QPointF topLeft(qRound(center.x() - size.width() / 2), qRound(center.y() - size.height() / 2));
-    const auto layerId = document->insertImage(image, topLeft);
+    // One source pixel per output pixel: the source's own device pixel ratio (an @2x file
+    // name, a HiDPI clipboard) is ignored, and the size is expressed in this document's units.
+    const qreal dpr = document->imageDpr() > 0 ? document->imageDpr() : 1.0;
+    const QSizeF size = QSizeF(image.size()) / dpr;
+    const auto layerId = placeImage(document, image, QRectF(center - QPointF(size.width() / 2, size.height() / 2), size));
     if (!layerId) {
-        showErrorMessage(i18nc("@info", "Could not insert the image."));
         return false;
     }
-    // Both answers change the placement preview, not the committed canvas. Escape
-    // can therefore remove the image and any growth in one operation.
-    const auto canvas = document->canvasRect();
-    if (size.width() > canvas.width() || size.height() > canvas.height()) {
+    // In the overlay the question is about what the capture keeps, not the frozen desktop.
+    const bool pendingCapture = document == m_pendingDocument.get();
+    const auto bounds = pendingCapture ? pendingCaptureRect() : document->canvasRect();
+    if (size.width() > bounds.width() || size.height() > bounds.height()) {
+        // Both answers change the placement preview, not the committed canvas. Escape
+        // can therefore remove the image and any growth in one operation. Only the overlay's
+        // answers need the image again; it is released with the capture.
+        if (pendingCapture) {
+            m_fitPlacement = {document, layerId, image};
+        }
         Q_EMIT imageFitRequested(document, layerId);
     }
     return true;
+}
+
+bool SpectacleCore::acceptCaptureAndPlace(AnnotationDocument *document, quint64 layerId)
+{
+    if (!document || document != m_pendingDocument.get() || m_fitPlacement.document != document || m_fitPlacement.layerId != layerId) {
+        return false;
+    }
+    // Taken by the accepted handler only while this document is still the pending capture.
+    m_placeAfterAccept = std::exchange(m_fitPlacement, {});
+    if (!SelectionEditor::instance()->acceptSelection()) {
+        // The image stays placed with its handles; the question is closed and not asked again.
+        m_placeAfterAccept = {};
+        InlineMessageModel::instance()->push(InlineMessageModel::Warning, i18nc("@info", "Select the area to capture first."));
+        return false;
+    }
+    // The accepted capture is rendered later, from the document without the image.
+    document->cancelSelectionTransform();
+    return true;
+}
+
+bool SpectacleCore::scaleToCapture(AnnotationDocument *document, quint64 layerId)
+{
+    if (!document || document != m_pendingDocument.get() || m_fitPlacement.document != document || m_fitPlacement.layerId != layerId) {
+        return false;
+    }
+    const auto placement = std::exchange(m_fitPlacement, {});
+    const auto bounds = pendingCaptureRect();
+    const QSizeF size = QSizeF(placement.image.size()).scaled(bounds.size(), Qt::KeepAspectRatio);
+    document->cancelSelectionTransform();
+    return placeImage(document, placement.image, QRectF(bounds.center() - QPointF(size.width() / 2, size.height() / 2), size));
 }
 
 QString SpectacleCore::addCaptureToHistory(const QImage &image, const QString &title, const QDateTime &timestamp)
@@ -1718,6 +1806,9 @@ void SpectacleCore::takeNewScreenshot(int captureMode, int timeout, bool include
 
 void SpectacleCore::cancelScreenshot()
 {
+    // A cancelled capture takes its unanswered image with it.
+    m_fitPlacement = {};
+    m_placeAfterAccept = {};
     if (m_startMode != StartMode::Gui || !m_returnToViewer) {
         Q_EMIT allDone();
         return;

@@ -12,6 +12,8 @@ import org.kollage
  *   tool's defaults. A raster or image layer has no properties, so the tool's defaults show.
  * - A multiple selection is never edited through its primary member; the tool's defaults show.
  * - Nothing selected: the tool's defaults for the next object.
+ * - While a transform session is open, the selected object is not edited at all: the session
+ *   owns its preview, and committing the preview would record the unfinished transform.
  *
  * Reading a value never writes anything. Writes to an object go through the selection wrapper
  * and become undo steps: discrete edits (a toggle, a preset, a hex value, a released drag) are
@@ -19,6 +21,7 @@ import org.kollage
  * A waiting commit belongs to the wrapper of the document it was made in and is committed there
  * before that document stops being the edited one, before the tool changes, when the host asks
  * for pending edits (SpectacleCore.pendingEditsFlushRequested) and when this object goes away.
+ * A transform starting commits it itself (AnnotationDocument::beginSelectionTransform).
  */
 QtObject {
     id: root
@@ -48,11 +51,31 @@ QtObject {
         && !multipleSelection
         && (selectedItem.options & propertyMask) !== 0
     readonly property int toolType: tool ? tool.type : AnnotationTool.NoTool
+    // LayerModel roles (Kollage layerstore.h LayerModel::Role): LayerIdRole, then KindRole.
+    readonly property int layerIdRole: Qt.UserRole + 1
+    readonly property int kindRole: Qt.UserRole + 2
+    // The kind of the single selected layer, or -1. Read from the layer model, since the
+    // selection wrapper reports imported images and paint layers alike as `image`.
+    readonly property int selectedLayerKind: {
+        revision;
+        if (!document || selectedLayerCount !== 1)
+            return -1;
+        const model = document.layerModel;
+        const rows = model.rowCount();
+        for (let row = 0; row < rows; ++row) {
+            const index = model.index(row, 0);
+            if (model.data(index, layerIdRole) == primaryLayerId)
+                return model.data(index, kindRole);
+        }
+        return -1;
+    }
     // An inserted image is an object too, but it has no style: under a shape or text tool it
     // shows as an object with only its transform controls, not as that tool's defaults. A
-    // raster tool keeps showing its own defaults, since it may paint into the selection.
+    // raster tool keeps showing its own defaults, since it may paint into the selection. A
+    // paint layer is not an image object, so it never hides the tool's defaults.
     readonly property bool showsImageObject: !editsObject && !multipleSelection
-        && selectedItem !== null && selectedItem.hasSelection && selectedItem.image
+        && selectedItem !== null && selectedItem.hasSelection
+        && selectedLayerKind === LayerKind.Image
         && !(tool && tool.isRasterTool)
     readonly property bool showsObject: editsObject || showsImageObject
     readonly property bool eraser: !showsObject && toolType === AnnotationTool.EraserTool
@@ -85,8 +108,8 @@ QtObject {
         revision;
         return editsObject && (document.isContentLocked(primaryLayerId) || document.isLayerLocked(primaryLayerId));
     }
-    readonly property bool canEditProperties: tool !== null && (!editsObject || !propertyLocked)
-    readonly property bool canEditText: hasText && !contentLocked
+    readonly property bool canEditProperties: tool !== null && (!editsObject || (!propertyLocked && !transformActive))
+    readonly property bool canEditText: hasText && !contentLocked && !transformActive
 
     readonly property color strokeColour: editsObject ? selectedItem.strokeColor : (tool ? tool.strokeColor : "transparent")
     readonly property int strokeWidth: editsObject ? selectedItem.strokeWidth : (tool ? tool.strokeWidth : 0)
@@ -113,8 +136,10 @@ QtObject {
         return list;
     }
 
-    // D31 entry point. Every selected layer has to be movable: none is property- or
-    // layer-locked or hidden, which is what AnnotationDocument::beginSelectionTransform demands.
+    // D31 entry point. The selection as a whole needs something to transform, and every
+    // selected layer has to be movable: none is property- or layer-locked or hidden, which is
+    // what AnnotationDocument::beginSelectionTransform demands. Which layer is primary does not
+    // matter; an empty paint layer in the selection is simply left alone.
     readonly property bool transformActive: document ? document.transformActive : false
     readonly property bool placementActive: document ? document.placementActive : false
     readonly property bool canTransform: {
@@ -123,10 +148,11 @@ QtObject {
             return false;
         if (transformActive)
             return true;
-        if (!selectedItem || !selectedItem.hasSelection)
-            return false;
         const ids = document.selectedLayerIds;
         if (ids.length === 0)
+            return false;
+        const bounds = document.selectionBounds;
+        if (bounds.width <= 0 && bounds.height <= 0)
             return false;
         for (let i = 0; i < ids.length; ++i) {
             const id = ids[i];
@@ -140,35 +166,17 @@ QtObject {
     // Whether a host has anything to show for the current state.
     readonly property bool hasControls: hasProperties || hasStrokeLayers || hasSelection
 
-    // D22 colour wheel. With Select it colours the selected object, if there is exactly one and
-    // it is not locked; with any other tool it sets the colour of the next object or stroke.
-    // An eraser, blur or pixelate tool has no colour.
-    readonly property int wheelOption: {
-        if (toolType === AnnotationTool.SelectTool)
-            return editsObject && !propertyLocked ? primaryColourOption(selectedItem.options, false) : 0;
-        return tool ? primaryColourOption(tool.options, toolType === AnnotationTool.EraserTool) : 0;
-    }
+    // The colour wheel follows the panel's rule: it edits the first colour the panel shows, on
+    // the selected object when the panel edits that, otherwise as the tool's default, and not
+    // at all when the panel cannot edit (a locked object, an open transform). An eraser, blur or
+    // pixelate tool has no colour.
+    readonly property int wheelOption: canEditProperties && colourOptions.length > 0 ? colourOptions[0] : 0
     readonly property bool wheelEnabled: wheelOption !== 0
-
-    function primaryColourOption(optionFlags, isEraser) {
-        if ((optionFlags & AnnotationTool.StrokeOption) && !isEraser)
-            return AnnotationTool.StrokeOption;
-        if (optionFlags & AnnotationTool.FillOption)
-            return AnnotationTool.FillOption;
-        if (optionFlags & AnnotationTool.FontOption)
-            return AnnotationTool.FontOption;
-        return 0;
-    }
 
     function pickWheel(colour) {
         const option = wheelOption;
-        if (option === 0)
-            return;
-        if (toolType === AnnotationTool.SelectTool) {
+        if (option !== 0)
             setColour(option, colour, true);
-        } else {
-            tool[colourProperty(option)] = colour;
-        }
     }
 
     function colourProperty(option) {
@@ -214,9 +222,19 @@ QtObject {
             apply(name, colour, final);
     }
 
+    // The alpha a colour had when it was switched off, per option, so switching it back on
+    // restores a translucent colour instead of making it opaque.
+    property var alphaBeforeDisable: ({})
+
     function setColourEnabled(option, enabled) {
         const current = colour(option);
-        setColour(option, Qt.rgba(current.r, current.g, current.b, enabled ? 1 : 0), true);
+        let alpha = 0;
+        if (enabled) {
+            alpha = alphaBeforeDisable[option] ?? 1;
+        } else if (current.a > 0) {
+            alphaBeforeDisable[option] = current.a;
+        }
+        setColour(option, Qt.rgba(current.r, current.g, current.b, alpha), true);
     }
 
     function setStrokeWidth(value, final) {
@@ -380,6 +398,21 @@ QtObject {
         }
         function onLayerVisibilityChanged() {
             ++root.revision;
+        }
+        // A layer's kind changes when it is rasterized; the layer model rebuilds then too.
+        function onUndoStackDepthChanged() {
+            ++root.revision;
+        }
+        function onLayersReset() {
+            ++root.revision;
+        }
+        // beginSelectionTransform has just committed any edit still waiting; committing the
+        // wrapper again from here on would record the unfinished transform.
+        function onTransformActiveChanged() {
+            if (root.document.transformActive && root.commitTimer.item === root.selectedItem) {
+                root.commitTimer.stop();
+                root.commitTimer.item = null;
+            }
         }
     }
 

@@ -13,17 +13,16 @@ import org.kollage
 Row {
     id: root
 
-    property AnnotationDocument document: SpectacleCore.annotationDocument
+    readonly property AnnotationDocument document: options ? options.document : null
     property int displayMode: QQC.AbstractButton.TextBesideIcon
     readonly property bool mirrored: effectiveLayoutDirection === Qt.RightToLeft
 
     clip: childrenRect.width > width || childrenRect.height > height
     spacing: Kirigami.Units.mediumSpacing
 
-    AnnotationOptions {
-        id: options
-        document: root.document
-    }
+    // The host's router, so the bar, the colour wheel and the host's checks share one set of
+    // pending edits instead of each committing on its own timer.
+    required property AnnotationOptions options
 
     component ToolButton: TtToolButton {
         focusPolicy: root.focusPolicy

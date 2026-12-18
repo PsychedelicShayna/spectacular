@@ -25,13 +25,15 @@ EmptyPage {
     id: root
 
     property bool layersVisible: true
-    readonly property bool editorActive: !SpectacleCore.videoMode && !SpectacleCore.historyVisible && SpectacleCore.annotationDocument !== null
+    // Every editor surface on this page reads the tab's own document, never a capture still
+    // waiting in the overlay: the overlay answers for its own document.
+    readonly property bool editorActive: !SpectacleCore.videoMode && !SpectacleCore.historyVisible && root.sessionDocument !== null
     // 0 in viewer mode, 1 in edit mode; every editor region is sized from it so they move as one.
     property real editReveal: editorActive ? 1 : 0
     // The view that can zoom and insert, when one is shown.
     readonly property var zoomView: contentLoader.item && contentLoader.item.zoomToPercent !== undefined ? contentLoader.item : null
     readonly property bool canInsert: editorActive && zoomView !== null
-        && (SpectacleCore.annotationDocument.selectedItem.options & AnnotationTool.TextOption) === 0
+        && (root.sessionDocument.selectedItem.options & AnnotationTool.TextOption) === 0
     // The panels keep the last document while they are torn down, so closing the last tab
     // never hands them a null document mid-teardown.
     property var panelDocument: null
@@ -69,10 +71,9 @@ EmptyPage {
     }
 
     // Inserted images arrive at their own size; the editor asks about an oversized one.
-    // Only the tab being edited receives them, never a capture waiting in the overlay.
-    function requestImageInsert(url, center) {
-        if (root.editorActive && root.sessionDocument === SpectacleCore.annotationDocument)
-            SpectacleCore.insertImage(url, center);
+    function requestImageInsert(document, url, center) {
+        if (root.editorActive && document && document === root.sessionDocument)
+            SpectacleCore.insertImage(document, url, center);
     }
 
     Behavior on editReveal {
@@ -85,8 +86,8 @@ EmptyPage {
     Binding {
         target: root
         property: "panelDocument"
-        value: SpectacleCore.annotationDocument
-        when: SpectacleCore.annotationDocument !== null
+        value: root.sessionDocument
+        when: root.sessionDocument !== null
         restoreMode: Binding.RestoreNone
     }
 
@@ -140,7 +141,7 @@ EmptyPage {
         fileMode: Dialogs.FileDialog.OpenFile
         nameFilters: [i18nc("@item:inlistbox", "Images (*.png *.jpg *.jpeg *.webp *.bmp *.gif *.tif *.tiff)"), i18nc("@item:inlistbox", "All Files (*)")]
         onAccepted: {
-            if (originDocument && originDocument === SpectacleCore.annotationDocument && root.zoomView)
+            if (originDocument && originDocument === root.sessionDocument && root.zoomView)
                 root.zoomView.insertImage(selectedFile);
         }
     }
@@ -154,7 +155,7 @@ EmptyPage {
         fileMode: Dialogs.FileDialog.OpenFile
         nameFilters: [i18nc("@item:inlistbox", "Images (*.png *.jpg *.jpeg *.webp *.bmp *.gif *.tif *.tiff)"), i18nc("@item:inlistbox", "All Files (*)")]
         onAccepted: {
-            if (originDocument && originDocument === SpectacleCore.annotationDocument && root.zoomView)
+            if (originDocument && originDocument === root.sessionDocument && root.zoomView)
                 root.zoomView.embedImageFile(selectedFile);
         }
     }
@@ -241,14 +242,14 @@ EmptyPage {
         anchors.centerIn: parent
         standardButtons: QQC.Dialog.Ok | QQC.Dialog.Cancel
         onAboutToShow: {
-            targetDocument = SpectacleCore.annotationDocument;
+            targetDocument = root.sessionDocument;
             const canvas = targetDocument.canvasRect;
             resizedCanvasWidth.value = Math.round(canvas.width);
             resizedCanvasHeight.value = Math.round(canvas.height);
         }
         onAccepted: {
             const document = targetDocument;
-            if (!document || document !== SpectacleCore.annotationDocument)
+            if (!document || document !== root.sessionDocument)
                 return;
             const canvas = document.canvasRect;
             document.resizeCanvas(Qt.rect(canvas.x, canvas.y,
@@ -534,9 +535,10 @@ EmptyPage {
                 Loader {
                     id: railLoader
 
-                    active: SpectacleCore.annotationDocument !== null && root.editReveal > 0
+                    active: root.sessionDocument !== null && root.editReveal > 0
 
                     sourceComponent: AnnotationsToolBarContents {
+                        document: root.sessionDocument
                         displayMode: QQC.AbstractButton.IconOnly
                         flow: Grid.TopToBottom
                         showUndoRedo: false
@@ -580,7 +582,7 @@ EmptyPage {
                         icon.name: "document-import"
                         enabled: root.canInsert
                         onTriggered: {
-                            insertImageDialog.originDocument = SpectacleCore.annotationDocument;
+                            insertImageDialog.originDocument = root.sessionDocument;
                             insertImageDialog.open();
                         }
                     },
@@ -596,7 +598,7 @@ EmptyPage {
                         icon.name: "insert-image"
                         enabled: root.canInsert
                         onTriggered: {
-                            embedImageDialog.originDocument = SpectacleCore.annotationDocument;
+                            embedImageDialog.originDocument = root.sessionDocument;
                             embedImageDialog.open();
                         }
                     },
@@ -622,15 +624,15 @@ EmptyPage {
                         text: i18nc("@action:button", "Undo")
                         icon.name: "edit-undo"
                         displayHint: Kirigami.DisplayHint.IconOnly
-                        enabled: root.editorActive && SpectacleCore.annotationDocument.undoStackDepth > 0
-                        onTriggered: SpectacleCore.annotationDocument.undo()
+                        enabled: root.editorActive && root.sessionDocument.undoStackDepth > 0
+                        onTriggered: root.sessionDocument.undo()
                     },
                     Kirigami.Action {
                         text: i18nc("@action:button", "Redo")
                         icon.name: "edit-redo"
                         displayHint: Kirigami.DisplayHint.IconOnly
-                        enabled: root.editorActive && SpectacleCore.annotationDocument.redoStackDepth > 0
-                        onTriggered: SpectacleCore.annotationDocument.redo()
+                        enabled: root.editorActive && root.sessionDocument.redoStackDepth > 0
+                        onTriggered: root.sessionDocument.redo()
                     }
                 ]
             }
@@ -829,7 +831,7 @@ EmptyPage {
                 anchors.right: parent.right
                 anchors.top: parent.top
                 height: rightColumn.propertiesExpanded
-                active: SpectacleCore.annotationDocument !== null && root.editReveal > 0
+                active: root.sessionDocument !== null && root.editReveal > 0
 
                 sourceComponent: ToolPropertiesPanel {
                     document: root.panelDocument
@@ -860,7 +862,7 @@ EmptyPage {
                 anchors.right: parent.right
                 anchors.top: parent.top
                 height: rightColumn.layersExpanded
-                active: SpectacleCore.annotationDocument !== null && root.editReveal > 0 && root.layersVisible
+                active: root.sessionDocument !== null && root.editReveal > 0 && root.layersVisible
 
                 sourceComponent: LayerPanel {
                     document: root.panelDocument
@@ -912,7 +914,7 @@ EmptyPage {
             id: screenshotViewComponent
 
             ScreenshotView {
-                onImageInsertRequested: (url, center) => root.requestImageInsert(url, center)
+                onImageInsertRequested: (url, center, document) => root.requestImageInsert(document, url, center)
             }
         }
 
@@ -969,7 +971,7 @@ EmptyPage {
 
             QQC.Label {
                 readonly property size pixels: root.editorActive
-                    ? Qt.size(SpectacleCore.annotationDocument.canvasRect.width, SpectacleCore.annotationDocument.canvasRect.height)
+                    ? Qt.size(root.sessionDocument.canvasRect.width, root.sessionDocument.canvasRect.height)
                     : contentLoader.item?.subjectSize ?? Qt.size(0, 0)
 
                 visible: pixels.width > 0
@@ -984,8 +986,8 @@ EmptyPage {
             }
 
             QQC.Label {
-                readonly property int layers: SpectacleCore.annotationDocument
-                    ? SpectacleCore.annotationDocument.layerCount
+                readonly property int layers: root.sessionDocument
+                    ? root.sessionDocument.layerCount
                     : 0
 
                 visible: root.editorActive && layers > 0
@@ -1196,7 +1198,7 @@ EmptyPage {
                     if (root.editorActive) {
                         // Viewer mode cannot commit or cancel, so a transform in progress is
                         // kept as the user sees it.
-                        const document = SpectacleCore.annotationDocument;
+                        const document = root.sessionDocument;
                         if (document.transformActive)
                             document.commitSelectionTransform();
                         SpectacleCore.historyVisible = true;

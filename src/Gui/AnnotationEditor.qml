@@ -31,8 +31,23 @@ AnnotationViewport {
         if (!document || document !== SpectacleCore.annotationDocument)
             return;
         placingImage = true;
-        SpectacleCore.pasteImage(documentPoint);
+        SpectacleCore.pasteImage(document, documentPoint);
         placingImage = false;
+    }
+
+    // NoTool is the overlay's Crop. The editor has no such slot and NoTool does nothing there,
+    // so a document arriving without a tool starts on Select. Not before completion: until
+    // then captureMode may not be assigned yet.
+    property bool completed: false
+
+    function startOnSelect() {
+        if (completed && !captureMode && document && document.tool.type === AnnotationTool.NoTool)
+            document.tool.type = AnnotationTool.SelectTool;
+    }
+
+    Component.onCompleted: {
+        completed = true;
+        startOnSelect();
     }
 
     // The question belongs to one document; switching tabs settles it there (the viewport
@@ -42,6 +57,7 @@ AnnotationViewport {
             fitPrompt.answered = true;
             fitPrompt.close();
         }
+        startOnSelect();
     }
 
     viewportRect: Qt.rect(0, 0, width, height)
@@ -94,9 +110,11 @@ AnnotationViewport {
         }
     }
 
-    // D34: an image larger than the canvas asks once. Yes grows the canvas around it at 1:1,
-    // No scales it to fit, and Escape removes it. All three only change the placement, so
-    // Enter still records it as one undo step and Escape afterwards still takes it back.
+    // D34: an image larger than the canvas asks once. In the editor, Yes grows the canvas around
+    // it at 1:1, No scales it to fit, and Escape removes it. All three only change the placement,
+    // so Enter still records it as one undo step and Escape afterwards still takes it back. In
+    // the capture overlay, Yes accepts the capture and places the image full size in the new
+    // tab, No scales it to the capture region, and Escape removes it without accepting.
     QQC.Dialog {
         id: fitPrompt
 
@@ -119,12 +137,24 @@ AnnotationViewport {
         }
 
         function answer(fit) {
+            if (!targetDocument || !targetDocument.placementActive) {
+                answered = true;
+                close();
+                return;
+            }
             answered = true;
-            if (targetDocument && targetDocument.placementActive) {
+            if (root.captureMode) {
+                // A refused accept (nothing selected to capture) explains itself through an
+                // inline message and leaves the image placed with its handles: Enter keeps it
+                // in the capture, Escape removes it. The button box closes the question either way.
                 if (fit)
-                    targetDocument.fitCanvasToLayer(layerId);
+                    SpectacleCore.acceptCaptureAndPlace(targetDocument, layerId);
                 else
-                    targetDocument.scaleLayerToCanvas(layerId);
+                    SpectacleCore.scaleToCapture(targetDocument, layerId);
+            } else if (fit) {
+                targetDocument.fitCanvasToLayer(layerId);
+            } else {
+                targetDocument.scaleLayerToCanvas(layerId);
             }
             close();
         }
@@ -138,7 +168,7 @@ AnnotationViewport {
         modal: true
         focus: true
         closePolicy: QQC.Popup.CloseOnEscape
-        title: i18nc("@title:window", "Fit Canvas to Image")
+        title: i18nc("@title:window", "Fit canvas to image?")
         onClosed: {
             // Escape, or the placement ending underneath the question: the image goes away
             // only when it is still waiting to be placed.
@@ -151,7 +181,9 @@ AnnotationViewport {
 
         contentItem: QQC.Label {
             wrapMode: Text.Wrap
-            text: i18nc("@info", "The image is larger than the canvas. Fit the canvas to the image?\n\nNo scales the image down to fit the canvas.")
+            text: root.captureMode
+                ? i18nc("@info", "The image is larger than this capture. Yes accepts the capture and opens the image full size in the editor. No scales the image to fit this capture.")
+                : i18nc("@info", "The image is larger than the canvas. Fit the canvas to the image?\n\nNo scales the image down to fit the canvas.")
         }
 
         footer: QQC.DialogButtonBox {

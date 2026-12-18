@@ -829,6 +829,7 @@ MouseArea {
                     sourceComponent: FloatingToolBar {
                         focusPolicy: Qt.NoFocus
                         contentItem: AnnotationOptionsToolBarContents {
+                            options: overlayOptions
                             spacing: parent.spacing
                             displayMode: QQC.AbstractButton.IconOnly
                             focusPolicy: Qt.NoFocus

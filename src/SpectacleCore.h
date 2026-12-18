@@ -102,10 +102,16 @@ public:
     Q_INVOKABLE bool startOcrExtraction(const QString &languageCode = QString());
     Q_INVOKABLE bool openImage(const QUrl &url);
     Q_INVOKABLE bool createBlankCanvas(int width, int height, const QColor &background);
-    Q_INVOKABLE bool pasteImage(const QPointF &center);
-    Q_INVOKABLE bool insertImage(const QUrl &url, const QPointF &center);
-    Q_INVOKABLE bool pasteEmbedded(const QPointF &center, const QSizeF &visibleViewport);
-    Q_INVOKABLE bool embedImageFile(const QUrl &url, const QPointF &center, const QSizeF &visibleViewport);
+    Q_INVOKABLE bool pasteImage(AnnotationDocument *document, const QPointF &center);
+    Q_INVOKABLE bool insertImage(AnnotationDocument *document, const QUrl &url, const QPointF &center);
+    // The capture overlay's answers to the D34 question for an image larger than the capture:
+    // Yes accepts the capture as Enter does and places the image full size in the new tab,
+    // No scales it to fit the capture. Both refuse a document or layer that is not the
+    // question's own.
+    Q_INVOKABLE bool acceptCaptureAndPlace(AnnotationDocument *document, quint64 layerId);
+    Q_INVOKABLE bool scaleToCapture(AnnotationDocument *document, quint64 layerId);
+    Q_INVOKABLE bool pasteEmbedded(AnnotationDocument *document, const QPointF &center, const QSizeF &visibleViewport);
+    Q_INVOKABLE bool embedImageFile(AnnotationDocument *document, const QUrl &url, const QPointF &center, const QSizeF &visibleViewport);
     Q_INVOKABLE bool closeSession(int index, bool discard = false);
     Q_INVOKABLE bool openSelectedHistory();
 
@@ -177,8 +183,11 @@ private:
     static QImage loadLocalImage(const QUrl &url, QString *error);
     static QUrl canonicalSaveUrl(const QUrl &url);
     bool saveDestinationAllowed(const QUrl &url, const DocumentSession *session);
-    bool insertImage(const QImage &image, const QPointF &center);
-    bool embedImage(const QImage &image, const QPointF &center, const QSizeF &visibleViewport);
+    // The rectangle an accepted capture of the pending document would keep, in its canvas units.
+    QRectF pendingCaptureRect() const;
+    quint64 placeImage(AnnotationDocument *document, const QImage &image, const QRectF &targetRect);
+    bool insertImage(AnnotationDocument *document, const QImage &image, const QPointF &center);
+    bool embedImage(AnnotationDocument *document, const QImage &image, const QPointF &center, const QSizeF &visibleViewport);
     DocumentSession *appendSession(DocumentSession::DocumentOrigin origin,
                                    std::unique_ptr<AnnotationDocument> document,
                                    const QUrl &sourceUrl = {},
@@ -211,6 +220,15 @@ private:
     std::unique_ptr<HistoryStore> m_historyStore;
     QPointer<DocumentSession> m_currentSession;
     std::unique_ptr<AnnotationDocument> m_pendingDocument;
+    // An image waiting for the D34 answer, and the one the overlay's Yes carries into the
+    // accepted tab. Each names its document, so a replaced or destroyed capture drops it.
+    struct PendingPlacement {
+        QPointer<AnnotationDocument> document;
+        quint64 layerId = 0;
+        QImage image;
+    };
+    PendingPlacement m_fitPlacement;
+    PendingPlacement m_placeAfterAccept;
     StartMode m_startMode = StartMode::Gui;
     bool m_returnToViewer = false;
     bool m_ocrExportInProgress = false;

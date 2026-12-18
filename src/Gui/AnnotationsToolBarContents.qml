@@ -25,10 +25,13 @@ ButtonGrid {
         return null
     }
     property bool isFullscreenCapture: false
+    // The document the tools act on. The editor rail passes its tab's document; the capture
+    // overlay keeps the core's current one.
+    property var document: SpectacleCore.annotationDocument
 
     AnnotationTools {
         id: tools
-        document: SpectacleCore.annotationDocument
+        document: root.document
         captureMode: root.isFullscreenCapture
     }
 

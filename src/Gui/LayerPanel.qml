@@ -21,9 +21,12 @@ QQC.Pane {
     }
 
     // D31 from the layer menu. Select comes first: a tool change commits any session.
-    // The document still refuses a layer it cannot transform, such as an empty one.
+    // A layer with nothing to transform, such as an empty paint layer, is only selected: the
+    // document would refuse it, and the tool stays as it was.
     function transformLayer(layerId) {
         document.selectLayer(layerId);
+        if (!hasSelectionGeometry)
+            return;
         document.tool.type = AnnotationTool.SelectTool;
         document.beginSelectionTransform();
     }
@@ -80,6 +83,10 @@ QQC.Pane {
             clip: true
             spacing: Kirigami.Units.smallSpacing
             model: root.document?.layerModel ?? null
+            // The row being dragged to a new position. The list must not flick meanwhile; a
+            // row destroyed mid-drag clears this by itself.
+            property Item reorderingRow: null
+            interactive: reorderingRow === null
             onModelChanged: positionViewAtBeginning()
 
             Kirigami.PlaceholderMessage {
@@ -105,6 +112,10 @@ QQC.Pane {
                 required property bool propertyLocked
                 required property bool hidden
 
+                // Whether this row is known to have nothing to transform. Kollage reports a
+                // layer's extent only for the selection, so that is known for this row only when
+                // it is the whole selection; any other paint layer may still be empty, which
+                // transformLayer then leaves untransformed.
                 readonly property bool knownEmpty: selected && !!root.document
                     && !root.document.multipleSelection && !root.hasSelectionGeometry
 
@@ -180,6 +191,12 @@ QQC.Pane {
                     // Take over only after a vertical drag crosses the threshold.
                     // The row or child button loses its click when its grab is stolen.
                     grabPermissions: PointerHandler.CanTakeOverFromAnything
+                    onActiveChanged: {
+                        if (active)
+                            layerList.reorderingRow = layerDelegate;
+                        else if (layerList.reorderingRow === layerDelegate)
+                            layerList.reorderingRow = null;
+                    }
                     onGrabChanged: (transition, point) => {
                         if (transition !== PointerDevice.UngrabExclusive || point.state !== EventPoint.Released
                             || layerList.count < 2)

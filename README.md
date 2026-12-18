@@ -9,8 +9,8 @@ can also be used in non-KDE X11 desktop environments.
 
 The capture overlay and the editor share one set of tools, numbered like
 Excalidraw. Press a number to pick the first tool in that slot and press it again
-to step through the rest of the slot. Right-click or press and hold a grouped
-button to choose from its menu.
+to step through the rest of the slot. Press and hold a grouped button to choose
+from its menu; in the editor, right-clicking it opens the menu too.
 
 | Key | Tools | Letter keys |
 | --- | --- | --- |
@@ -25,11 +25,18 @@ button to choose from its menu.
 | 9 | Image: click to place the clipboard image | I |
 | 0 | Eraser, Blur, Pixelate | E, B, X |
 
-Tool keys do nothing while you type text. Middle-drag pans, Ctrl+wheel zooms
-by 10 % per notch, and right-click with a colour tool opens the colour wheel.
-Ctrl+T transforms the selection; Enter applies the change and Esc cancels it.
-Pasting or inserting an image larger than the canvas asks whether to grow the
-canvas to fit the image or to scale the image down to the canvas.
+Tool keys do nothing while you type text. The editor starts with Select. A
+selected object's properties can be edited under any tool, from the properties
+panel and the colour wheel alike. In the editor, middle-drag pans, Ctrl+wheel
+zooms by 10 % per notch, and right-click with a colour tool opens the colour
+wheel. Ctrl+T transforms the selection; Enter applies the change and Esc cancels
+it. The selected object's style cannot be edited while a transform is open.
+
+Pasting or inserting an image larger than the canvas, or in the capture overlay
+larger than the capture, asks what to do. In the editor, Yes grows the canvas to
+fit the image and No scales the image down to the canvas. In the capture overlay,
+Yes accepts the capture and opens the image full size in the editor, and No
+scales the image to fit the capture. Esc removes the image in both.
 
 ## Get help
 You can get help in :

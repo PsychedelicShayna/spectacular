@@ -54,11 +54,19 @@ ColumnLayout {
     }
 
     // After a complete edit the picker shows what the owner actually holds, which is the old
-    // colour again when the edit was refused (a locked object).
+    // colour again when the edit was refused (a locked object). The sync runs from a timer the
+    // picker owns rather than Qt.callLater, so it never runs after the picker is gone.
     function emitEdit(c, final) {
         root.colourEdited(c, final);
         if (final)
-            Qt.callLater(root.syncFromColour);
+            syncTimer.restart();
+    }
+
+    Timer {
+        id: syncTimer
+
+        interval: 0
+        onTriggered: root.syncFromColour()
     }
 
     function hexByte(component) {
