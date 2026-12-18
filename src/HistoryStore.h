@@ -76,6 +76,7 @@ private:
     HistoryStore *const m_store;
     QList<int> m_rows;
     int m_currentIndex = -1;
+    QString m_currentId;
 };
 
 class HistoryStore : public QObject

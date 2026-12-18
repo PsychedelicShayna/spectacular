@@ -7,6 +7,7 @@
 
 #include <QColor>
 #include <QEventLoopLocker>
+#include <QFileSystemWatcher>
 #include <QObject>
 #include <QPointer>
 #include <QQmlEngine>
@@ -51,6 +52,10 @@ class SpectacleCore : public QObject
     Q_PROPERTY(AnnotationDocument *annotationDocument READ annotationDocument NOTIFY currentSessionChanged FINAL)
     Q_PROPERTY(HistoryModel *history READ history CONSTANT FINAL)
     Q_PROPERTY(bool historyVisible READ historyVisible WRITE setHistoryVisible NOTIFY historyVisibleChanged FINAL)
+    Q_PROPERTY(bool viewerSubjectIsHistory READ viewerSubjectIsHistory NOTIFY historyPreviewChanged FINAL)
+    Q_PROPERTY(QUrl historyPreviewSource READ historyPreviewSource NOTIFY historyPreviewChanged FINAL)
+    Q_PROPERTY(bool historyPreviewLoading READ historyPreviewLoading NOTIFY historyPreviewChanged FINAL)
+    Q_PROPERTY(bool viewerImageAvailable READ viewerImageAvailable NOTIFY viewerImageAvailableChanged FINAL)
     Q_PROPERTY(bool ocrAvailable READ ocrAvailable NOTIFY ocrStatusChanged FINAL)
     Q_PROPERTY(OcrManager::OcrStatus ocrStatus READ ocrStatus NOTIFY ocrStatusChanged FINAL)
 
@@ -76,6 +81,11 @@ public:
     HistoryModel *history() const;
     bool historyVisible() const;
     void setHistoryVisible(bool visible);
+    bool viewerSubjectIsHistory() const;
+    QUrl historyPreviewSource() const;
+    bool historyPreviewLoading() const;
+    bool viewerImageAvailable() const;
+    static QImage loadLocalImage(const QUrl &url, QString *error);
     ExportManager::ExportTarget exportTarget();
 
     QUrl screenCaptureUrl() const;
@@ -151,6 +161,8 @@ public Q_SLOTS:
 Q_SIGNALS:
     void currentSessionChanged();
     void historyVisibleChanged();
+    void historyPreviewChanged();
+    void viewerImageAvailableChanged();
     void screenCaptureUrlChanged();
     void captureTimeRemainingChanged();
     void captureProgressChanged();
@@ -173,9 +185,11 @@ private:
 
     void takeNewScreenshot(ImagePlatform::GrabMode grabMode, int timeout, bool includePointer, bool includeDecorations, bool includeShadow);
     static QUrl canonicalLocalUrl(const QUrl &url);
-    static QImage loadLocalImage(const QUrl &url, QString *error);
     static QUrl canonicalSaveUrl(const QUrl &url);
     bool saveDestinationAllowed(const QUrl &url, const DocumentSession *session);
+    void updateHistoryPreview();
+    void reloadHistoryPreview();
+    ExportManager::ExportTarget sessionExportTarget(DocumentSession *session);
     bool insertImage(const QImage &image, const QPointF &center, const QSizeF &visibleViewport);
     bool embedImage(const QImage &image, const QPointF &center, const QSizeF &visibleViewport);
     DocumentSession *appendSession(DocumentSession::DocumentOrigin origin,
@@ -208,6 +222,11 @@ private:
     QPointer<DocumentSession> m_pendingCloseSession;
     std::unique_ptr<DocumentSessionModel> m_documents;
     std::unique_ptr<HistoryStore> m_historyStore;
+    QFileSystemWatcher m_historyPreviewWatcher;
+    QUrl m_historyPreviewUrl;
+    QImage m_historyPreview;
+    quint64 m_historyPreviewRevision = 0;
+    bool m_historyPreviewLoading = false;
     QPointer<DocumentSession> m_currentSession;
     std::unique_ptr<AnnotationDocument> m_pendingDocument;
     StartMode m_startMode = StartMode::Gui;

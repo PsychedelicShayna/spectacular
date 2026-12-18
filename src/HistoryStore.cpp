@@ -28,6 +28,7 @@ HistoryModel::HistoryModel(HistoryStore *store)
     , m_store(store)
 {
     rebuildRows();
+    setCurrentIndex(0);
     connect(Settings::self(), &Settings::includeNonCaptureHistoryChanged, this, &HistoryModel::refresh);
 }
 
@@ -87,6 +88,8 @@ void HistoryModel::setCurrentIndex(int index)
         return;
     }
     m_currentIndex = bounded;
+    const auto record = recordAt(bounded);
+    m_currentId = record ? record->id : QString();
     Q_EMIT currentIndexChanged();
 }
 
@@ -127,7 +130,8 @@ void HistoryModel::refresh()
 
 void HistoryModel::rebuildRows()
 {
-    const QString selectedId = recordAt(m_currentIndex) ? recordAt(m_currentIndex)->id : QString();
+    // publish() has already replaced the records, so the previous row number
+    // cannot tell us which file was selected. An explicit -1 is the active tab.
     m_rows.clear();
     const bool includeExternal = Settings::includeNonCaptureHistory();
     for (int index = 0; index < m_store->m_records.size(); ++index) {
@@ -137,13 +141,13 @@ void HistoryModel::rebuildRows()
     }
     m_currentIndex = -1;
     for (int row = 0; row < m_rows.size(); ++row) {
-        if (!selectedId.isEmpty() && m_store->m_records.at(m_rows.at(row)).id == selectedId) {
+        if (!m_currentId.isEmpty() && m_store->m_records.at(m_rows.at(row)).id == m_currentId) {
             m_currentIndex = row;
             break;
         }
     }
-    if (m_currentIndex < 0 && !m_rows.isEmpty()) {
-        m_currentIndex = 0;
+    if (m_currentIndex < 0) {
+        m_currentId.clear();
     }
 }
 

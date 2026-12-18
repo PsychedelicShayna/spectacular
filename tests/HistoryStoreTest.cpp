@@ -19,6 +19,7 @@ class HistoryStoreTest : public QObject
 private Q_SLOTS:
     void init();
     void capturePersistsNewestFirst();
+    void refreshPreservesViewerSubject();
     void externalOriginsAreFilteredWithoutDeletion();
     void missingExternalFileRemainsIndexed();
     void externalRecordDeduplicatesAndUpdates();
@@ -61,6 +62,27 @@ void HistoryStoreTest::capturePersistsNewestFirst()
     QCOMPARE(reloaded.records().at(0).id, secondId);
     QCOMPARE(reloaded.records().at(1).id, firstId);
     QCOMPARE(reloaded.model()->currentIndex(), 0);
+}
+
+void HistoryStoreTest::refreshPreservesViewerSubject()
+{
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    HistoryStore store(root.path());
+    auto model = store.model();
+    QImage image(10, 10, QImage::Format_RGB32);
+    image.fill(Qt::red);
+    const auto first = store.addCapture(image, QStringLiteral("First"), QDateTime::fromMSecsSinceEpoch(1000));
+    QVERIFY(first);
+    model->setCurrentIndex(0);
+    QVERIFY(store.addCapture(image, QStringLiteral("Second"), QDateTime::fromMSecsSinceEpoch(2000)));
+    QCOMPARE(model->currentUrl(), first->url);
+    QCOMPARE(model->currentIndex(), 1);
+
+    model->setCurrentIndex(-1);
+    model->refresh();
+    QCOMPARE(model->currentIndex(), -1);
+    QVERIFY(model->currentUrl().isEmpty());
 }
 
 void HistoryStoreTest::externalOriginsAreFilteredWithoutDeletion()

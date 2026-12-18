@@ -58,7 +58,8 @@ void HooksMenu::rebuildHooks()
     clear();
 
     // Hooks run on an image; a recording on screen has none to give them.
-    const bool imageAvailable = !SpectacleCore::instance()->videoMode();
+    auto core = SpectacleCore::instance();
+    const bool imageAvailable = !core->videoMode() && core->viewerImageAvailable();
     const auto hooks = ExportHookStore::enabledHooks();
     for (const auto &hook : hooks) {
         auto action = addAction(QIcon::fromTheme(hook.iconName.isEmpty() ? u"system-run"_s : hook.iconName), hook.name);
@@ -69,6 +70,9 @@ void HooksMenu::rebuildHooks()
                 return;
             }
             const auto target = SpectacleCore::instance()->exportTarget();
+            if (target.image.isNull()) {
+                return;
+            }
             QUrl url = !target.dirty ? target.saveUrl : QUrl();
             if (url.isEmpty() || !url.isLocalFile()) {
                 url = ExportManager::instance()->tempSave(target);

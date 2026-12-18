@@ -32,7 +32,7 @@ namespace
 void commitActiveTransform()
 {
     auto core = SpectacleCore::instance();
-    if (core->historyVisible()) {
+    if (core->viewerSubjectIsHistory()) {
         return;
     }
     // exportTarget() renders the tab, not a pending capture in another window.
@@ -106,10 +106,18 @@ void bindEditDialog(SpectacleWindow *window, AnnotationDocument *document, Dialo
 
 // Font and colour edits target the selected object when the user is editing it,
 // and the tool's defaults otherwise.
-bool editsSelection(const AnnotationTool *tool, const SelectedItemWrapper *wrapper)
+bool prepareSelectionEdit(AnnotationDocument *document)
 {
-    return tool->type() == AnnotationTool::SelectTool
+    auto tool = document->tool();
+    auto wrapper = document->selectedItemWrapper();
+    const bool selection = tool->type() == AnnotationTool::SelectTool
         || (tool->type() == AnnotationTool::TextTool && wrapper->options().testFlag(AnnotationTool::TextOption));
+    // Flush a pending text/property edit before installing the rebind guard.
+    // Otherwise its debounce timer can dismiss the newly opened dialog.
+    if (selection && !document->transformActive()) {
+        wrapper->commitChanges();
+    }
+    return selection;
 }
 
 bool isColorOption(int option)
@@ -381,6 +389,9 @@ void SpectacleWindow::saveAs()
         }
         return;
     }
+    if (!core->viewerImageAvailable()) {
+        return;
+    }
     commitActiveTransform();
     ExportManager::instance()->exportImage(core->exportTarget(), ExportManager::SaveAs | ExportManager::UserAction);
 }
@@ -388,7 +399,7 @@ void SpectacleWindow::saveAs()
 void SpectacleWindow::copyImage()
 {
     auto core = SpectacleCore::instance();
-    if (core->videoMode()) {
+    if (core->videoMode() || !core->viewerImageAvailable()) {
         return;
     }
     ExportManager::instance()->exportImage(core->exportTarget(), ExportManager::CopyImage | ExportManager::UserAction);
@@ -403,11 +414,18 @@ void SpectacleWindow::copyLocation()
         }
         return;
     }
+    if (!core->viewerImageAvailable()) {
+        return;
+    }
     ExportManager::instance()->exportImage(core->exportTarget(), ExportManager::CopyPath | ExportManager::UserAction);
 }
 
 void SpectacleWindow::showPrintDialog()
 {
+    auto core = SpectacleCore::instance();
+    if (this == ViewerWindow::instance() && (core->videoMode() || !core->viewerImageAvailable())) {
+        return;
+    }
     ExportMenu::instance()->openPrintDialog();
 }
 
@@ -434,7 +452,7 @@ void SpectacleWindow::showFontDialog()
     }
     auto tool = document->tool();
     auto wrapper = document->selectedItemWrapper();
-    const bool selection = editsSelection(tool, wrapper);
+    const bool selection = prepareSelectionEdit(document);
     auto dialog = new QFontDialog(selection ? wrapper->font() : tool->font());
     bindEditDialog(this, document, dialog, &QFontDialog::fontSelected, EditTarget::ToolOrSelection, [tool, wrapper, selection](const QFont &font) {
         QFont newFont = font;
@@ -475,7 +493,7 @@ void SpectacleWindow::showColorDialog(int option)
     }
     auto tool = document->tool();
     auto wrapper = document->selectedItemWrapper();
-    const bool selection = editsSelection(tool, wrapper);
+    const bool selection = prepareSelectionEdit(document);
     auto dialog = new QColorDialog(selection ? colorOf(wrapper, option) : colorOf(tool, option));
     dialog->setOption(QColorDialog::ShowAlphaChannel);
     bindEditDialog(this, document, dialog, &QColorDialog::colorSelected, EditTarget::ToolOrSelection, [tool, wrapper, selection, option](const QColor &color) {

@@ -52,6 +52,7 @@
 #include <QDBusMessage>
 #include <QDir>
 #include <QDrag>
+#include <QFile>
 #include <QFileInfo>
 #include <QImageReader>
 #include <QKeySequence>
@@ -63,12 +64,14 @@
 #include <QQmlComponent>
 #include <QQmlContext>
 #include <QQmlEngine>
+#include <QQuickImageProvider>
 #include <QScopedPointer>
 #include <QScreen>
 #include <QSystemTrayIcon>
 #include <QTemporaryFile>
 #include <QTextStream>
 #include <QTimer>
+#include <QtConcurrent/QtConcurrentRun>
 #include <QtMath>
 #include <qobjectdefs.h>
 
@@ -78,6 +81,32 @@ SpectacleCore *SpectacleCore::s_self = nullptr;
 static std::unique_ptr<KStatusNotifierItem> s_systemTrayIcon;
 
 static QList<KNotification *> notifications;
+
+namespace
+{
+// QML requests this synchronously. Decoding happens off-thread; the provider
+// only shares the already published pixels, never a filename or a DPI variant.
+class HistoryPreviewProvider final : public QQuickImageProvider
+{
+public:
+    explicit HistoryPreviewProvider(const QImage &image)
+        : QQuickImageProvider(Image)
+        , m_image(image)
+    {
+    }
+
+    QImage requestImage(const QString &, QSize *size, const QSize &) override
+    {
+        if (size) {
+            *size = m_image.size();
+        }
+        return m_image;
+    }
+
+private:
+    const QImage &m_image;
+};
+}
 
 SpectacleCore::SpectacleCore(QObject *parent)
     : QObject(parent)
@@ -131,6 +160,16 @@ SpectacleCore::SpectacleCore(QObject *parent)
     m_documents = std::make_unique<DocumentSessionModel>(this);
     m_historyStore = std::make_unique<HistoryStore>(QString(), this);
     connect(m_historyStore.get(), &HistoryStore::errorMessage, this, &SpectacleCore::showErrorMessage);
+    connect(history(), &HistoryModel::currentIndexChanged, this, &SpectacleCore::updateHistoryPreview);
+    connect(this, &SpectacleCore::historyVisibleChanged, this, &SpectacleCore::updateHistoryPreview);
+    connect(this, &SpectacleCore::historyPreviewChanged, this, &SpectacleCore::viewerImageAvailableChanged);
+    connect(this, &SpectacleCore::currentSessionChanged, this, &SpectacleCore::viewerImageAvailableChanged);
+    connect(&m_historyPreviewWatcher, &QFileSystemWatcher::fileChanged, this, &SpectacleCore::reloadHistoryPreview);
+    connect(&m_historyPreviewWatcher, &QFileSystemWatcher::directoryChanged, this, [this] {
+        if (QFileInfo::exists(m_historyPreviewUrl.toLocalFile())) {
+            reloadHistoryPreview();
+        }
+    });
     if (!m_historyStore->initializationError().isEmpty()) {
         QTimer::singleShot(0, this, [this] {
             InlineMessageModel::instance()->push(InlineMessageModel::Error, m_historyStore->initializationError());
@@ -866,8 +905,7 @@ bool SpectacleCore::performOcrExtraction(const QString &languageCode)
         return false;
     }
 
-    auto document = annotationDocument();
-    const QImage image = document ? document->renderToImage() : QImage();
+    const QImage image = exportTarget().image;
     if (image.isNull()) {
         inlineMessages->push(InlineMessageModel::Error, i18nc("@info", "No screenshot available."));
         return false;
@@ -953,6 +991,13 @@ void SpectacleCore::setHistoryVisible(bool visible)
 {
     if (visible) {
         history()->refresh();
+        if (!m_historyVisible && m_currentSession) {
+            // Entering the viewer keeps the working composition on screen until
+            // the user explicitly selects a file, even with a populated grid.
+            history()->setCurrentIndex(-1);
+        } else if (!m_currentSession && history()->currentIndex() < 0) {
+            history()->setCurrentIndex(0);
+        }
     }
     if (m_historyVisible == visible) {
         return;
@@ -960,23 +1005,88 @@ void SpectacleCore::setHistoryVisible(bool visible)
     m_historyVisible = visible;
     Q_EMIT historyVisibleChanged();
 }
+
+bool SpectacleCore::viewerSubjectIsHistory() const
+{
+    return m_historyVisible && history()->currentIndex() >= 0;
+}
+
+QUrl SpectacleCore::historyPreviewSource() const
+{
+    return m_historyPreview.isNull() ? QUrl() : QUrl(u"image://historypreview/"_s + QString::number(m_historyPreviewRevision));
+}
+
+bool SpectacleCore::historyPreviewLoading() const
+{
+    return m_historyPreviewLoading;
+}
+
+bool SpectacleCore::viewerImageAvailable() const
+{
+    return viewerSubjectIsHistory() ? !m_historyPreview.isNull() : m_currentSession != nullptr;
+}
+
+void SpectacleCore::updateHistoryPreview()
+{
+    const auto url = viewerSubjectIsHistory() ? history()->currentUrl() : QUrl();
+    if (url != m_historyPreviewUrl) {
+        m_historyPreviewUrl = url;
+        reloadHistoryPreview();
+    }
+}
+
+void SpectacleCore::reloadHistoryPreview()
+{
+    // Atomic replacement drops the watch on the old inode. While the file is
+    // absent, watch its directory so a subsequent recreation also refreshes it.
+    const auto watched = m_historyPreviewWatcher.files() + m_historyPreviewWatcher.directories();
+    if (!watched.isEmpty()) {
+        m_historyPreviewWatcher.removePaths(watched);
+    }
+    const auto revision = ++m_historyPreviewRevision;
+    const auto url = m_historyPreviewUrl;
+    m_historyPreview = {};
+    m_historyPreviewLoading = false;
+    if (url.isLocalFile()) {
+        const auto path = url.toLocalFile();
+        if (!m_historyPreviewWatcher.addPath(path)) {
+            m_historyPreviewWatcher.addPath(QFileInfo(path).absolutePath());
+        }
+        m_historyPreviewLoading = true;
+        QtConcurrent::run([url] {
+            auto image = loadLocalImage(url, nullptr);
+            // These are final file pixels, not a live multi-screen capture that
+            // ExportManager should scale back to a monitor's native resolution.
+            if (!image.text(ImageMetaData::Keys::subGeometryList).isEmpty()) {
+                image.setText(ImageMetaData::Keys::subGeometryList, {});
+            }
+            return image;
+        }).then(this, [this, revision](QImage image) {
+            if (revision != m_historyPreviewRevision) {
+                return;
+            }
+            m_historyPreview = std::move(image);
+            m_historyPreviewLoading = false;
+            Q_EMIT historyPreviewChanged();
+        });
+    }
+    Q_EMIT historyPreviewChanged();
+}
+
 ExportManager::ExportTarget SpectacleCore::exportTarget()
 {
-    // An empty history still has a viewer subject when a tab is open.
-    if (m_historyVisible && history()->currentIndex() >= 0) {
+    if (viewerSubjectIsHistory()) {
         const auto record = history()->recordAt(history()->currentIndex());
-        if (!record || !QFileInfo::exists(record->url.toLocalFile())) {
+        if (!record || record->url != m_historyPreviewUrl || m_historyPreview.isNull()) {
             return {};
         }
-        QString error;
-        const auto image = loadLocalImage(record->url, &error);
-        if (image.isNull()) {
-            return {};
-        }
-        return {image, record->timestamp, nullptr, 0, {}, record->url, {}, false};
+        return {m_historyPreview, record->timestamp, nullptr, 0, {}, record->url, {}, false};
     }
+    return sessionExportTarget(m_currentSession);
+}
 
-    auto session = m_currentSession;
+ExportManager::ExportTarget SpectacleCore::sessionExportTarget(DocumentSession *session)
+{
     auto document = session ? session->document() : nullptr;
     if (!document) {
         return {};
@@ -995,7 +1105,7 @@ ExportManager::ExportTarget SpectacleCore::exportTarget()
         },
         session->saveUrl(),
         session->suggestedSaveUrl(),
-        session->dirty(),
+        session->dirty() || document->transformActive(),
     };
 }
 
@@ -1053,7 +1163,15 @@ QImage SpectacleCore::loadLocalImage(const QUrl &url, QString *error)
         return {};
     }
 
-    QImageReader reader(canonicalUrl.toLocalFile());
+    // Open the exact path. QImageReader(filename) can try sibling extensions.
+    QFile file(canonicalUrl.toLocalFile());
+    if (!file.open(QIODevice::ReadOnly)) {
+        if (error) {
+            *error = i18nc("@info", "Could not open the selected image: %1", file.errorString());
+        }
+        return {};
+    }
+    QImageReader reader(&file);
     reader.setAutoTransform(true);
     QImage image = reader.read();
     if (image.isNull() && error) {
@@ -1134,9 +1252,14 @@ bool SpectacleCore::openSelectedHistory()
         showErrorMessage(i18nc("@info", "The selected history image is unavailable."));
         return false;
     }
+    if (auto existing = m_documents->findByOwnedUrl(record->url)) {
+        setCurrentSession(existing);
+        setHistoryVisible(false);
+        return true;
+    }
 
     QString error;
-    const auto image = loadLocalImage(record->url, &error);
+    const auto image = record->url == m_historyPreviewUrl && !m_historyPreview.isNull() ? m_historyPreview : loadLocalImage(record->url, &error);
     if (image.isNull()) {
         showErrorMessage(error);
         return false;
@@ -1300,7 +1423,7 @@ bool SpectacleCore::createBlankCanvas(int width, int height, const QColor &backg
 bool SpectacleCore::closeSession(int index, bool discard)
 {
     auto session = m_documents->at(index);
-    if (!session || (session->dirty() && !discard)) {
+    if (!session || (!discard && (session->dirty() || session->document()->transformActive()))) {
         return false;
     }
 
@@ -1325,15 +1448,20 @@ bool SpectacleCore::closeSession(int index, bool discard)
 void SpectacleCore::saveAndCloseSession(int index)
 {
     auto session = m_documents->at(index);
-    if (!session || !session->dirty()) {
+    if (!session) {
+        return;
+    }
+    if (session->document()->transformActive()) {
+        session->document()->commitSelectionTransform();
+    }
+    if (!session->dirty()) {
         closeSession(index);
         return;
     }
 
-    setCurrentSession(session);
     m_pendingCloseSession = session;
     const auto action = session->saveUrl().isEmpty() ? ExportManager::SaveAs : ExportManager::Save;
-    ExportManager::instance()->exportImage(exportTarget(), action | ExportManager::UserAction, session->saveUrl());
+    ExportManager::instance()->exportImage(sessionExportTarget(session), action | ExportManager::UserAction, session->saveUrl());
 }
 
 QUrl SpectacleCore::screenCaptureUrl() const
@@ -1990,6 +2118,7 @@ QQmlEngine *SpectacleCore::getQmlEngine()
         m_engine = std::make_unique<QQmlEngine>(this);
         m_engine->rootContext()->setContextObject(new KLocalizedQmlContext(m_engine.get()));
         m_engine->addImageProvider(u"historythumbnail"_s, new HistoryThumbnailProvider(m_historyStore.get()));
+        m_engine->addImageProvider(u"historypreview"_s, new HistoryPreviewProvider(m_historyPreview));
     }
     return m_engine.get();
 }

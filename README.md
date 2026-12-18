@@ -11,8 +11,13 @@ Use the overflow menu for actions that no longer fit on the toolbar. Drag the
 grips beside history and between the editor panels to resize them. Scroll long
 messages to read the details without losing the canvas.
 
+Returning to the viewer keeps the active tab on screen until you choose a
+history thumbnail. Copy, Save As and Extract Text use the preview you see.
 History is read-only. Use **Save As** to write a copy, or open an image in
 the editor to change it.
+
+If you close a tab during a transform, **Cancel** leaves the handles active.
+Press Escape to undo the preview, or choose **Save** to keep it.
 
 ## Get help
 You can get help in :

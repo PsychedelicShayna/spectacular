@@ -56,10 +56,8 @@ EmptyPage {
     }
 
     function requestClose(session) {
-        // A transform is a preview until committed, so it can be the only unsaved edit.
-        if (session.document.transformActive)
-            session.document.commitSelectionTransform();
-        if (session.dirty) {
+        // The preview can be the only unsaved edit. Cancel must leave it live.
+        if (session.dirty || session.document.transformActive) {
             closeDialog.session = session;
             closeDialog.open();
         } else {
@@ -155,6 +153,11 @@ EmptyPage {
         target: root.Window.window
         function onActiveFocusItemChanged() {
             const item = root.Window.window?.activeFocusItem;
+            // Don't move a button or selected message text under the pointer.
+            // Raw TextEdits inside selectable labels have no focusReason.
+            if (!item || item.focusReason === Qt.MouseFocusReason
+                    || (item.focusReason === undefined && !item.activeFocusOnTab))
+                return;
             let region = item?.parent;
             while (region && region !== railFlickable && region !== rightColumn && region !== inlineMessageList)
                 region = region.parent;
@@ -465,13 +468,7 @@ EmptyPage {
                 const session = closeDialog.session;
                 const index = root.sessionIndex(session);
                 if (index >= 0 && button === standardButton(QQC.DialogButtonBox.Save)) {
-                    // saveAndCloseSession takes its export snapshot synchronously. Target
-                    // the tab, not the selected history file, then restore the user's mode.
-                    const wasViewing = SpectacleCore.historyVisible;
-                    SpectacleCore.historyVisible = false;
                     SpectacleCore.saveAndCloseSession(index);
-                    if (wasViewing)
-                        SpectacleCore.historyVisible = true;
                 } else if (index >= 0 && button === standardButton(QQC.DialogButtonBox.Discard)) {
                     SpectacleCore.closeSession(index, true);
                 }
@@ -572,14 +569,15 @@ EmptyPage {
     Item {
         id: rail
 
-        // Reserve an icon-only tool button and the pane padding even before the first
-        // document exists. The rail loader needs a document; history sizing must not.
+        // Budget for a full icon button and scrollbar before any document exists,
+        // so loading the rail or scrolling it cannot reflow the history grid.
         readonly property real fullWidth: newTabButton.implicitWidth + railPane.leftPadding + railPane.rightPadding
+            + railScrollBar.implicitWidth
 
         anchors.left: parent.left
         anchors.top: tabRow.bottom
         anchors.bottom: inlineMessageList.top
-        width: fullWidth * root.editReveal
+        width: railPane.width * root.editReveal
         visible: width > 0
         enabled: root.editorActive
         clip: true
@@ -590,26 +588,32 @@ EmptyPage {
             anchors.right: parent.right
             anchors.top: parent.top
             anchors.bottom: parent.bottom
-            width: rail.fullWidth
+            width: Math.max(newTabButton.implicitWidth, railLoader.implicitWidth) + leftPadding + rightPadding
+                + (railFlickable.interactive ? railScrollBar.implicitWidth : 0)
             padding: Kirigami.Units.smallSpacing
 
             // Short windows scroll the rail instead of cutting off its last tools.
             contentItem: Flickable {
                 id: railFlickable
 
-                contentWidth: width
+                contentWidth: width - (interactive ? railScrollBar.implicitWidth : 0)
                 contentHeight: railLoader.implicitHeight
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
                 interactive: contentHeight > height
 
                 QQC.ScrollBar.vertical: QQC.ScrollBar {
+                    id: railScrollBar
+                    interactive: true
                     policy: railFlickable.interactive ? QQC.ScrollBar.AsNeeded : QQC.ScrollBar.AlwaysOff
                 }
 
                 Loader {
                     id: railLoader
                     anchors.horizontalCenter: parent.horizontalCenter
+                    // The tool grid offsets its tooltips by its parent's padding.
+                    readonly property real leftPadding: railPane.leftPadding
+                    readonly property real rightPadding: railPane.rightPadding + (railFlickable.interactive ? railScrollBar.implicitWidth : 0)
 
                     active: SpectacleCore.annotationDocument !== null && root.editReveal > 0
 
@@ -908,9 +912,10 @@ EmptyPage {
         acceptedButtons: Qt.NoButton
         flickableDirection: Flickable.VerticalFlick
         interactive: contentHeight > height
-        onContentHeightChanged: {
-            if (contentY > contentHeight - height)
-                contentY = Math.max(0, contentHeight - height);
+        readonly property real maximumContentY: Math.max(0, contentHeight - height)
+        onMaximumContentYChanged: {
+            if (contentY > maximumContentY)
+                contentY = maximumContentY;
         }
 
         QQC.ScrollBar.vertical: QQC.ScrollBar {
@@ -1017,8 +1022,8 @@ EmptyPage {
         }
 
         sourceComponent: SpectacleCore.videoMode ? recordingViewComponent
-            : SpectacleCore.historyVisible && SpectacleCore.history.currentIndex >= 0
-                ? (SpectacleCore.history.currentAvailable ? historyViewComponent : emptyComponent)
+            : SpectacleCore.viewerSubjectIsHistory
+                ? (SpectacleCore.viewerImageAvailable ? historyViewComponent : emptyComponent)
             : SpectacleCore.annotationDocument !== null ? screenshotViewComponent
             : emptyComponent
 
@@ -1037,8 +1042,7 @@ EmptyPage {
             }
         }
 
-        // In history mode SpectacleCore.exportTarget() reads the selected file,
-        // not the active tab (which may have unrelated unsaved edits).
+        // Display the same decoded revision that Copy, Save As and OCR consume.
         Component {
             id: historyViewComponent
 
@@ -1074,9 +1078,7 @@ EmptyPage {
 
                 Image {
                     id: image
-                    source: SpectacleCore.history.currentUrl
-                    autoTransform: true
-                    asynchronous: true
+                    source: SpectacleCore.historyPreviewSource
                     cache: false
                     width: preview.canvasRect.width * preview.currentZoom
                     height: preview.canvasRect.height * preview.currentZoom
@@ -1087,7 +1089,7 @@ EmptyPage {
                         acceptedButtons: Qt.LeftButton
                         onActiveChanged: {
                             if (active)
-                                contextWindow.startHistoryDrag(SpectacleCore.history.currentUrl);
+                                contextWindow.startDrag();
                         }
                     }
                     onSourceChanged: {
@@ -1103,8 +1105,9 @@ EmptyPage {
                     target: null
                     acceptedModifiers: Qt.ControlModifier
                     onWheel: event => {
-                        const delta = event.pixelDelta.y || event.angleDelta.y;
-                        preview.zoomToPercent(preview.currentZoom * Math.pow(1.1, delta / 120), event.x, event.y);
+                        const scrollStep = Math.max(1, Application.styleHints.wheelScrollLines) * Kirigami.Units.gridUnit;
+                        const steps = event.pixelDelta.y ? event.pixelDelta.y / scrollStep : event.angleDelta.y / 120;
+                        preview.zoomToPercent(preview.currentZoom * Math.pow(1.1, steps), event.x, event.y);
                         event.accepted = true;
                     }
                 }
@@ -1119,8 +1122,12 @@ EmptyPage {
                     anchors.centerIn: parent
                     width: Math.max(0, parent.width - Kirigami.Units.largeSpacing * 4)
                     icon.name: "spectacular"
-                    text: i18nc("@info", "No image open")
-                    explanation: i18nc("@info", "Take a screenshot, open an image, or pick one from the history.")
+                    text: SpectacleCore.historyPreviewLoading ? i18nc("@info", "Loading image…")
+                        : SpectacleCore.viewerSubjectIsHistory ? i18nc("@info", "History image unavailable")
+                        : i18nc("@info", "No image open")
+                    explanation: SpectacleCore.historyPreviewLoading ? ""
+                        : SpectacleCore.viewerSubjectIsHistory ? i18nc("@info", "The selected file is missing or could not be read.")
+                        : i18nc("@info", "Take a screenshot, open an image, or pick one from the history.")
                 }
             }
         }
@@ -1323,10 +1330,10 @@ EmptyPage {
                     SaveAsAction {},
                     Kirigami.Action {
                         // FIXME: make export menu actually work with videos
-                        enabled: !SpectacleCore.videoMode
+                        enabled: !SpectacleCore.videoMode && SpectacleCore.viewerImageAvailable
                         icon.name: "document-share"
                         text: i18nc("@action", "Export")
-                        onTriggered: ExportMenu.popup(actionBar)
+                        onTriggered: source => ExportMenu.popup(source instanceof QQC.ToolButton ? source : actionBar)
                     },
                     Kirigami.Action {
                         // Always on the bar, even with no hooks: its menu also opens the hook settings.
@@ -1335,7 +1342,7 @@ EmptyPage {
                         text: i18nc("@action", "Hooks")
                         onTriggered: (source) => HooksMenu.popup(source && source.mapToGlobal ? source : actionBar)
                     },
-                    OcrAction {}
+                    OcrAction { imageAvailable: SpectacleCore.viewerImageAvailable }
                 ]
             }
 
@@ -1356,9 +1363,12 @@ EmptyPage {
                 font.bold: true
                 checkable: true
                 checked: root.editorActive
-                enabled: root.editorActive || SpectacleCore.currentSession !== null
+                enabled: SpectacleCore.viewerImageAvailable
                 onClicked: {
-                    SpectacleCore.historyVisible = root.editorActive;
+                    if (SpectacleCore.viewerSubjectIsHistory)
+                        SpectacleCore.openSelectedHistory();
+                    else
+                        SpectacleCore.historyVisible = root.editorActive;
                     // The click toggled `checked`; it always mirrors the actual mode.
                     checked = Qt.binding(() => root.editorActive);
                 }

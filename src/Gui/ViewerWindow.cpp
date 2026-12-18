@@ -179,7 +179,13 @@ void ViewerWindow::startDrag()
     }
     const auto target = video ? ExportManager::ExportTarget{} : core->exportTarget();
     const auto &image = target.image;
-    const bool hasCleanLocalFile = !target.dirty && target.saveUrl.isLocalFile();
+    if (!video && image.isNull()) {
+        return;
+    }
+    // A file may already have been replaced before the watcher event arrives.
+    // In that case drag the displayed revision, not a URL for different pixels.
+    const bool hasCleanLocalFile = !target.dirty && target.saveUrl.isLocalFile()
+        && (!core->viewerSubjectIsHistory() || SpectacleCore::loadLocalImage(target.saveUrl, nullptr) == image);
     const QUrl tempFile = video ? core->currentVideo() : hasCleanLocalFile ? target.saveUrl : exportManager->tempSave(target);
     if (!tempFile.isValid()) {
         return;
@@ -209,7 +215,6 @@ void ViewerWindow::startDrag()
     } else {
         QSize size = image.size();
         QPixmap pixmap = QPixmap::fromImage(image);
-        // TODO: use the composed pixmap with annotations instead
         if (size.width() > 256 || size.height() > 256) {
             dragHandler->setPixmap(pixmap.scaled(256, 256, Qt::KeepAspectRatio, Qt::SmoothTransformation));
         } else {
@@ -235,7 +240,7 @@ void ViewerWindow::startHistoryDrag(const QUrl &url)
 
     // Drop targets that want pixels rather than a path still get them, matching what a
     // drag from the canvas offers.
-    const QImage image(path);
+    const QImage image = SpectacleCore::loadLocalImage(url, nullptr);
     if (!image.isNull()) {
         mimeData->setImageData(image);
     }
