@@ -115,6 +115,27 @@ def exercise(folder, terminal):
         raise AssertionError('Escape activated an editor that did not have the keyboard')
     run('xdotool', 'windowactivate', '--sync', viewer)
 
+    # The editor's Ctrl+N does not replace a drawing. A request refused after another application
+    # took the keyboard from the overlay does not make Escape focus the editor afterwards.
+    wait_for(lambda: focus() == viewer, 'the editor did not get the keyboard back')
+    open_overlay('RectangularRegionScreenShot')
+    overlay = focus()
+    drag(200, 200, 600, 500)
+    run('xdotool', 'key', 'r')
+    drag(270, 280, 480, 410)
+    run('xdotool', 'windowfocus', '--sync', viewer, 'key', 'ctrl+n')
+    wait_for(lambda: overlay in windows() and focus() == overlay, "the editor's Ctrl+N replaced the drawing")
+    run('xdotool', 'windowactivate', '--sync', terminal)
+    wait_for(lambda: focus() == terminal, 'the terminal did not take the keyboard from the overlay')
+    action('FullScreenScreenShot')
+    wait_for(lambda: overlay in windows() and focus() == overlay, 'a refused shortcut did not bring the overlay back')
+    run('xdotool', 'key', 'Escape')
+    wait_for(lambda: windows() == {viewer}, 'Escape did not close the overlay')
+    time.sleep(0.5)
+    if focus() == viewer:
+        raise AssertionError('Escape focused the editor after another application had taken the keyboard')
+    run('xdotool', 'windowactivate', '--sync', viewer)
+
     # Enter on a shortcut overlay opens the capture in the editor that is already on screen.
     before = library()
     open_overlay('RectangularRegionScreenShot')

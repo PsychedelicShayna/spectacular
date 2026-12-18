@@ -175,8 +175,12 @@ void CaptureWindow::copyLocation()
 void CaptureWindow::exposeEvent(QExposeEvent *event)
 {
     SpectacleWindow::exposeEvent(event);
+    // An overlay uncovered again while another overlay has the keyboard leaves it there.
+    const auto focusedCapture = qobject_cast<CaptureWindow *>(QGuiApplication::focusWindow());
     if (isExposed()) {
         syncGeometryWithScreen();
+    }
+    if (isExposed() && (!focusedCapture || focusedCapture == this)) {
         requestActivate();
 #if WITH_X11
         if (KWindowSystem::isPlatformX11()) {

@@ -37,8 +37,9 @@ the editor if you were in it and it is still on screen. An editor that was
 hidden or minimized stays that way. While the editor is open, a screenshot
 shortcut works like its own New Screenshot, so Enter opens the capture there.
 While the overlay holds a drawing, a capture request from outside it (another
-`spectacular` command, a shortcut or a D-Bus call) is refused and the overlay is
-brought back to the front; an untouched overlay or a countdown is replaced.
+`spectacular` command, a shortcut, a D-Bus call, or the editor's New Screenshot)
+is refused and the overlay is brought back to the front; an untouched overlay or
+a countdown is replaced.
 
 ## Get help
 You can get help in :

@@ -49,6 +49,8 @@
 #include <LayerShellQt/Shell>
 #include <LayerShellQt/Window>
 
+#include <algorithm>
+
 #include <KLocalizedQmlContext>
 #include <QApplication>
 #include <QClipboard>
@@ -156,6 +158,17 @@ static std::optional<uint32_t> shownDesktopAt(const QPoint &origin, xcb_atom_t &
 }
 #endif
 
+#if WITH_X11
+static xcb_window_t x11FocusWindow()
+{
+    auto connection = QX11Info::connection();
+    const auto reply = xcb_get_input_focus_reply(connection, xcb_get_input_focus(connection), nullptr);
+    const xcb_window_t focus = reply ? reply->focus : xcb_window_t(XCB_NONE);
+    free(reply);
+    return focus;
+}
+#endif
+
 // Whether no window has X keyboard focus. An overlay sets focus itself, bypassing the window
 // manager, so this is where closing it leaves focus.
 static bool x11FocusIsLost()
@@ -164,14 +177,42 @@ static bool x11FocusIsLost()
     if (!KWindowSystem::isPlatformX11()) {
         return false;
     }
-    auto connection = QX11Info::connection();
-    const auto reply = xcb_get_input_focus_reply(connection, xcb_get_input_focus(connection), nullptr);
-    const xcb_window_t focus = reply ? reply->focus : xcb_window_t(XCB_NONE);
-    free(reply);
+    const auto focus = x11FocusWindow();
     return focus == XCB_NONE || focus == XCB_INPUT_FOCUS_POINTER_ROOT || focus == QX11Info::appRootWindow();
 #else
     return false;
 #endif
+}
+
+// Whether another application's window has X keyboard focus.
+static bool x11FocusIsForeign()
+{
+#if WITH_X11
+    if (!KWindowSystem::isPlatformX11()) {
+        return false;
+    }
+    const auto focus = x11FocusWindow();
+    if (focus == XCB_NONE || focus == XCB_INPUT_FOCUS_POINTER_ROOT || focus == QX11Info::appRootWindow()) {
+        return false;
+    }
+    const auto windows = QGuiApplication::allWindows();
+    return std::none_of(windows.cbegin(), windows.cend(), [focus](QWindow *window) {
+        return window->handle() && window->winId() == focus;
+    });
+#else
+    return false;
+#endif
+}
+
+// Whether the keyboard is in a capture overlay, or in a menu opened from one.
+static bool focusIsInOverlay()
+{
+    for (auto window = QGuiApplication::focusWindow(); window; window = window->transientParent()) {
+        if (qobject_cast<CaptureWindow *>(window)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 // Takes Spectacle's windows off screen for a grab, applying each visibility in turn, and returns the
@@ -218,33 +259,46 @@ SpectacleCore::SpectacleCore(QObject *parent)
             m_delayAnimation->setCurrentTime(0);
         }
     };
-    auto onValueChanged = [this](const QVariant &value) {
+    // What the countdown minimized goes off screen fully, as a window manager without minimizing may
+    // still show it, and so does any window shown again since. A window that was minimized before
+    // the countdown stays minimized.
+    auto hideForGrab = [this] {
+        if (!Settings::hideWindowDuringCapture()) {
+            return;
+        }
+        for (const auto &window : std::exchange(m_minimizedForCountdown, {})) {
+            if (window) {
+                window->setVisibility(QWindow::Hidden);
+            }
+        }
+        hideWindowsForCapture({QWindow::Hidden});
+    };
+    auto onValueChanged = [this, hideForGrab](const QVariant &value) {
         Q_EMIT captureTimeRemainingChanged();
         Q_EMIT captureProgressChanged();
         unityLauncherUpdate({{u"progress"_s, value.toReal()}});
         const auto windows = SpectacleWindow::instances();
         if (m_delayAnimation->state() != State::Stopped && !windows.isEmpty()) {
-            if (Settings::hideWindowDuringCapture() && captureTimeRemaining() <= 500) {
-                // Only the windows the countdown minimized: a window manager without minimizing
-                // may still show them.
-                for (const auto &window : std::exchange(m_minimizedForCountdown, {})) {
-                    if (window) {
-                        window->setVisibility(QWindow::Hidden);
-                    }
-                }
+            if (captureTimeRemaining() <= 500) {
+                hideForGrab();
             }
             SpectacleWindow::setTitleForAll(SpectacleWindow::Timer);
         }
     };
     // The countdown's finish is queued; a capture requested or cancelled in the meantime retires it.
-    auto onFinished = [this]() {
+    auto onFinished = [this, hideForGrab]() {
         QMetaObject::invokeMethod(
             this,
-            [this, generation = m_captureGeneration] {
+            [this, hideForGrab, generation = m_captureGeneration] {
                 if (generation != m_captureGeneration) {
                     return;
                 }
                 m_grabInFlight = true;
+                // A late tick may have been skipped, or a window shown again after the last one.
+                hideForGrab();
+                // The countdown hands over to the grab; windows it left minimized must not keep its title.
+                SpectacleWindow::setTitleForAll(SpectacleWindow::Previous);
+                updateWindowTitle();
                 m_imagePlatform->doGrab(ImagePlatform::ShutterMode::Immediate, m_lastGrabMode, m_lastIncludePointer, m_lastIncludeDecorations, m_lastIncludeShadow);
             },
             Qt::QueuedConnection);
@@ -2334,6 +2388,11 @@ void SpectacleCore::takeNewScreenshot(int captureMode, int timeout, bool include
         qWarning() << "Ignoring a screenshot request while a screenshot or recording is starting";
         return;
     }
+    // The overlay's own controls may replace it. The editor's New Screenshot and Ctrl+N, which the
+    // window manager can bring back above the overlay, may not discard its drawings.
+    if (!focusIsInOverlay() && protectAnnotatedOverlay()) {
+        return;
+    }
     const bool pending = !m_captureWindows.empty() || m_grabTimer.isActive() || m_delayAnimation->state() != QVariantAnimation::Stopped;
     if (ViewerWindow::instance() || pending) {
         // The editor's New Screenshot action and a D-Bus call replacing a pending capture are new
@@ -2409,7 +2468,13 @@ void SpectacleCore::retireCapture()
     ++m_captureGeneration;
     m_grabTimer.stop();
     const bool countingDown = m_delayAnimation->state() != QVariantAnimation::Stopped;
-    m_minimizedForCountdown.clear();
+    // A superseded or cancelled countdown leaves what it minimized off screen, as its end would
+    // have; a successor that saw only minimized windows would leave them to the window manager.
+    for (const auto &window : std::exchange(m_minimizedForCountdown, {})) {
+        if (window) {
+            window->setVisibility(QWindow::Hidden);
+        }
+    }
     m_delayAnimation->stop();
     if (countingDown) {
         // The window title showed the countdown.
@@ -2447,19 +2512,33 @@ bool SpectacleCore::protectAnnotatedOverlay()
         return false;
     }
     qWarning() << "Ignoring a capture request while the capture overlay holds drawings";
+    // Another application took the keyboard while the overlay was open, so the editor is no longer
+    // where the user was; closing the overlay later must not focus it.
+    if (x11FocusIsForeign()) {
+        m_viewerHadFocus = false;
+    }
     SpectacleWindow::setVisibilityForCaptureWindows(QWindow::FullScreen);
     // Keys go back to the overlay that last had them, where any text being typed is, even if
-    // another window took focus since; else to the one under the pointer.
+    // another window took focus since; else to the one under the pointer. It is activated before
+    // any overlay is raised, so an overlay uncovered by the raise sees it focused and leaves it.
     const auto captureWindows = CaptureWindow::instances();
     const auto pointerScreen = QGuiApplication::screenAt(QCursor::pos());
     CaptureWindow *owner = captureWindows.contains(m_lastFocusedCapture.data()) ? m_lastFocusedCapture.data() : nullptr;
     for (auto window : captureWindows) {
-        window->raise();
         if (!owner && window->screenToFollow() == pointerScreen) {
             owner = window;
         }
     }
-    (owner ? owner : captureWindows.constFirst())->requestActivate();
+    if (!owner) {
+        owner = captureWindows.constFirst();
+    }
+    owner->requestActivate();
+    for (auto window : captureWindows) {
+        if (window != owner) {
+            window->raise();
+        }
+    }
+    owner->raise();
     return true;
 }
 
@@ -2896,6 +2975,10 @@ void SpectacleCore::startRecording(VideoPlatform::RecordingMode mode, bool withP
         if (m_recordingStarting || rendering) {
             InlineMessageModel::instance()->push(InlineMessageModel::Error, i18nc("@info", "A recording is already starting or being saved."));
         }
+        return;
+    }
+    // As for screenshots: the editor's recording controls may not discard the overlay's drawings.
+    if (!focusIsInOverlay() && protectAnnotatedOverlay()) {
         return;
     }
     // A previous recording's file must not stay actionable while this one is pending.
