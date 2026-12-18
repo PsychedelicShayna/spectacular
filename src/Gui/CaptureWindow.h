@@ -9,6 +9,7 @@
 #include "Gui/SpectacleWindow.h"
 
 class CaptureWindowPrivate;
+class QDialog;
 
 /**
  * The window class used for fullscreen capture UIs.
@@ -23,6 +24,9 @@ class CaptureWindow : public SpectacleWindow
     /// Whether this overlay carries the editor, toolbars and keyboard focus. Exactly one
     /// overlay does: the one the pointer last entered with no button held.
     Q_PROPERTY(bool interactive READ isInteractive NOTIFY interactiveChanged FINAL)
+    /// True while another window of this application, such as a dialog or a menu, has the
+    /// keyboard. Overlay shortcuts must not act on keys typed there.
+    Q_PROPERTY(bool keyboardElsewhere READ isKeyboardElsewhere NOTIFY keyboardElsewhereChanged FINAL)
 
 public:
     enum Mode {
@@ -51,6 +55,15 @@ public:
     Q_INVOKABLE void holdInteraction(bool held);
     static bool isInteractionHeld();
 
+    static bool isKeyboardElsewhere();
+
+    /// On X11 the overlays bypass the window manager, so a dialog opened from them would
+    /// appear underneath. Hides the overlays until @p dialog finishes, then shows them again
+    /// with the selection and annotations as they were.
+    static void suspendForDialog(QDialog *dialog);
+    /// While suspended, the overlays stay hidden until the dialog closes.
+    static bool isSuspendedForDialog();
+
 public Q_SLOTS:
     bool accept();
     void cancel();
@@ -64,6 +77,7 @@ Q_SIGNALS:
     void maxDevicePixelRatioChanged();
     void allExposed();
     void interactiveChanged();
+    void keyboardElsewhereChanged();
 
 protected:
     void exposeEvent(QExposeEvent *event) override;
@@ -82,6 +96,8 @@ private:
     static void setInteractiveWindow(CaptureWindow *window);
     static bool isEditingText();
     static void handOverToPointerScreen();
+    static void onFocusWindowChanged(QWindow *focusWindow);
+    static void recoverKeyboardFocus();
 
     QPointer<QScreen> m_screenToFollow;
     const QPointF m_documentOrigin;
@@ -89,4 +105,5 @@ private:
     static qreal s_maxDevicePixelRatio;
     static CaptureWindow *s_interactiveWindow;
     static bool s_interactionHeld;
+    static int s_focusRecoveries;
 };

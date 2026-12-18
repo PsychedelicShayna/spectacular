@@ -16,6 +16,7 @@
 #include "ShortcutsOptionsPage.h"
 #include "VideoSaveOptionsPage.h"
 #include "settings.h"
+#include "Gui/CaptureWindow.h"
 
 #include <QFontDatabase>
 #include <QScreen>
@@ -37,6 +38,8 @@ void SettingsDialog::openPage(Page page, QWindow *parent)
     if (parent && dialog->winId()) {
         dialog->windowHandle()->setTransientParent(parent);
     }
+    // Open capture overlays would cover the dialog; they step aside until it closes.
+    CaptureWindow::suspendForDialog(dialog);
     switch (page) {
     case Page::General:
         dialog->setCurrentPage(dialog->m_generalItem);

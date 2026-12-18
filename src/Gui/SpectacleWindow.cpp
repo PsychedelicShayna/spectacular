@@ -177,6 +177,10 @@ void SpectacleWindow::setVisibilityForCaptureWindows(QWindow::Visibility visibil
     if (s_synchronizingVisibility || captureWindows.isEmpty()) {
         return;
     }
+    // Overlays hidden for one of our dialogs come back only when it closes.
+    if (visibility != QWindow::Hidden && CaptureWindow::isSuspendedForDialog()) {
+        return;
+    }
     s_synchronizingVisibility = true;
     for (auto window : captureWindows) {
         window->setVisibility(visibility);
