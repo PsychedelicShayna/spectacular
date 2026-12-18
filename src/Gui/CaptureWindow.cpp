@@ -231,7 +231,10 @@ void CaptureWindow::claimInteraction()
 
 void CaptureWindow::holdInteraction(bool held)
 {
-    s_interactionHeld = held && isInteractive();
+    // A retired loader can close its dialog after the next owner has opened one.
+    if (isInteractive()) {
+        s_interactionHeld = held;
+    }
 }
 
 bool CaptureWindow::isInteractionHeld()
