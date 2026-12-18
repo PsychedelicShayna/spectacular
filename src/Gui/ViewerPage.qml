@@ -156,19 +156,30 @@ EmptyPage {
         anchors.fill: parent
         z: -1
         keys: ["text/uri-list"]
+        // Only a copy is ever made: a source that offers no copy must not be told it was moved.
+        function acceptable(event) {
+            return event.source !== contextWindow
+                && (event.supportedActions & Qt.CopyAction)
+                && event.urls.some(url => url.toString().startsWith("file:"));
+        }
         onEntered: (drag) => {
             // Drags this window started itself (a thumbnail, the preview) have nothing to open.
-            if (drag.source === contextWindow)
-                drag.accepted = false;
-            else
+            if (acceptable(drag))
                 drag.accept(Qt.CopyAction);
+            else
+                drag.accepted = false;
         }
         onDropped: (drop) => {
-            if (drop.source === contextWindow)
+            if (!acceptable(drop))
                 return;
-            drop.accept(Qt.CopyAction);
-            for (const url of drop.urls)
-                SpectacleCore.openImage(url);
+            let opened = false;
+            for (const url of drop.urls) {
+                if (url.toString().startsWith("file:"))
+                    opened = SpectacleCore.openImage(url) || opened;
+            }
+            // The source learns of a copy only if a tab really opened.
+            if (opened)
+                drop.accept(Qt.CopyAction);
         }
     }
 

@@ -338,15 +338,19 @@ EmptyPage {
             transformOrigin: annotationEditor.transformOrigin
             scale: annotationEditor.scale
             // Only one file can be inserted or embedded; anything else falls through to the
-            // window, which opens files as tabs.
+            // window, which opens files as tabs. Only a copy is ever made, so a source that
+            // offers no copy is refused rather than told its file was moved.
             onEntered: (drag) => {
-                if (!drag.hasUrls || drag.urls.length !== 1 || drag.formats.indexOf("application/x-spectacular-shown-image") >= 0)
+                if (!drag.hasUrls || drag.urls.length !== 1 || !drag.urls[0].toString().startsWith("file:")
+                        || !(drag.supportedActions & Qt.CopyAction)
+                        || drag.formats.indexOf("application/x-spectacular-shown-image") >= 0)
                     drag.accepted = false;
                 else
                     drag.accept(Qt.CopyAction);
             }
             onDropped: (drop) => {
-                if (!drop.hasUrls || drop.urls.length !== 1)
+                if (!drop.hasUrls || drop.urls.length !== 1 || !drop.urls[0].toString().startsWith("file:")
+                        || !(drop.supportedActions & Qt.CopyAction))
                     return ;
 
                 const scenePoint = imageDropArea.mapToItem(null, drop.x, drop.y);
