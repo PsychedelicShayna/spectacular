@@ -34,9 +34,10 @@ capture was taken.
 
 Leaving the capture overlay with Esc, Copy or Save gives the keyboard back to
 the editor if you were in it and it is still on screen. An editor that was
-hidden or minimized stays that way. A screenshot shortcut works like the
-window's own New Screenshot, so Enter opens the capture in the editor. While the
-overlay holds a drawing, another capture request is refused and the overlay is
+hidden or minimized stays that way. While the editor is open, a screenshot
+shortcut works like its own New Screenshot, so Enter opens the capture there.
+While the overlay holds a drawing, a capture request from outside it (another
+`spectacular` command, a shortcut or a D-Bus call) is refused and the overlay is
 brought back to the front; an untouched overlay or a countdown is replaced.
 
 ## Get help
