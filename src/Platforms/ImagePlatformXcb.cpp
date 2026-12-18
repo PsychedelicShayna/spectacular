@@ -41,6 +41,7 @@
 
 using namespace Qt::StringLiterals;
 
+#include <algorithm>
 #include <memory>
 #include <utility>
 
@@ -83,6 +84,9 @@ public:
         m_includeShadow = includeShadow;
     }
 
+    bool grabEscapeKeys(xcb_connection_t *connection, xcb_window_t root);
+    void releaseEscapeKeys(xcb_connection_t *connection);
+
     bool nativeEventFilter(const QByteArray &eventType, void *message, qintptr * /*result*/) override
     {
         if (eventType != "xcb_generic_event_t") {
@@ -92,17 +96,15 @@ public:
         switch (firstEvent->response_type & ~0x80) {
         case XCB_KEY_PRESS: {
             const auto key = static_cast<xcb_key_press_event_t *>(message);
-            if (key->event != QX11Info::appRootWindow() || !m_platformPtr->m_escapeKeycodes.contains(key->detail)) {
+            if (key->event != QX11Info::appRootWindow() || !m_escapeKeycodes.contains(key->detail)) {
                 return false;
             }
-            // A passive grab reports grab modifiers, which can omit the active XKB group.
-            // Query the lookup state while the keyboard is frozen and replay non-Escape keys.
-            auto display = QX11Info::display();
-            XkbStateRec state;
+            // A key can be remapped after arming. Use the map at activation and the
+            // event's lookup state: a one-shot group latch may already have cleared.
+            const auto map = readKeymap();
             KeySym symbol;
             unsigned int consumed;
-            if (XkbGetState(display, XkbUseCoreKbd, &state) != Success
-                || !XkbLookupKeySym(display, key->detail, XkbStateFieldFromRec(&state), &consumed, &symbol) || symbol != XK_Escape) {
+            if (!map || !XkbTranslateKeyCode(map.get(), key->detail, key->state, &consumed, &symbol) || symbol != XK_Escape) {
                 auto connection = QX11Info::connection();
                 xcb_allow_events(connection, XCB_ALLOW_REPLAY_KEYBOARD, key->time);
                 xcb_flush(connection);
@@ -152,6 +154,23 @@ public:
     }
 
 private:
+    struct KeymapDeleter {
+        void operator()(XkbDescPtr keymap) const
+        {
+            XkbFreeKeyboard(keymap, XkbAllComponentsMask, true);
+        }
+    };
+    using Keymap = std::unique_ptr<XkbDescRec, KeymapDeleter>;
+    static Keymap readKeymap()
+    {
+        // Qt owns the XCB event queue, so Xlib's cached map can miss mapping changes.
+        auto display = QX11Info::display();
+        return Keymap(display ? XkbGetMap(display, XkbKeyTypesMask | XkbKeySymsMask, XkbUseCoreKbd) : nullptr);
+    }
+
+    static constexpr unsigned int lookupControls = XkbPCF_GrabsUseXKBStateMask | XkbPCF_LookupStateWhenGrabbed;
+    unsigned int m_previousControls = 0;
+    QList<xcb_keycode_t> m_escapeKeycodes;
     ImagePlatformXcb *m_platformPtr;
     ImagePlatform::GrabMode m_grabMode{GrabMode::AllScreens};
     bool m_includePointer{true};
@@ -255,19 +274,20 @@ xcb_window_t ImagePlatformXcb::getWindowUnderCursor()
     auto appWin = QX11Info::appRootWindow();
 
     const QByteArray atomName("WM_STATE");
-    auto atomCookie = xcb_intern_atom_unchecked(xcbConn, 0, atomName.length(), atomName.constData());
+    auto atomCookie = xcb_intern_atom_unchecked(xcbConn, 1, atomName.length(), atomName.constData());
     auto pointerCookie = xcb_query_pointer_unchecked(xcbConn, appWin);
     XcbReplyPtr<xcb_intern_atom_reply_t> atomReply(xcb_intern_atom_reply(xcbConn, atomCookie, nullptr));
     XcbReplyPtr<xcb_query_pointer_reply_t> pointerReply(xcb_query_pointer_reply(xcbConn, pointerCookie, nullptr));
 
-    if (!pointerReply) {
+    if (!pointerReply || !pointerReply->same_screen || !atomReply) {
         return XCB_WINDOW_NONE;
     }
     if (pointerReply->child == XCB_WINDOW_NONE) {
         return appWin;
     }
-    if (!atomReply || atomReply->atom == XCB_ATOM_NONE) {
-        return XCB_WINDOW_NONE;
+    // Without a window manager there may be no WM_STATE atom or frame to walk.
+    if (atomReply->atom == XCB_ATOM_NONE) {
+        return pointerReply->child;
     }
 
     // now start testing
@@ -860,11 +880,6 @@ void ImagePlatformXcb::doGrabOnClick(GrabMode grabMode, bool includePointer, boo
     auto connection = QX11Info::connection();
     const auto root = QX11Info::appRootWindow();
 
-    if (!QX11Info::display()) {
-        Q_EMIT newScreenshotFailed();
-        return;
-    }
-
     // get the cursor image
     xcb_cursor_t xcbCursor = XCB_CURSOR_NONE;
     xcb_cursor_context_t *xcbCursorCtx = nullptr;
@@ -906,6 +921,24 @@ void ImagePlatformXcb::doGrabOnClick(GrabMode grabMode, bool includePointer, boo
     }
     m_onClickGrabbed = true;
 
+    if (!m_nativeEventFilter->grabEscapeKeys(connection, root)) {
+        qWarning() << "X11 click capture: Escape cancellation is unavailable; middle-click or right-click to cancel.";
+    }
+    m_nativeEventFilter->setCaptureOptions(grabMode, includePointer, includeDecorations, includeShadow);
+    xcb_allow_events(connection, XCB_ALLOW_SYNC_POINTER, XCB_TIME_CURRENT_TIME);
+    qApp->installNativeEventFilter(m_nativeEventFilter.get());
+    xcb_flush(connection);
+}
+
+bool ImagePlatformXcb::OnClickEventFilter::grabEscapeKeys(xcb_connection_t *connection, xcb_window_t root)
+{
+    const auto keymap = readKeymap();
+    const auto map = keymap.get();
+    auto display = QX11Info::display();
+    if (!map || !map->map || !XkbGetPerClientControls(display, &m_previousControls)) {
+        return false;
+    }
+
     // A passive root grab works regardless of focus, without taking keys from the target
     // application. Only a matching press freezes the keyboard, until we ungrab or replay it.
     const auto grabKey = [connection, root](xcb_keycode_t keycode, uint16_t modifiers) {
@@ -913,7 +946,13 @@ void ImagePlatformXcb::doGrabOnClick(GrabMode grabMode, bool includePointer, boo
         XcbReplyPtr<xcb_generic_error_t> error(xcb_request_check(connection, cookie));
         return !error;
     };
-    for (const auto keycode : escapeKeycodes()) {
+    for (int code = map->min_key_code; code <= map->max_key_code; ++code) {
+        const auto symbols = XkbKeySymsPtr(map, code);
+        const auto end = symbols + XkbKeyNumSyms(map, code);
+        if (std::find(symbols, end, XK_Escape) == end) {
+            continue;
+        }
+        const auto keycode = static_cast<xcb_keycode_t>(code);
         if (!grabKey(keycode, XCB_MOD_MASK_ANY)) {
             // One WM binding (e.g. Ctrl+Escape) defeats AnyModifier. Try plain Escape
             // independently, including combinations of the keyboard's lock modifiers.
@@ -930,40 +969,33 @@ void ImagePlatformXcb::doGrabOnClick(GrabMode grabMode, bool includePointer, boo
         m_escapeKeycodes.append(keycode);
     }
     if (m_escapeKeycodes.isEmpty()) {
-        releaseOnClickGrab();
-        Q_EMIT newScreenshotFailed();
-        return;
+        return false;
     }
-
-    m_nativeEventFilter->setCaptureOptions(grabMode, includePointer, includeDecorations, includeShadow);
-    xcb_allow_events(connection, XCB_ALLOW_SYNC_POINTER, XCB_TIME_CURRENT_TIME);
-    qApp->installNativeEventFilter(m_nativeEventFilter.get());
-    m_filterInstalled = true;
-    xcb_flush(connection);
+    // Request the pre-press lookup state, including the effective group, rather than
+    // the modifier state used for matching passive grabs. Keep Qt's other flags intact.
+    unsigned int controls = lookupControls;
+    if (!XkbSetPerClientControls(display, lookupControls, &controls) || (controls & lookupControls) != lookupControls) {
+        releaseEscapeKeys(connection);
+        return false;
+    }
+    return true;
 }
 
-QList<xcb_keycode_t> ImagePlatformXcb::escapeKeycodes()
+void ImagePlatformXcb::OnClickEventFilter::releaseEscapeKeys(xcb_connection_t *connection)
 {
-    QList<xcb_keycode_t> keycodes;
-    auto connection = QX11Info::connection();
-    const auto setup = xcb_get_setup(connection);
-    const int count = setup->max_keycode - setup->min_keycode + 1;
-    auto cookie = xcb_get_keyboard_mapping(connection, setup->min_keycode, count);
-    XcbReplyPtr<xcb_get_keyboard_mapping_reply_t> reply(xcb_get_keyboard_mapping_reply(connection, cookie, nullptr));
-    if (!reply || reply->keysyms_per_keycode == 0) {
-        return keycodes;
+    if (m_escapeKeycodes.isEmpty()) {
+        return;
     }
-    const auto keysyms = xcb_get_keyboard_mapping_keysyms(reply.get());
-    const int length = xcb_get_keyboard_mapping_keysyms_length(reply.get());
-    for (int i = 0; i < length; ++i) {
-        if (keysyms[i] == XK_Escape) {
-            const auto keycode = static_cast<xcb_keycode_t>(setup->min_keycode + i / reply->keysyms_per_keycode);
-            if (!keycodes.contains(keycode)) {
-                keycodes.append(keycode);
-            }
-        }
+    const auto root = QX11Info::appRootWindow();
+    for (const auto keycode : std::as_const(m_escapeKeycodes)) {
+        xcb_ungrab_key(connection, keycode, root, XCB_MOD_MASK_ANY);
     }
-    return keycodes;
+    m_escapeKeycodes.clear();
+    // A pointer release or external cancel may precede delivery of a matching key.
+    // Replay such a pending press, without dropping an unrelated application grab.
+    xcb_allow_events(connection, XCB_ALLOW_REPLAY_KEYBOARD, XCB_TIME_CURRENT_TIME);
+    unsigned int controls = m_previousControls & lookupControls;
+    XkbSetPerClientControls(QX11Info::display(), lookupControls, &controls);
 }
 
 void ImagePlatformXcb::releaseOnClickGrab()
@@ -971,29 +1003,15 @@ void ImagePlatformXcb::releaseOnClickGrab()
     if (!m_onClickGrabbed) {
         return;
     }
+    m_onClickGrabbed = false;
     // Past aboutToQuit the X connection may already be gone; the server drops grabs with it.
     if (!qApp || QCoreApplication::closingDown()) {
-        m_filterInstalled = m_onClickGrabbed = false;
-        m_escapeKeycodes.clear();
         return;
     }
     auto connection = QX11Info::connection();
-    if (m_filterInstalled) {
-        qApp->removeNativeEventFilter(m_nativeEventFilter.get());
-        m_filterInstalled = false;
-    }
+    qApp->removeNativeEventFilter(m_nativeEventFilter.get());
     xcb_ungrab_pointer(connection, XCB_TIME_CURRENT_TIME);
-    m_onClickGrabbed = false;
-    if (!m_escapeKeycodes.isEmpty()) {
-        const auto root = QX11Info::appRootWindow();
-        for (const auto keycode : std::as_const(m_escapeKeycodes)) {
-            xcb_ungrab_key(connection, keycode, root, XCB_MOD_MASK_ANY);
-        }
-        m_escapeKeycodes.clear();
-        // A pointer release or external cancel may precede delivery of a matching key.
-        // Replay such a pending press, without dropping an unrelated application grab.
-        xcb_allow_events(connection, XCB_ALLOW_REPLAY_KEYBOARD, XCB_TIME_CURRENT_TIME);
-    }
+    m_nativeEventFilter->releaseEscapeKeys(connection);
     xcb_flush(connection);
 }
 

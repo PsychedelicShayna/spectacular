@@ -51,8 +51,8 @@ public:
     virtual GrabModes supportedGrabModes() const = 0;
     virtual ShutterModes supportedShutterModes() const = 0;
     virtual FrozenCaptureState frozenCaptureState() const;
-    /// Try to abandon the current capture without emitting a result. True guarantees that
-    /// the request cannot deliver a late result; otherwise its completion is still possible.
+    /// True means this backend will discard outstanding results. The external capture
+    /// service may still be running. False means completion can still reach the caller.
     virtual bool cancelGrab();
 
 public Q_SLOTS:

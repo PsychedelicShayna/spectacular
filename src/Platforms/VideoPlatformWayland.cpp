@@ -134,7 +134,7 @@ VideoPlatformWayland::~VideoPlatformWayland()
 {
     if (m_recorder) {
         // PipeWireRecord calls stop() during teardown and emits stateChanged().
-        disconnect(m_recorder.get(), &PipeWireRecord::stateChanged, this, &VideoPlatformWayland::recorderStateChanged);
+        disconnect(m_recorder.get(), nullptr, this, nullptr);
     }
 }
 
@@ -142,6 +142,14 @@ void VideoPlatformWayland::initialize()
 {
     m_recorder = std::make_unique<PipeWireRecord>();
     connect(m_recorder.get(), &PipeWireRecord::stateChanged, this, &VideoPlatformWayland::recorderStateChanged);
+    connect(m_recorder.get(), &PipeWireRecord::errorFound, this, [this](const QString &error) {
+        if (!m_activeStream || m_producerState == ProducerState::Inactive) {
+            return;
+        }
+        // A setup error can arrive after the user requested a stop but before Idle.
+        abortRecording(RecordingState::NotRecording);
+        Q_EMIT recordingFailed(error);
+    });
     Q_EMIT supportedRecordingModesChanged();
     Q_EMIT supportedFormatsChanged();
 }
@@ -269,11 +277,15 @@ void VideoPlatformWayland::startRecording(const QUrl &fileUrl, RecordingMode rec
         m_activeStream = stream;
         const auto generation = m_streamGeneration;
         connect(stream, &ScreencastingStream::created, this, [this, generation, recordingMode](quint32 nodeId) {
-            if (generation != m_streamGeneration || m_stopRequested) {
+            if (generation != m_streamGeneration || m_stopRequested || m_producerState != ProducerState::Inactive) {
                 return;
             }
             m_recorder->setNodeId(nodeId);
+            m_producerState = ProducerState::Starting;
             m_recorder->start();
+            if (generation != m_streamGeneration || m_stopRequested) {
+                return;
+            }
             setRecordingMode(recordingMode);
             setRecordingState(VideoPlatform::RecordingState::Recording);
         });
@@ -322,7 +334,7 @@ void VideoPlatformWayland::finishRecording()
         }
         return;
     }
-    if (recordingState() != RecordingState::Recording && recordingState() != RecordingState::Rendering) {
+    if (m_producerState == ProducerState::Inactive) {
         releaseStream();
         return;
     }
@@ -337,7 +349,7 @@ void VideoPlatformWayland::recorderStateChanged()
     }
     if (m_recorder->state() == PipeWireRecord::Idle) {
         // An early stop can finish before PipeWire ever opened the output.
-        if (!m_producerStarted) {
+        if (m_producerState != ProducerState::Started) {
             const bool canceled = m_stopRequested;
             releaseStream();
             setRecordingState(RecordingState::NotRecording);
@@ -354,7 +366,7 @@ void VideoPlatformWayland::recorderStateChanged()
         Q_EMIT recordingSaved(output);
     } else if (m_recorder->state() == PipeWireRecord::Recording) {
         // The producer can finish starting after we have already asked it to stop.
-        m_producerStarted = true;
+        m_producerState = ProducerState::Started;
         if (!m_stopRequested) {
             m_memoryTimer.start(5000, Qt::CoarseTimer, this);
         }
@@ -368,7 +380,7 @@ void VideoPlatformWayland::releaseStream()
 {
     // Invalidate even callbacks already queued before the disconnect.
     ++m_streamGeneration;
-    m_producerStarted = false;
+    m_producerState = ProducerState::Inactive;
     m_stopRequested = false;
     auto *stream = std::exchange(m_activeStream, nullptr);
     m_memoryTimer.stop();
@@ -379,7 +391,8 @@ void VideoPlatformWayland::releaseStream()
 
 void VideoPlatformWayland::abortRecording(RecordingState state)
 {
-    const bool needsStop = recordingState() == RecordingState::Recording;
+    const bool needsStop = m_producerState != ProducerState::Inactive && !m_stopRequested;
+    // stop() emits stateChanged synchronously. Retire this stream before calling it.
     releaseStream();
     if (needsStop) {
         m_recorder->stop();

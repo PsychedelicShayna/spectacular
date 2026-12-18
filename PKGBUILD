@@ -13,7 +13,7 @@ license=('LGPL-2.0-or-later')
 depends=('kollage-local' 'kconfig' 'kcoreaddons' 'kcrash' 'kdbusaddons' 'kglobalaccel'
          'kguiaddons' 'ki18n' 'kio' 'kirigami' 'knotifications' 'kpipewire' 'prison'
          'kstatusnotifieritem' 'kwidgetsaddons' 'kwindowsystem' 'kxmlgui' 'layer-shell-qt'
-         'libxcb' 'purpose' 'qt6-base' 'qt6-declarative' 'qt6-multimedia' 'qt6-wayland'
+         'libx11' 'libxcb' 'purpose' 'qt6-base' 'qt6-declarative' 'qt6-multimedia' 'qt6-wayland'
          'tesseract')
 makedepends=('cmake' 'ninja' 'extra-cmake-modules' 'git' 'plasma-wayland-protocols')
 # Deliberately coinstallable with the system spectacle: this fork uses its own binary
