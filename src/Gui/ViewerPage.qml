@@ -799,6 +799,12 @@ EmptyPage {
                 source: SpectacleCore.historyPreviewSource
                 fillMode: Image.PreserveAspectFit
                 cache: false
+
+                QQC.Label {
+                    anchors.centerIn: parent
+                    visible: !SpectacleCore.historyPreviewLoading && !SpectacleCore.viewerSubjectAvailable
+                    text: i18nc("@info", "This image could not be opened.")
+                }
             }
         }
 
