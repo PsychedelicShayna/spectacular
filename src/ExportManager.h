@@ -78,6 +78,9 @@ public:
     void setTimestamp(const QDateTime &timestamp);
     QDateTime timestamp() const;
 
+    /// Apply capture scaling and strip private image text before sharing pixels.
+    static QImage exportedImage(const QImage &image);
+
     /**
      * Returns a formatted filename using a template string.
      */

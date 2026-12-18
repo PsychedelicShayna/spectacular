@@ -44,6 +44,9 @@
 #include <Prison/ImageScanner>
 #include <Prison/ScanResult>
 
+#include <algorithm>
+#include <utility>
+
 using namespace Qt::StringLiterals;
 
 ExportManager::ExportManager(QObject *parent)
@@ -274,11 +277,55 @@ inline static void removePlaceholderAndSeparators(const QString &placeholder, QS
     string.remove(placeholder);
 }
 
-// A regex matching every file name the last path segment of nameTemplate can produce, whatever
-// its date, time and window title were. Capture group 1 holds the first <#> counter. It has to
-// be built from the template: the formatted name already contains this capture's date, so
-// matching against it only finds files taken in the same second.
-static QString numberingPattern(const QString &segment, bool timestampValid)
+static QStringView significantDigits(QStringView digits)
+{
+    while (digits.startsWith(u'0')) {
+        digits = digits.sliced(1);
+    }
+    return digits;
+}
+
+// A repeated counter must match the same number even when its fields touch. A regex
+// backreference lets the matcher retry the split instead of rejecting a greedy first match.
+static QString counterPattern(const QStringList &prefixes, const QList<qsizetype> &widths)
+{
+    const auto [smallest, largest] = std::minmax_element(widths.cbegin(), widths.cend());
+    if (*smallest == *largest) {
+        // One field, or identical padding throughout: match the whole padded field once.
+        QString result = prefixes.first() + u"([1-9][0-9]{%1,}|[0-9]{%2})"_s.arg(*largest - 1).arg(*largest);
+        for (qsizetype i = 1; i < prefixes.size(); ++i) {
+            result += prefixes.at(i) + u"\\g{1}"_s;
+        }
+        return result;
+    }
+
+    // With mixed padding each possible significant length fixes all the leading zeroes.
+    // PCRE's branch-reset group keeps the significant digits in capture 1 in every branch.
+    QString result = prefixes.first() + u"(?|"_s;
+    for (qsizetype length = 1; length <= *largest; ++length) {
+        if (length > 1) {
+            result += u'|';
+        }
+        for (qsizetype i = 0; i < widths.size(); ++i) {
+            if (i) {
+                result += prefixes.at(i);
+            }
+            if (widths.at(i) > length) {
+                result += QString(widths.at(i) - length, u'0');
+            }
+            if (i) {
+                result += u"\\g{1}"_s;
+            } else {
+                result += (length == *largest ? u"([1-9][0-9]{%1,})"_s : u"([1-9][0-9]{%1})"_s).arg(length - 1);
+            }
+        }
+    }
+    result += u')';
+    return result;
+}
+
+// Build from the last template segment, before substituting this capture's date and title.
+static QRegularExpression numberingPattern(const QString &segment, const QDateTime &timestamp)
 {
     static const QRegularExpression tokenRE(u"<([^<>/]+)>"_s);
     // Digits each numeric token can produce. Fixed widths keep a neighbouring counter from absorbing
@@ -301,10 +348,10 @@ static QString numberingPattern(const QString &segment, bool timestampValid)
         {u"z"_s, u"\\d{1,3}"_s},
         {u"zz"_s, u"\\d{1,3}"_s}, // same as <z> in Qt 6
         {u"zzz"_s, u"\\d{3}"_s},
-        {u"UnixTime"_s, u"\\d+"_s},
     };
     QString pattern;
-    bool haveCounter = false;
+    QStringList prefixes;
+    QList<qsizetype> widths;
     qsizetype position = 0;
     for (auto it = tokenRE.globalMatch(segment); it.hasNext();) {
         const auto match = it.next();
@@ -314,7 +361,7 @@ static QString numberingPattern(const QString &segment, bool timestampValid)
         const bool isDateTime = std::any_of(ExportManager::filenamePlaceholders.cbegin(), ExportManager::filenamePlaceholders.cend(), [&key](const auto &p) {
             return p.base == key && p.flags.testAnyFlags(ExportManager::Placeholder::Date | ExportManager::Placeholder::Time);
         });
-        if (!isTitle && !isCounter && !(isDateTime && timestampValid)) {
+        if (!isTitle && !isCounter && !(isDateTime && timestamp.isValid())) {
             continue; // Not a placeholder: it stays in the name literally.
         }
         pattern += QRegularExpression::escape(segment.mid(position, match.capturedStart() - position));
@@ -322,35 +369,89 @@ static QString numberingPattern(const QString &segment, bool timestampValid)
         if (isTitle) {
             pattern += u".+?"_s;
         } else if (isCounter) {
-            pattern += (haveCounter ? u"\\d{%1,}"_s : u"(\\d{%1,})"_s).arg(key.size());
-            haveCounter = true;
+            prefixes.append(std::move(pattern));
+            pattern.clear();
+            widths.append(key.size());
+        } else if (key == u"UnixTime") {
+            // With no delimiter the split is ambiguous; use this timestamp's decimal width.
+            const QStringView view(segment);
+            const bool adjacent = view.first(match.capturedStart()).endsWith(u"#>") || view.sliced(match.capturedEnd()).startsWith(u"<#");
+            pattern += adjacent ? u"-?[0-9]{%1}"_s.arg(QString::number(qAbs(timestamp.toSecsSinceEpoch())).size()) : u"-?[0-9]+"_s;
         } else {
             pattern += numericTokens.value(key, u".+?"_s);
         }
     }
     pattern += QRegularExpression::escape(segment.mid(position));
-    if (!haveCounter) {
+    if (widths.isEmpty()) {
         return {};
     }
-    // autoIncrementFilename may append "-N" before the extension.
-    return u"^%1(?:-\\d+)?(?:\\.[^./]+)?$"_s.arg(pattern);
+    // QLocale emits localized digits in date fields; counters explicitly use [0-9].
+    const QString fullPattern = u'^' + counterPattern(prefixes, widths) + pattern + u"(?:\\.[^./]+)?$"_s;
+    return QRegularExpression(fullPattern, QRegularExpression::UseUnicodePropertiesOption);
 }
 
 // One pattern for names written with a window title, one for names written without one, since
 // an absent title also takes the separators around it.
-static QList<QRegularExpression> numberingPatterns(const QString &nameTemplate, bool timestampValid)
+static QList<QRegularExpression> numberingPatterns(const QString &nameTemplate, const QDateTime &timestamp)
 {
-    QString untitled = nameTemplate;
-    removePlaceholderAndSeparators(u"<title>"_s, untitled);
-    untitled.replace(QRegularExpression(u"/+"_s), u"/"_s);
+    QStringList segments{nameTemplate.section(u'/', -1, -1, QString::SectionSkipEmpty)};
+    if (nameTemplate.contains(u"<title>"_s)) {
+        QString untitled = nameTemplate;
+        removePlaceholderAndSeparators(u"<title>"_s, untitled);
+        const QString segment = untitled.section(u'/', -1, -1, QString::SectionSkipEmpty);
+        if (segment != segments.first()) {
+            segments.append(segment);
+        }
+    }
     QList<QRegularExpression> patterns;
-    for (const auto &segment : {nameTemplate.section(u'/', -1), untitled.section(u'/', -1)}) {
-        const QRegularExpression re(numberingPattern(segment, timestampValid));
-        if (!re.pattern().isEmpty() && re.isValid()) {
-            patterns.append(re);
+    for (const auto &segment : std::as_const(segments)) {
+        auto pattern = numberingPattern(segment, timestamp);
+        if (!pattern.pattern().isEmpty() && pattern.isValid()) {
+            patterns.append(std::move(pattern));
         }
     }
     return patterns;
+}
+
+static QString nextFileNumber(const QDir &directory, const QList<QRegularExpression> &patterns)
+{
+    // Compare significant decimal digits directly: the template does not cap counter width.
+    QString highest;
+    const auto consider = [&](const QString &name) {
+        for (const auto &pattern : patterns) {
+            const auto digits = significantDigits(pattern.matchView(name).capturedView(1));
+            if (!digits.isEmpty()) {
+                if (digits.size() > highest.size() || (digits.size() == highest.size() && digits > QStringView(highest))) {
+                    highest = digits.toString();
+                }
+                return true;
+            }
+        }
+        return false;
+    };
+    if (!patterns.isEmpty()) {
+        const auto files = directory.entryList(QDir::Files | QDir::Hidden, QDir::Unsorted);
+        static const QRegularExpression collisionSuffix(u"-[0-9]+(?=(?:\\.[^./]+)?$)"_s);
+        for (const auto &name : files) {
+            // Prefer an exact template match: in Page-3-12, "3" may be part of the title.
+            if (!consider(name)) {
+                const auto suffix = collisionSuffix.match(name);
+                if (suffix.hasMatch()) {
+                    consider(QString(name).remove(suffix.capturedStart(), suffix.capturedLength()));
+                }
+            }
+        }
+    }
+
+    for (qsizetype i = highest.size(); i > 0; --i) {
+        if (highest.at(i - 1) != u'9') {
+            highest[i - 1] = QChar(highest.at(i - 1).unicode() + 1);
+            return highest;
+        }
+        highest[i - 1] = u'0';
+    }
+    highest.prepend(u'1');
+    return highest;
 }
 
 QString ExportManager::formattedFilename(const QString &nameTemplate, const QDateTime &timestamp, const QString &windowTitle, const QUrl &saveLocation)
@@ -361,11 +462,9 @@ QString ExportManager::formattedFilename(const QString &nameTemplate, const QDat
     QString result = nameTemplate;
     QString baseDir = saveLocation.isValid() ? saveLocationPath(saveLocation) : QString{};
 
-    if (!windowTitle.isEmpty()) {
-        QString title = windowTitle;
-        title.replace(u'/', u'_'); // POSIX doesn't allow "/" in filenames
-        result.replace("<title>"_L1, title);
-    } else {
+    QString title = windowTitle;
+    title.replace(u'/', u'_'); // POSIX doesn't allow "/" in filenames
+    if (title.isEmpty()) {
         removePlaceholderAndSeparators(u"<title>"_s, result);
     }
 
@@ -400,43 +499,6 @@ QString ExportManager::formattedFilename(const QString &nameTemplate, const QDat
         result.replace("<UnixTime>"_L1, QString::number(timestamp.toSecsSinceEpoch()));
     }
 
-    // check if basename includes %[N]d token for sequential file numbering
-    QRegularExpression paddingRE;
-    paddingRE.setPattern(u"<(#+)>"_s);
-    QRegularExpressionMatchIterator it = paddingRE.globalMatch(result);
-    if (it.hasNext()) {
-        QList<QRegularExpressionMatch> matches;
-        while (it.hasNext()) {
-            matches.push_back(it.next());
-        }
-        if (result.contains(u'/')) {
-            // In case the filename template contains a subdirectory,
-            // we need to search for files in the subdirectory instead of the baseDir.
-            // so let's add that to baseDir before we search for files.
-            baseDir += u"/%1"_s.arg(result.section(u'/', 0, -2));
-        }
-        int highestFileNumber = 0;
-        const auto fileNumberPatterns = numberingPatterns(nameTemplate, timestamp.isValid());
-        const QStringList fileNames = fileNumberPatterns.isEmpty() ? QStringList() : QDir(baseDir).entryList(QDir::Files, QDir::Name);
-        for (const QString &fileName : fileNames) {
-            for (const auto &fileNumberRE : fileNumberPatterns) {
-                const auto fileMatch = fileNumberRE.match(fileName);
-                if (fileMatch.hasMatch()) {
-                    highestFileNumber = std::max(highestFileNumber, fileMatch.captured(1).toInt());
-                }
-            }
-        }
-        // replace placeholder with next number padded
-        for (const auto &match : matches) {
-            int paddedLength = 1;
-            if (!match.captured(1).isEmpty()) {
-                paddedLength = match.captured(1).length();
-            }
-            const QString nextFileNumberPadded = QString::number(highestFileNumber + 1).rightJustified(paddedLength, u'0');
-            result.replace(match.captured(), nextFileNumberPadded);
-        }
-    }
-
     // Remove leading and trailing '/'
     while (result.startsWith(u'/')) {
         result.remove(0, 1);
@@ -444,6 +506,25 @@ QString ExportManager::formattedFilename(const QString &nameTemplate, const QDat
     while (result.endsWith(u'/')) {
         result.chop(1);
     }
+
+    static const QRegularExpression paddingRE(u"<(#+)>"_s);
+    QRegularExpressionMatchIterator it = paddingRE.globalMatch(result);
+    if (it.hasNext()) {
+        QList<QRegularExpressionMatch> matches;
+        while (it.hasNext()) {
+            matches.push_back(it.next());
+        }
+        if (result.contains(u'/')) {
+            const auto subdirectory = result.section(u'/', 0, -2).replace(u"<title>"_s, title);
+            baseDir = QDir(baseDir).filePath(subdirectory);
+        }
+        const QString next = nextFileNumber(QDir(baseDir), numberingPatterns(nameTemplate, timestamp));
+        for (const auto &match : matches) {
+            result.replace(match.captured(), next.rightJustified(match.capturedLength(1), u'0'));
+        }
+    }
+    // A window title is literal data, not another source of date or counter placeholders.
+    result.replace(u"<title>"_s, title);
 
     if (result.isEmpty()) {
         result = u"Screenshot"_s;
@@ -537,21 +618,30 @@ QImage scaledImageFromSubGeometry(const QImage &image)
                              fastScale ? Qt::FastTransformation : Qt::SmoothTransformation);
 }
 
-// The pixels to hand to an encoder or the clipboard. Capture metadata steers naming and scaling,
-// but PNG writers embed QImage text, and a window title must not leak into every shared file.
-static QImage exportedImage(const QImage &image)
+QImage ExportManager::exportedImage(const QImage &image)
 {
     const QImage scaled = scaledImageFromSubGeometry(image);
     if (scaled.textKeys().isEmpty()) {
         return scaled;
     }
-    QImage pixels(scaled.constBits(), scaled.width(), scaled.height(), scaled.bytesPerLine(), scaled.format());
-    pixels.setColorTable(scaled.colorTable());
+    // A read-only pixel view has its own metadata. Retain a shallow QImage handle for
+    // the lifetime of the view, including asynchronous clipboard and drag consumers.
+    auto owner = std::make_unique<QImage>(scaled);
+    QImage pixels(scaled.constBits(), scaled.width(), scaled.height(), scaled.bytesPerLine(), scaled.format(), [](void *data) {
+        delete static_cast<QImage *>(data);
+    }, owner.get());
+    if (pixels.isNull()) {
+        return {};
+    }
+    owner.release();
+    if (scaled.colorCount()) {
+        pixels.setColorTable(scaled.colorTable());
+    }
     pixels.setDotsPerMeterX(scaled.dotsPerMeterX());
     pixels.setDotsPerMeterY(scaled.dotsPerMeterY());
     pixels.setDevicePixelRatio(scaled.devicePixelRatio());
     pixels.setColorSpace(scaled.colorSpace());
-    return pixels.copy();
+    return pixels;
 }
 
 bool ExportManager::writeImage(QIODevice *device, const QByteArray &suffix, const QImage &image, QByteArrayView encodedImage)

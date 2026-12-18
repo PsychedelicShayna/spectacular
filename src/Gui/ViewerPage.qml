@@ -29,6 +29,7 @@ EmptyPage {
     // The editor bar carries more labels than the header, so it sheds them sooner.
     readonly property bool compactEditorBar: root.width < Kirigami.Units.gridUnit * 62
     readonly property bool editorActive: !SpectacleCore.videoMode && !SpectacleCore.historyVisible && SpectacleCore.annotationDocument !== null
+    readonly property bool previewingFile: !SpectacleCore.videoMode && SpectacleCore.historyVisible && SpectacleCore.viewerSubjectIsHistory
     // Used in ViewerWindow::setMode()
     readonly property real minimumWidth: Math.max(header.implicitWidth, annotationsToolBar.implicitWidth + separator.implicitWidth + footerLoader.implicitWidth, 480)
     readonly property real minimumHeight: header.implicitHeight + Math.max(annotationsToolBar.implicitHeight, footerLoader.implicitHeight)
@@ -769,13 +770,27 @@ EmptyPage {
     Loader {
         id: contentLoader
 
-        sourceComponent: SpectacleCore.videoMode ? recordingViewComponent : screenshotViewComponent
+        sourceComponent: SpectacleCore.videoMode ? recordingViewComponent
+            : root.previewingFile ? historyPreview
+            : SpectacleCore.annotationDocument ? screenshotViewComponent : null
 
         anchors {
             left: footerLoader.left
             right: rightColumnSeparator.left
             top: inlineMessageList.bottom
             bottom: footerLoader.top
+        }
+
+        Component {
+            id: historyPreview
+
+            Image {
+                source: SpectacleCore.viewerSubjectUrl
+                fillMode: Image.PreserveAspectFit
+                autoTransform: true
+                cache: false
+                asynchronous: true
+            }
         }
 
         Component {
@@ -888,13 +903,13 @@ EmptyPage {
     }
 
     Shortcut {
-        enabled: !SpectacleCore.videoMode && contentLoader.item !== null
+        enabled: !SpectacleCore.videoMode && !root.previewingFile && contentLoader.item !== null
         sequences: [StandardKey.ZoomIn]
         onActivated: contentLoader.item.zoomIn()
     }
 
     Shortcut {
-        enabled: !SpectacleCore.videoMode && contentLoader.item !== null
+        enabled: !SpectacleCore.videoMode && !root.previewingFile && contentLoader.item !== null
         sequences: [StandardKey.ZoomOut]
         onActivated: contentLoader.item.zoomOut()
     }
@@ -1008,8 +1023,13 @@ EmptyPage {
                     ? i18nc("@action:button", "Return to Viewer")
                     : i18nc("@action:button", "Enter Editor")
                 icon.name: root.editorActive ? "view-history" : "document-edit"
-                enabled: root.editorActive || SpectacleCore.currentSession !== null
-                onClicked: SpectacleCore.historyVisible = root.editorActive
+                enabled: root.previewingFile || SpectacleCore.currentSession !== null
+                onClicked: {
+                    if (root.previewingFile)
+                        SpectacleCore.openSelectedHistory();
+                    else
+                        SpectacleCore.historyVisible = root.editorActive;
+                }
             }
 
             }

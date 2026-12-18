@@ -10,10 +10,13 @@ can also be used in non-KDE X11 desktop environments.
 Every capture you accept, or save from the capture overlay, is written straight
 into your screenshot folder (the Save Location setting) using the filename
 template, and the history grid lists those files newest first. There is no
-hidden copy: deleting a file deletes its history entry, and **Remove from
-History** only forgets the entry. Copying from the overlay puts the image on the
+hidden copy. Deleting a file removes its entry, but temporarily unavailable
+folders keep their entries. Copying from the overlay puts the image on the
 clipboard and writes nothing. Turn off **Save file to default folder** to keep
 new captures as unsaved tabs until you save them.
+
+Use **Save As** to make a separate copy of a history preview. After saving a
+tab under a new name, opening its original file shows the original again.
 
 `<#>` in the template continues from the highest number already in the folder,
 whatever date the earlier files carry, so a template such as

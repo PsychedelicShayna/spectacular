@@ -44,7 +44,7 @@ DocumentSession::DocumentSession(DocumentOrigin origin,
     , m_historyId(historyId)
     , m_title(title)
     , m_timestamp(timestamp)
-    , m_baseDirty(origin == DocumentOrigin::Capture || origin == DocumentOrigin::BlankCanvas)
+    , m_baseDirty(saveUrl.isEmpty() && (origin == DocumentOrigin::Capture || origin == DocumentOrigin::BlankCanvas))
 {
     Q_ASSERT(m_document);
     if (m_title.isEmpty()) {
