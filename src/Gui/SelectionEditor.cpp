@@ -241,6 +241,7 @@ void SelectionEditorPrivate::clearInteraction()
     initialMouseOffset = {};
     setDragLocation(Location::None);
     setMagnifierLocation(Location::FollowMouse);
+    setShowMagnifier(false);
 }
 
 void SelectionEditorPrivate::setScope(SelectionEditor::Scope newScope, const QRectF &rect)
@@ -284,18 +285,17 @@ void SelectionEditorPrivate::updateHandlePositions()
     if (minEdgeLength < minDragHandleSpace) {
         offset = (minDragHandleSpace - minEdgeLength) / 2.0;
     } else {
-        const auto translatedScreensRect = screensRect.translated(-screensRect.topLeft());
-
-        offsetTop = top - translatedScreensRect.top() - handleRadius;
+        // Selection and handles are in global logical coordinates, including negative origins.
+        offsetTop = top - screensRect.top() - handleRadius;
         offsetTop = (offsetTop >= 0) ? 0 : offsetTop;
 
-        offsetRight = translatedScreensRect.right() - right - handleRadius + devicePixel;
+        offsetRight = screensRect.right() - right - handleRadius + devicePixel;
         offsetRight = (offsetRight >= 0) ? 0 : offsetRight;
 
-        offsetBottom = translatedScreensRect.bottom() - bottom - handleRadius + devicePixel;
+        offsetBottom = screensRect.bottom() - bottom - handleRadius + devicePixel;
         offsetBottom = (offsetBottom >= 0) ? 0 : offsetBottom;
 
-        offsetLeft = left - translatedScreensRect.left() - handleRadius;
+        offsetLeft = left - screensRect.left() - handleRadius;
         offsetLeft = (offsetLeft >= 0) ? 0 : offsetLeft;
     }
 
@@ -872,6 +872,8 @@ void SelectionEditor::mouseMoveEvent(QQuickItem *item, QMouseEvent *event)
 
 void SelectionEditorPrivate::applyMotion(QQuickItem *item, const QPointF &position)
 {
+    // A stationary hover refresh must not steal the lens back from a keyboard nudge.
+    const bool moved = position != mousePos;
     mousePos = position;
     Q_EMIT q->mousePositionChanged();
     if (dragLocation != Location::None) {
@@ -885,6 +887,8 @@ void SelectionEditorPrivate::applyMotion(QQuickItem *item, const QPointF &positi
             }
         }
         setMagnifierLocation(dragLocation);
+    } else if (moved) {
+        setMagnifierLocation(Location::FollowMouse);
     }
     switch (dragLocation) {
     case Location::None: {

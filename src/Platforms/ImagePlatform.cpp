@@ -15,8 +15,9 @@ FrozenCaptureState ImagePlatform::frozenCaptureState() const
     return {};
 }
 
-void ImagePlatform::cancelGrab()
+bool ImagePlatform::cancelGrab()
 {
+    return false;
 }
 
 #include "moc_ImagePlatform.cpp"

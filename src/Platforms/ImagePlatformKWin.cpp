@@ -485,8 +485,16 @@ FrozenCaptureState ImagePlatformKWin::frozenCaptureState() const
     return m_frozenCaptureState;
 }
 
+bool ImagePlatformKWin::cancelGrab()
+{
+    // The read can still finish, but both completion paths discard superseded results.
+    ++m_grabGeneration;
+    return true;
+}
+
 void ImagePlatformKWin::doGrab(ShutterMode, GrabMode grabMode, bool includePointer, bool includeDecorations, bool includeShadow)
 {
+    cancelGrab();
     ScreenShotFlags flags = ScreenShotFlag::NativeSize;
 
     flags.setFlag(ScreenShotFlag::IncludeShadow, includeShadow);
@@ -530,8 +538,12 @@ void ImagePlatformKWin::doGrab(ShutterMode, GrabMode grabMode, bool includePoint
 
 void ImagePlatformKWin::trackSource(ScreenShotSource2 *source)
 {
-    connect(source, &ScreenShotSource2::finished, this, [this, source](const ResultVariant &result) {
+    source->setParent(this);
+    connect(source, &ScreenShotSource2::finished, this, [this, source, generation = m_grabGeneration](const ResultVariant &result) {
         source->deleteLater();
+        if (generation != m_grabGeneration) {
+            return;
+        }
         const auto index = result.index();
         if (index == ResultVariant::Image) {
             Q_EMIT newScreenshotTaken(std::get<ResultVariant::Image>(result));
@@ -545,8 +557,13 @@ void ImagePlatformKWin::trackSource(ScreenShotSource2 *source)
 
 void ImagePlatformKWin::trackSource(ScreenShotSourceMeta2 *source, std::optional<FrozenCaptureState> captureState)
 {
-    connect(source, &ScreenShotSourceMeta2::finished, this, [this, source, captureState = std::move(captureState)](const QList<ResultVariant> &results) mutable {
+    source->setParent(this);
+    const auto generation = m_grabGeneration;
+    connect(source, &ScreenShotSourceMeta2::finished, this, [this, source, generation, captureState = std::move(captureState)](const QList<ResultVariant> &results) mutable {
         source->deleteLater();
+        if (generation != m_grabGeneration) {
+            return;
+        }
         QList<QImage> images;
         images.reserve(results.size());
         QString errorString;

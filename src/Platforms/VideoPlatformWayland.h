@@ -49,6 +49,8 @@ private:
     Screencasting *const m_screencasting;
     ScreencastingStream *m_activeStream = nullptr;
     quint64 m_streamGeneration = 0;
+    bool m_selectionPending = false;
+    bool m_producerStarted = false;
     // Set once the user stops; the stream may then close while the recorder finishes writing.
     bool m_stopRequested = false;
     std::unique_ptr<PipeWireRecord> m_recorder;

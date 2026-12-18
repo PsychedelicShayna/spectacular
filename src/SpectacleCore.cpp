@@ -181,7 +181,9 @@ SpectacleCore::SpectacleCore(QObject *parent)
                 }
                 SpectacleWindow::setVisibilityForCaptureWindows(QWindow::Hidden);
                 deleteCaptureWindows();
-                m_pendingDocument->cropCanvas(rect);
+                // Overlay selections are global logical coordinates; the image starts at
+                // the captured desktop's top left, which can be left of or above (0, 0).
+                m_pendingDocument->cropCanvas(rect.translated(-m_pendingOrigin));
                 auto document = std::move(m_pendingDocument);
                 const auto timestamp = QDateTime::currentDateTime();
                 const auto historyId = addCaptureToHistory(document->renderToImage(), i18nc("@title:history", "Capture"), timestamp);
@@ -236,11 +238,20 @@ SpectacleCore::SpectacleCore(QObject *parent)
         setVideoMode(false);
         m_pendingDocument = std::make_unique<AnnotationDocument>();
         m_pendingDocument->setCanvasBackground(QColor(Qt::black));
+        if (image.isNull()) {
+            Q_EMIT m_imagePlatform->newScreenshotFailed(i18nc("@info", "The screenshot could not be opened in the editor."));
+            return;
+        }
         m_pendingDocument->setBaseImage(image);
+        m_pendingOrigin = ImageMetaData::logicalXY(image);
         Q_EMIT currentSessionChanged();
         setExportImage(image);
         ExportManager::instance()->updateTimestamp();
         initCaptureWindows(CaptureWindow::Image);
+        if (m_captureWindows.empty()) {
+            Q_EMIT m_imagePlatform->newScreenshotFailed(i18nc("@info", "No screen matches the captured image."));
+            return;
+        }
         SpectacleWindow::setTitleForCaptureWindows(SpectacleWindow::Unsaved);
         SpectacleWindow::setVisibilityForCaptureWindows(QWindow::FullScreen);
         // SelectionEditor::reset has to be delayed until after all the DPRs are correct on Wayland.
@@ -1610,20 +1621,13 @@ void SpectacleCore::activate(const QStringList &arguments, const QString &workin
                 break;
             }
             case Actions::FocusWindow: {
-                bool isCaptureWindow = !CaptureWindow::instances().isEmpty();
-                SpectacleWindow *window = nullptr;
-                if (isCaptureWindow) {
-                    window = CaptureWindow::instances().constFirst();
-                } else {
-                    window = ViewerWindow::instance();
-                }
-                if (isCaptureWindow) {
+                if (!m_captureWindows.empty()) {
                     SpectacleWindow::setVisibilityForCaptureWindows(QWindow::FullScreen);
-                } else {
-                    // Unminimize the window.
-                    window->unminimize();
+                    CaptureWindow::focusInteractive();
+                } else if (auto viewer = ViewerWindow::instance()) {
+                    viewer->unminimize();
+                    viewer->requestActivate();
                 }
-                window->requestActivate();
                 break;
             }
             case Actions::StartNewInstance: {
@@ -2009,14 +2013,15 @@ void SpectacleCore::initCaptureWindows(CaptureWindow::Mode mode)
 
     auto engine = getQmlEngine();
     const auto screens = qApp->screens();
+    const QPointF origin = mode == CaptureWindow::Image ? m_pendingOrigin : QPointF();
     for (auto *screen : screens) {
         const auto screenRect = Geometry::mapFromPlatformRect(screen->geometry(), screen->devicePixelRatio());
         // Don't show windows for screens that don't have an image.
         auto document = annotationDocument();
-        if (!m_videoMode && document && !document->canvasRect().isEmpty() && !screenRect.intersects(document->canvasRect())) {
+        if (!m_videoMode && document && !document->canvasRect().isEmpty() && !screenRect.translated(-origin).intersects(document->canvasRect())) {
             continue;
         }
-        m_captureWindows.emplace_back(CaptureWindow::makeUnique(mode, screen, engine));
+        m_captureWindows.emplace_back(CaptureWindow::makeUnique(mode, screen, engine, origin));
     }
 }
 

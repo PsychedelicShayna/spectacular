@@ -20,6 +20,7 @@
 #include <QDialog>
 #include <QElapsedTimer>
 #include <QEventLoopLocker>
+#include <QInputMethod>
 #include <QScreen>
 #include <QShortcut>
 #include <QTimer>
@@ -52,9 +53,10 @@ QPointer<CaptureWindow> s_focusRecoveryTarget;
 std::unique_ptr<QEventLoopLocker> s_dialogSuspension;
 }
 
-CaptureWindow::CaptureWindow(Mode mode, QScreen *screen, QQmlEngine *engine, QWindow *parent)
-    : SpectacleWindow(engine, parent)
+CaptureWindow::CaptureWindow(Mode mode, QScreen *screen, QQmlEngine *engine, const QPointF &documentOrigin)
+    : SpectacleWindow(engine, nullptr)
     , m_screenToFollow(screen)
+    , m_documentOrigin(documentOrigin)
 {
     s_captureWindowInstances.append(this);
 
@@ -128,8 +130,13 @@ CaptureWindow::CaptureWindow(Mode mode, QScreen *screen, QQmlEngine *engine, QWi
     connect(selectionEditor, &SelectionEditor::screensRectChanged, this, [this]() {
         syncGeometryWithScreen();
     });
-    // frameSwapped comes from the render thread; the queued call reopens pointer input on the GUI thread.
-    connect(this, &QQuickWindow::frameSwapped, selectionEditor, &SelectionEditor::framePresented, Qt::QueuedConnection);
+    // The motion gate is shared. A passive monitor presenting the same update must not
+    // grant another sample; retired windows must not reopen a later capture's gate.
+    connect(this, &QQuickWindow::frameSwapped, this, [this, selectionEditor] {
+        if (isInteractive() && isVisible()) {
+            selectionEditor->framePresented();
+        }
+    }, Qt::QueuedConnection);
 
     // The overlay under the pointer carries the editor. Decide before QML loads so the
     // other overlays never instantiate it.
@@ -152,13 +159,6 @@ CaptureWindow::~CaptureWindow()
     if (s_interactiveWindow == this) {
         s_interactiveWindow = nullptr;
         s_interactionHeld = false;
-        // Hand the editor to a remaining visible overlay; during teardown none is visible.
-        for (auto window : std::as_const(s_captureWindowInstances)) {
-            if (window->isVisible()) {
-                setInteractiveWindow(window);
-                break;
-            }
-        }
     }
     removeEventFilter(SelectionEditor::instance());
     if (auto rootItem = rootObject()) {
@@ -166,9 +166,15 @@ CaptureWindow::~CaptureWindow()
     }
 }
 
-CaptureWindow::UniquePointer CaptureWindow::makeUnique(Mode mode, QScreen *screen, QQmlEngine *engine, QWindow *parent)
+CaptureWindow::UniquePointer CaptureWindow::makeUnique(Mode mode, QScreen *screen, QQmlEngine *engine, const QPointF &documentOrigin)
 {
-    return UniquePointer(new CaptureWindow(mode, screen, engine, parent), [](CaptureWindow *window) {
+    return UniquePointer(new CaptureWindow(mode, screen, engine, documentOrigin), [](CaptureWindow *window) {
+        // Retirement precedes deferred QObject deletion. Never focus or create another
+        // editor on a sibling that is about to go away with this capture.
+        if (s_interactiveWindow == window) {
+            s_interactiveWindow = nullptr;
+            s_interactionHeld = false;
+        }
         s_captureWindowInstances.removeOne(window);
         deleter(window);
     });
@@ -208,6 +214,13 @@ void CaptureWindow::setInteractiveWindow(CaptureWindow *window)
     if (window) {
         Q_EMIT window->interactiveChanged();
         window->focusIfInteractive();
+    }
+}
+
+void CaptureWindow::focusInteractive()
+{
+    if (s_interactiveWindow) {
+        s_interactiveWindow->focusIfInteractive();
     }
 }
 
@@ -350,6 +363,14 @@ bool CaptureWindow::isEditingText()
 
 void CaptureWindow::claimInteraction()
 {
+    if (!isInteractive() && isEditingText()) {
+        // Finish IME composition and let the editor commit on focus loss before its
+        // Loader is deactivated by the handover.
+        QGuiApplication::inputMethod()->commit();
+        if (s_interactiveWindow) {
+            s_interactiveWindow->contentItem()->forceActiveFocus();
+        }
+    }
     setInteractiveWindow(this);
 }
 
@@ -386,7 +407,11 @@ bool CaptureWindow::event(QEvent *event)
     if (event->type() == QEvent::MouseButtonRelease && QGuiApplication::mouseButtons() == Qt::NoButton) {
         // A drag keeps the editor on the screen it started on, and the screen it ends on gets
         // no Enter event. Hand over after delivery so the editor is never unloaded mid-event.
-        QMetaObject::invokeMethod(qApp, &CaptureWindow::handOverToPointerScreen, Qt::QueuedConnection);
+        QMetaObject::invokeMethod(this, [this] {
+            if (isVisible() && isInteractive()) {
+                handOverToPointerScreen();
+            }
+        }, Qt::QueuedConnection);
     }
     return handled;
 }
@@ -475,6 +500,10 @@ void CaptureWindow::exposeEvent(QExposeEvent *event)
         maxDpr = std::max(maxDpr, window->devicePixelRatio());
     }
     if (windowsExposed == windows.size()) {
+        if (!s_interactiveWindow && !windows.isEmpty()) {
+            // The pointer's screen may have no pixels in the captured image.
+            setInteractiveWindow(windows.constFirst());
+        }
         const bool maxDprChanged = s_maxDevicePixelRatio != maxDpr;
         s_maxDevicePixelRatio = maxDpr;
         for (auto window : windows) {
