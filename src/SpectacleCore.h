@@ -210,6 +210,7 @@ private:
     std::unique_ptr<HistoryStore> m_historyStore;
     QPointer<DocumentSession> m_currentSession;
     std::unique_ptr<AnnotationDocument> m_pendingDocument;
+    QPointF m_pendingOrigin;
     StartMode m_startMode = StartMode::Gui;
     bool m_returnToViewer = false;
     bool m_ocrExportInProgress = false;

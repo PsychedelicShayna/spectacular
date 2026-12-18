@@ -51,8 +51,9 @@ public:
     virtual GrabModes supportedGrabModes() const = 0;
     virtual ShutterModes supportedShutterModes() const = 0;
     virtual FrozenCaptureState frozenCaptureState() const;
-    /// Abandon an armed capture (such as an on-click shutter) without emitting any result.
-    virtual void cancelGrab();
+    /// Try to abandon the current capture without emitting a result. True guarantees that
+    /// the request cannot deliver a late result; otherwise its completion is still possible.
+    virtual bool cancelGrab();
 
 public Q_SLOTS:
     virtual void

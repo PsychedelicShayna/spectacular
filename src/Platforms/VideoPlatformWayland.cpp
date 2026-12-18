@@ -180,7 +180,7 @@ void VideoPlatformWayland::startRecording(const QUrl &fileUrl, RecordingMode rec
     }
 
     auto startRecordingTask = [this, fileUrl, recordingMode, options, includePointer]() {
-        if (m_activeStream || m_recorder->state() != PipeWireRecord::Idle) {
+        if (m_selectionPending || m_activeStream || m_recorder->state() != PipeWireRecord::Idle) {
             qWarning() << "Warning: Tried to start recording while another recording is in progress.";
             return;
         }
@@ -269,7 +269,7 @@ void VideoPlatformWayland::startRecording(const QUrl &fileUrl, RecordingMode rec
         m_activeStream = stream;
         const auto generation = m_streamGeneration;
         connect(stream, &ScreencastingStream::created, this, [this, generation, recordingMode](quint32 nodeId) {
-            if (generation != m_streamGeneration) {
+            if (generation != m_streamGeneration || m_stopRequested) {
                 return;
             }
             m_recorder->setNodeId(nodeId);
@@ -316,6 +316,10 @@ void VideoPlatformWayland::startRecording(const QUrl &fileUrl, RecordingMode rec
 void VideoPlatformWayland::finishRecording()
 {
     if (!m_activeStream) {
+        if (m_selectionPending) {
+            // KWin still owns the picker. Discard its reply, but don't launch a second one.
+            ++m_streamGeneration;
+        }
         return;
     }
     if (recordingState() != RecordingState::Recording && recordingState() != RecordingState::Rendering) {
@@ -332,13 +336,26 @@ void VideoPlatformWayland::recorderStateChanged()
         return;
     }
     if (m_recorder->state() == PipeWireRecord::Idle) {
+        // An early stop can finish before PipeWire ever opened the output.
+        if (!m_producerStarted) {
+            const bool canceled = m_stopRequested;
+            releaseStream();
+            setRecordingState(RecordingState::NotRecording);
+            if (canceled) {
+                Q_EMIT recordingCanceled(i18nc("@info:shell", "Recording canceled before it started."));
+            } else {
+                Q_EMIT recordingFailed(i18nc("@info:shell", "The recorder could not start."));
+            }
+            return;
+        }
         const auto output = QUrl::fromLocalFile(m_recorder->output());
         releaseStream();
         setRecordingState(RecordingState::Finished);
         Q_EMIT recordingSaved(output);
     } else if (m_recorder->state() == PipeWireRecord::Recording) {
         // The producer can finish starting after we have already asked it to stop.
-        if (recordingState() == RecordingState::Recording) {
+        m_producerStarted = true;
+        if (!m_stopRequested) {
             m_memoryTimer.start(5000, Qt::CoarseTimer, this);
         }
     } else if (m_recorder->state() == PipeWireRecord::Rendering) {
@@ -351,6 +368,7 @@ void VideoPlatformWayland::releaseStream()
 {
     // Invalidate even callbacks already queued before the disconnect.
     ++m_streamGeneration;
+    m_producerStarted = false;
     m_stopRequested = false;
     auto *stream = std::exchange(m_activeStream, nullptr);
     m_memoryTimer.stop();
@@ -442,11 +460,17 @@ void VideoPlatformWayland::selectAndRecord(const QUrl &fileUrl, RecordingMode re
     // We should probably come up with a better way of choosing outputs. This should be okay for now. #FLW
     QDBusMessage message = QDBusMessage::createMethodCall(u"org.kde.KWin"_s, u"/KWin"_s, u"org.kde.KWin"_s, u"queryWindowInfo"_s);
 
+    // KWin stores a single delayed reply for queryWindowInfo.
+    m_selectionPending = true;
     QDBusPendingReply<QVariantMap> asyncReply = QDBusConnection::sessionBus().asyncCall(message);
     QDBusPendingCallWatcher *watcher = new QDBusPendingCallWatcher(asyncReply, this);
-    auto onFinished = [this, fileUrl, recordingMode, includePointer](QDBusPendingCallWatcher *self) {
-        QDBusPendingReply<QVariantMap> reply = *self;
+    auto onFinished = [this, fileUrl, recordingMode, includePointer, generation = m_streamGeneration](QDBusPendingCallWatcher *self) {
         self->deleteLater();
+        m_selectionPending = false;
+        if (generation != m_streamGeneration) {
+            return;
+        }
+        QDBusPendingReply<QVariantMap> reply = *self;
         if (!reply.isValid()) {
             const auto &error = self->error();
             if (error.name() == u"org.kde.KWin.Error.UserCancel"_s) {

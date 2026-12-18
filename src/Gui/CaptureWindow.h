@@ -17,6 +17,7 @@ class CaptureWindow : public SpectacleWindow
 {
     Q_OBJECT
     Q_PROPERTY(QScreen *screenToFollow READ screenToFollow NOTIFY screenToFollowChanged FINAL)
+    Q_PROPERTY(QPointF documentOrigin READ documentOrigin CONSTANT FINAL)
     Q_PROPERTY(qreal maxDevicePixelRatio READ maxDevicePixelRatio NOTIFY maxDevicePixelRatioChanged FINAL)
     Q_PROPERTY(QList<CaptureWindow *> captureWindows READ instances CONSTANT FINAL)
     /// Whether this overlay carries the editor, toolbars and keyboard focus. Exactly one
@@ -31,11 +32,13 @@ public:
 
     using UniquePointer = std::unique_ptr<CaptureWindow, void (*)(CaptureWindow *)>;
 
-    static UniquePointer makeUnique(Mode mode, QScreen *screen, QQmlEngine *engine, QWindow *parent = nullptr);
+    static UniquePointer makeUnique(Mode mode, QScreen *screen, QQmlEngine *engine, const QPointF &documentOrigin);
 
     static QList<CaptureWindow *> instances();
 
     QScreen *screenToFollow() const;
+    QPointF documentOrigin() const { return m_documentOrigin; }
+    static void focusInteractive();
 
     static qreal maxDevicePixelRatio();
 
@@ -64,7 +67,7 @@ protected:
     bool event(QEvent *event) override;
 
 private:
-    explicit CaptureWindow(Mode mode, QScreen *screen, QQmlEngine *engine, QWindow *parent = nullptr);
+    explicit CaptureWindow(Mode mode, QScreen *screen, QQmlEngine *engine, const QPointF &documentOrigin);
     ~CaptureWindow();
 
     void setMode(CaptureWindow::Mode mode);
@@ -75,6 +78,7 @@ private:
     static void handOverToPointerScreen();
 
     QPointer<QScreen> m_screenToFollow;
+    const QPointF m_documentOrigin;
     static QList<CaptureWindow *> s_captureWindowInstances;
     static qreal s_maxDevicePixelRatio;
     static CaptureWindow *s_interactiveWindow;

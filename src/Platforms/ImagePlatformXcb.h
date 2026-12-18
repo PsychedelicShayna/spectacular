@@ -25,7 +25,7 @@ public:
     GrabModes supportedGrabModes() const override final;
     ShutterModes supportedShutterModes() const override final;
     FrozenCaptureState frozenCaptureState() const override;
-    void cancelGrab() override;
+    bool cancelGrab() override;
 
     /// Frozen stacking snapshot, topmost first, in logical coordinates. Also used by the KWin
     /// platform on real X11 sessions, where ScreenShot2 cannot enumerate windows.
@@ -44,7 +44,6 @@ private Q_SLOTS:
     void doGrabOnClick(ImagePlatform::GrabMode grabMode, bool includePointer, bool includeDecorations, bool includeShadow);
 
 private:
-    friend class OnClickEventFilter;
     std::optional<QPoint> getCursorPosition();
     QRect getDrawableGeometry(xcb_drawable_t drawable);
     xcb_window_t getWindowUnderCursor();
@@ -85,6 +84,6 @@ private:
     FrozenCaptureState m_frozenCaptureState;
     quint64 m_onClickGeneration = 0;
     bool m_onClickGrabbed = false;
-    bool m_keyboardGrabbed = false;
+    QList<xcb_keycode_t> m_escapeKeycodes;
     bool m_filterInstalled = false;
 };

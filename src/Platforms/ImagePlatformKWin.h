@@ -65,6 +65,7 @@ public:
     GrabModes supportedGrabModes() const override;
     ShutterModes supportedShutterModes() const override;
     FrozenCaptureState frozenCaptureState() const override;
+    bool cancelGrab() override;
 
 public Q_SLOTS:
     void
@@ -87,6 +88,7 @@ private:
 
     int m_apiVersion = 1;
     GrabModes m_grabModes;
+    quint64 m_grabGeneration = 0;
     FrozenCaptureState m_frozenCaptureState;
 };
 
