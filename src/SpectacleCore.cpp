@@ -12,6 +12,7 @@
 #include "Config.h"
 #include "ExportManager.h"
 #include "Geometry.h"
+#include "ImagePlacement.h"
 #include "Gui/CaptureWindow.h"
 #include "Gui/InlineMessageModel.h"
 #include "Gui/Selection.h"
@@ -201,10 +202,8 @@ SpectacleCore::SpectacleCore(QObject *parent)
                 if (carriesImage && session) {
                     // Full size in the new tab, the canvas grown to hold it; Enter places it there.
                     const auto tabDocument = session->document();
-                    const qreal dpr = tabDocument->imageDpr() > 0 ? tabDocument->imageDpr() : 1.0;
-                    const QSizeF size = QSizeF(placement.image.size()) / dpr;
-                    const auto canvas = tabDocument->canvasRect();
-                    if (const auto layerId = placeImage(tabDocument, placement.image, QRectF(canvas.center() - QPointF(size.width() / 2, size.height() / 2), size))) {
+                    const auto targetRect = imagePlacementRect(placement.image.size(), tabDocument->imageDpr(), tabDocument->canvasRect().center());
+                    if (const auto layerId = placeImage(tabDocument, placement.image, targetRect)) {
                         tabDocument->fitCanvasToLayer(layerId);
                     }
                 }
@@ -1257,9 +1256,7 @@ quint64 SpectacleCore::placeImage(AnnotationDocument *document, const QImage &im
 {
     // The origin lands on the document's pixel grid, so the image stays sharp and a fitted
     // canvas does not gain a pixel, at fractional ratios too.
-    const qreal dpr = document->imageDpr() > 0 ? document->imageDpr() : 1.0;
-    const QPointF topLeft(qRound(targetRect.x() * dpr) / dpr, qRound(targetRect.y() * dpr) / dpr);
-    const quint64 layerId = document->insertImage(image, QRectF(topLeft, targetRect.size()));
+    const quint64 layerId = document->insertImage(image, snapToPixelGrid(targetRect, document->imageDpr()));
     if (!layerId) {
         showErrorMessage(i18nc("@info", "Could not insert the image."));
     }
@@ -1277,16 +1274,15 @@ bool SpectacleCore::insertImage(AnnotationDocument *document, const QImage &imag
 
     // One source pixel per output pixel: the source's own device pixel ratio (an @2x file
     // name, a HiDPI clipboard) is ignored, and the size is expressed in this document's units.
-    const qreal dpr = document->imageDpr() > 0 ? document->imageDpr() : 1.0;
-    const QSizeF size = QSizeF(image.size()) / dpr;
-    const auto layerId = placeImage(document, image, QRectF(center - QPointF(size.width() / 2, size.height() / 2), size));
+    const QRectF targetRect = imagePlacementRect(image.size(), document->imageDpr(), center);
+    const auto layerId = placeImage(document, image, targetRect);
     if (!layerId) {
         return false;
     }
     // In the overlay the question is about what the capture keeps, not the frozen desktop.
     const bool pendingCapture = document == m_pendingDocument.get();
     const auto bounds = pendingCapture ? pendingCaptureRect() : document->canvasRect();
-    if (size.width() > bounds.width() || size.height() > bounds.height()) {
+    if (imageExceeds(targetRect.size(), bounds)) {
         // Both answers change the placement preview, not the committed canvas. Escape
         // can therefore remove the image and any growth in one operation. Only the overlay's
         // answers need the image again; it is released with the capture.

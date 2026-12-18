@@ -39,6 +39,13 @@ ecm_add_test(
     LINK_LIBRARIES Qt::Test
 )
 
+ecm_add_test(
+    ImagePlacementTest.cpp
+    ../src/ImagePlacement.cpp
+    TEST_NAME "image_placement_test"
+    LINK_LIBRARIES Qt::Test Qt::Gui
+)
+
 set(HISTORY_STORE_TEST_SRCS
     HistoryStoreTest.cpp
     ../src/HistoryStore.cpp

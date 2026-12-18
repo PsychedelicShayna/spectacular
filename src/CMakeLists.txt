@@ -33,6 +33,8 @@ target_sources(spectacular PRIVATE
     HistoryThumbnailProvider.h
     ExportManager.cpp
     Geometry.cpp
+    ImagePlacement.cpp
+    ImagePlacement.h
     OcrManager.cpp
     Gui/CaptureScope.cpp
     Gui/CaptureScope.h
