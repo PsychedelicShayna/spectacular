@@ -78,8 +78,13 @@ ecm_add_test(
 # warning or error, a crash, or a missing editor. The generic plugin from the same source is
 # loaded into the binary to tell when the editor shows the image and to close the window.
 if(BUILD_TESTING)
-    find_program(DBUS_RUN_SESSION dbus-run-session REQUIRED)
-    set(STARTUP_SMOKE_PLUGIN_DIR ${CMAKE_CURRENT_BINARY_DIR}/startup-smoke-plugins)
+    find_program(DBUS_RUN_SESSION dbus-run-session)
+    if(NOT DBUS_RUN_SESSION)
+        message(FATAL_ERROR "dbus-run-session (from dbus) is needed for the startup test")
+    endif()
+    # Multi-config generators build one plugin per configuration; Qt looks for it in
+    # <plugin path>/generic, so the configuration goes in the plugin path, not below generic.
+    set(STARTUP_SMOKE_PLUGIN_DIR ${CMAKE_CURRENT_BINARY_DIR}/startup-smoke-plugins/$<CONFIG>)
     file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/StartupSmokePlugin.json "{ \"Keys\": [ \"startupsmoke\" ] }\n")
 
     add_library(startup_smoke_plugin MODULE StartupSmokeTest.cpp)
@@ -88,12 +93,13 @@ if(BUILD_TESTING)
     target_link_libraries(startup_smoke_plugin PRIVATE Qt::Gui Qt::Qml Qt::Quick)
     set_target_properties(startup_smoke_plugin PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${STARTUP_SMOKE_PLUGIN_DIR}/generic)
 
+    # The test starts the private session bus itself, inside its isolated environment.
     add_executable(startup_smoke_test StartupSmokeTest.cpp)
     target_compile_definitions(startup_smoke_test PRIVATE
         SPECTACULAR_BINARY="$<TARGET_FILE:spectacular>"
+        DBUS_RUN_SESSION="${DBUS_RUN_SESSION}"
         STARTUP_SMOKE_PLUGIN_DIR="${STARTUP_SMOKE_PLUGIN_DIR}")
     target_link_libraries(startup_smoke_test PRIVATE Qt::Test Qt::Gui)
     add_dependencies(startup_smoke_test spectacular startup_smoke_plugin)
-    # Its own session bus, so the single-instance service never reaches a running spectacular.
-    add_test(NAME startup_smoke_test COMMAND ${DBUS_RUN_SESSION} -- $<TARGET_FILE:startup_smoke_test>)
+    add_test(NAME startup_smoke_test COMMAND startup_smoke_test)
 endif()
