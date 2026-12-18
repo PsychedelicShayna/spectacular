@@ -56,6 +56,7 @@ class SpectacleCore : public QObject
     Q_PROPERTY(bool viewerSubjectIsHistory READ viewerSubjectIsHistory NOTIFY viewerSubjectChanged FINAL)
     Q_PROPERTY(bool viewerSubjectAvailable READ viewerSubjectAvailable NOTIFY viewerSubjectChanged FINAL)
     Q_PROPERTY(QUrl historyPreviewSource READ historyPreviewSource NOTIFY viewerSubjectChanged FINAL)
+    Q_PROPERTY(bool historyPreviewLoading MEMBER m_historyPreviewLoading NOTIFY viewerSubjectChanged FINAL)
     Q_PROPERTY(bool ocrAvailable READ ocrAvailable NOTIFY ocrStatusChanged FINAL)
     Q_PROPERTY(OcrManager::OcrStatus ocrStatus READ ocrStatus NOTIFY ocrStatusChanged FINAL)
 
@@ -251,6 +252,7 @@ private:
     QUrl m_historyPreviewUrl;
     int m_historyFileRevision = -1;
     quint64 m_historyPreviewRevision = 0;
+    bool m_historyPreviewLoading = false;
     CaptureMetadata m_pendingMetadata;
     bool m_quitAfterOcr = false;
     QUrl m_screenCaptureUrl;

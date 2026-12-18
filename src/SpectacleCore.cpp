@@ -61,7 +61,7 @@
 #include <QFileInfo>
 #include <QImageReader>
 #include <QQuickImageProvider>
-#include <QtConcurrentRun>
+#include <QtConcurrent/QtConcurrentRun>
 #include <QKeySequence>
 #include <QMetaObject>
 #include <QMimeData>
@@ -1094,12 +1094,14 @@ void SpectacleCore::updateHistoryPreview()
     m_historyFileRevision = revision;
     m_historyPreview = {};
     const auto generation = ++m_historyPreviewRevision;
-    if (url.isLocalFile()) {
+    m_historyPreviewLoading = url.isLocalFile();
+    if (m_historyPreviewLoading) {
         QtConcurrent::run([url] {
             return loadLocalImage(url, nullptr);
         }).then(this, [this, generation](QImage image) {
             if (generation == m_historyPreviewRevision) {
                 m_historyPreview = std::move(image);
+                m_historyPreviewLoading = false;
                 Q_EMIT viewerSubjectChanged();
             }
         });
