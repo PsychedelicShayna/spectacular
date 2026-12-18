@@ -117,8 +117,18 @@ QQC.Pane {
     Connections {
         target: SpectacleCore.history
 
+        // The menu acts on a row number, which a reset or a removal may give to another file.
+        function onModelReset() {
+            entryMenu.close();
+        }
         function onCountChanged() {
             entryMenu.close();
+        }
+        // Stepping in the viewer, or a click in the editor, keeps the selected thumbnail in view.
+        function onCurrentIndexChanged() {
+            const row = SpectacleCore.history.currentIndex;
+            if (row >= 0 && row < historyGrid.count)
+                historyGrid.positionViewAtIndex(row, GridView.Contain);
         }
     }
 

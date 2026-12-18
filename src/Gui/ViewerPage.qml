@@ -39,6 +39,11 @@ EmptyPage {
     // mode, otherwise the active tab.
     readonly property bool subjectAvailable: !SpectacleCore.videoMode
         && (SpectacleCore.viewerSubjectIsHistory || SpectacleCore.currentSession !== null)
+    // The plain arrows step through the history while the viewer shows an image. Text
+    // fields that have focus and open menus keep their arrows.
+    readonly property bool arrowsStepHistory: !root.editorActive && root.subjectAvailable
+        && !historyPanel.menuOpen && !appMenu.visible
+
     // Used in ViewerWindow::setMode()
     readonly property real minimumWidth: header.leftPadding + header.rightPadding + headerRow.minimumWidth
     readonly property real minimumHeight: header.implicitHeight + tabRow.height + footer.implicitHeight + Kirigami.Units.gridUnit * 8
@@ -1239,11 +1244,6 @@ EmptyPage {
         sequences: ["Ctrl+Shift+Tab"]
         onActivated: SpectacleCore.currentSessionIndex = (SpectacleCore.currentSessionIndex - 1 + documentTabs.count) % documentTabs.count
     }
-
-    // The plain arrows step through the history while the viewer shows an image. Text
-    // fields that have focus and open menus keep their arrows.
-    readonly property bool arrowsStepHistory: !root.editorActive && root.subjectAvailable
-        && !historyPanel.menuOpen && !appMenu.visible
 
     Shortcut {
         enabled: root.arrowsStepHistory
