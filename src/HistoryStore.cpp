@@ -16,17 +16,38 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLockFile>
+#include <QRegularExpression>
 #include <QSaveFile>
 #include <QStandardPaths>
 #include <QUuid>
 
 #include <algorithm>
+#include <array>
+#include <cstring>
+#include <filesystem>
 #include <utility>
 using namespace Qt::StringLiterals;
 
 static bool fileExists(const QUrl &url)
 {
-    return url.isLocalFile() && QFileInfo(url.toLocalFile()).isFile();
+    const QFileInfo file(url.toLocalFile());
+    return url.isLocalFile() && file.isFile() && file.isReadable();
+}
+
+static bool accessibleDirectory(const QFileInfo &directory)
+{
+    return directory.isDir() && directory.isReadable() && directory.isExecutable();
+}
+
+static bool confirmedMissing(const QString &path)
+{
+    // isFile() also fails for an offline mount, denied lookup or I/O error.
+    // Never prune those, or a symlink whose target is temporarily unavailable.
+    const QFileInfo file(path);
+    std::error_code error;
+    const auto status = std::filesystem::symlink_status(file.filesystemFilePath(), error);
+    return status.type() == std::filesystem::file_type::not_found && accessibleDirectory(QFileInfo(file.absolutePath()));
 }
 
 HistoryModel::HistoryModel(HistoryStore *store)
@@ -63,6 +84,8 @@ QVariant HistoryModel::data(const QModelIndex &index, int role) const
         return record->title;
     case AvailableRole:
         return fileExists(record->url);
+    case RevisionRole:
+        return m_revisions.value(record->id);
     default:
         return {};
     }
@@ -77,7 +100,21 @@ QHash<int, QByteArray> HistoryModel::roleNames() const
         {TimestampRole, "historyTimestamp"},
         {TitleRole, "historyTitle"},
         {AvailableRole, "historyAvailable"},
+        {RevisionRole, "historyRevision"},
     };
+}
+
+void HistoryModel::invalidateFile(const QString &id)
+{
+    ++m_revisions[id];
+    const int row = rowOf(id);
+    if (row >= 0) {
+        const auto item = index(row);
+        Q_EMIT dataChanged(item, item, {RevisionRole, AvailableRole});
+        if (row == m_currentIndex) {
+            Q_EMIT currentIndexChanged();
+        }
+    }
 }
 
 int HistoryModel::currentIndex() const
@@ -191,6 +228,10 @@ void HistoryModel::showInFolder(int row)
 void HistoryModel::runHook(int row, const QString &hookId)
 {
     if (const auto record = recordAt(row)) {
+        if (!fileExists(record->url)) {
+            m_store->fail(i18nc("@info", "Could not run the hook: %1 is unavailable.", record->url.toLocalFile()));
+            return;
+        }
         Q_EMIT runHookRequested(record->id, hookId);
     }
 }
@@ -217,12 +258,22 @@ HistoryStore::HistoryStore(const QString &dataRoot, QObject *parent)
     m_filesPath = QDir(m_historyPath).filePath(u"files"_s);
     m_indexPath = QDir(m_historyPath).filePath(u"index.json"_s);
     QDir().mkpath(m_historyPath);
-    load();
-    m_model = std::make_unique<HistoryModel>(this);
+    // The initial read, any v1 transfer, and pruning form one locked update.
     pruneMissing();
+    m_model = std::make_unique<HistoryModel>(this);
     watchLibrary();
-    connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, &HistoryStore::pruneMissing);
-    connect(Settings::self(), &Settings::imageSaveLocationChanged, this, &HistoryStore::watchLibrary);
+    m_directoryTimer.setSingleShot(true);
+    m_directoryTimer.setInterval(200); // Coalesce delete/recreate and atomic replacement events.
+    connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, [this](const QString &path) {
+        m_changedDirectories.insert(path);
+        if (!m_directoryTimer.isActive()) {
+            m_directoryTimer.start();
+        }
+    });
+    connect(&m_directoryTimer, &QTimer::timeout, this, &HistoryStore::rescanDirectories);
+    connect(Settings::self(), &Settings::imageSaveLocationChanged, this, [this] {
+        watchLibrary();
+    });
 }
 
 HistoryModel *HistoryStore::model() const
@@ -253,45 +304,43 @@ QUrl HistoryStore::canonicalUrl(const QUrl &url)
 std::optional<HistoryRecord> HistoryStore::addFile(HistoryRecord::Origin origin, const QUrl &url, const QString &title, const QDateTime &timestamp)
 {
     const QUrl canonical = canonicalUrl(url);
-    if (!fileExists(canonical)) {
-        fail(i18nc("@info", "Could not add the image to history: %1 is not a local file.", url.toDisplayString(QUrl::PreferLocalFile)));
-        return std::nullopt;
-    }
-    if (const auto existing = findByUrl(canonical)) {
-        // A new capture written over an indexed file replaces it: same entry, now a capture taken at
-        // this time and listed first. Re-saving the same capture or file keeps its place.
-        const bool replacedByCapture = origin == HistoryRecord::Origin::Capture && timestamp.isValid()
-            && (existing->origin != HistoryRecord::Origin::Capture || existing->timestamp != timestamp);
-        if (!replacedByCapture) {
-            return *existing;
+    std::optional<HistoryRecord> saved;
+    bool replaced = false;
+    const bool success = update([&](QList<HistoryRecord> &records, QString &error) {
+        if (!fileExists(canonical)) {
+            error = i18nc("@info", "Could not add the image to history: %1 is not a local file.", url.toDisplayString(QUrl::PreferLocalFile));
+            return false;
         }
-        HistoryRecord record = *existing;
-        record.origin = origin;
-        record.timestamp = timestamp;
-        auto staged = m_records;
-        staged.removeIf([&record](const auto &other) {
-            return other.id == record.id;
+        const auto existing = std::find_if(records.cbegin(), records.cend(), [&canonical](const auto &record) {
+            return record.url == canonical;
         });
-        staged.prepend(record);
-        if (!update(std::move(staged))) {
-            return std::nullopt;
+        replaced = existing != records.cend();
+        if (replaced) {
+            // Only a new capture changes the ordering. Saving edits just invalidates the pixels.
+            if (origin != HistoryRecord::Origin::Capture || !timestamp.isValid()
+                || (existing->origin == origin && existing->timestamp == timestamp)) {
+                saved = *existing;
+                return false;
+            }
+            saved = records.takeAt(existing - records.cbegin());
+        } else {
+            saved.emplace();
+            saved->id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+            saved->url = canonical;
         }
-        return record;
-    }
-
-    HistoryRecord record;
-    record.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
-    record.url = canonical;
-    record.origin = origin;
-    record.timestamp = timestamp.isValid() ? timestamp : QDateTime::currentDateTime();
-    record.title = title.isEmpty() ? canonical.fileName() : title;
-
-    auto staged = m_records;
-    staged.prepend(record);
-    if (!update(std::move(staged))) {
+        saved->origin = origin;
+        saved->timestamp = timestamp.isValid() ? timestamp : QDateTime::currentDateTime();
+        saved->title = title.isEmpty() ? canonical.fileName() : title;
+        records.prepend(*saved);
+        return true;
+    });
+    if (!success) {
         return std::nullopt;
     }
-    return record;
+    if (replaced) {
+        m_model->invalidateFile(saved->id);
+    }
+    return saved;
 }
 
 const HistoryRecord *HistoryStore::findById(const QString &id) const
@@ -313,44 +362,53 @@ const HistoryRecord *HistoryStore::findByUrl(const QUrl &url) const
 
 bool HistoryStore::forget(const QString &id)
 {
-    auto staged = m_records;
-    const auto removed = staged.removeIf([&id](const auto &record) {
-        return record.id == id;
-    });
-    return removed > 0 && update(std::move(staged));
+    bool removed = false;
+    return update([&](QList<HistoryRecord> &records, QString &) {
+        removed = records.removeIf([&id](const auto &record) {
+            return record.id == id;
+        }) > 0;
+        return removed;
+    }) && removed;
 }
 
 bool HistoryStore::moveToTrash(const QString &id)
 {
-    const auto record = findById(id);
-    if (!record) {
-        return false;
-    }
-    const QString path = record->url.toLocalFile();
-    if (QFileInfo::exists(path)) {
-        // QFile::moveToTrash can report success while the original survives (it links the file into
-        // the trash and ignores a failed removal), so a file that cannot leave its folder is refused.
-        const bool removable = QFileInfo(QFileInfo(path).absolutePath()).isWritable();
-        if (!removable || !QFile::moveToTrash(path) || QFileInfo::exists(path)) {
-            fail(i18nc("@info", "Could not move %1 to the trash.", path));
+    bool removed = false;
+    return update([&](QList<HistoryRecord> &records, QString &error) {
+        const auto record = std::find_if(records.cbegin(), records.cend(), [&id](const auto &entry) {
+            return entry.id == id;
+        });
+        if (record == records.cend()) {
             return false;
         }
-    }
-    return forget(id);
+        const QString path = record->url.toLocalFile();
+        // QFile::moveToTrash can link into the trash but leave an unremovable
+        // original behind. Inaccessible storage is not an implicit forget.
+        if (!confirmedMissing(path)
+            && (!fileExists(record->url) || !QFileInfo(QFileInfo(path).absolutePath()).isWritable() || !QFile::moveToTrash(path)
+                || !confirmedMissing(path))) {
+            error = i18nc("@info", "Could not move %1 to the trash.", path);
+            return false;
+        }
+        records.removeAt(record - records.cbegin());
+        removed = true;
+        return true;
+    }) && removed;
 }
 
 void HistoryStore::pruneMissing()
 {
-    auto staged = m_records;
-    const auto removed = staged.removeIf([](const auto &record) {
-        return !fileExists(record.url);
+    pruneDirectories({});
+}
+
+void HistoryStore::pruneDirectories(const QSet<QString> &directories)
+{
+    update([&directories](QList<HistoryRecord> &records, QString &) {
+        return records.removeIf([&directories](const auto &record) {
+            const QFileInfo file(record.url.toLocalFile());
+            return (directories.isEmpty() || directories.contains(file.absolutePath())) && confirmedMissing(file.filePath());
+        }) > 0;
     });
-    if (removed > 0) {
-        update(std::move(staged));
-    } else {
-        // A removed directory drops out of the watcher; a newly created library joins it.
-        watchLibrary();
-    }
 }
 
 QString HistoryStore::originName(HistoryRecord::Origin origin)
@@ -380,22 +438,30 @@ std::optional<HistoryRecord::Origin> HistoryStore::originFromName(const QString 
     return std::nullopt;
 }
 
-bool HistoryStore::load()
+struct HistoryStore::Index {
+    QList<HistoryRecord> records;
+    QSet<QString> managedIds;
+    bool legacy = false;
+};
+
+bool HistoryStore::load(Index &index, QString &error) const
 {
     QFile file(m_indexPath);
-    if (!file.exists()) {
-        return true;
-    }
-    auto rejectIndex = [this](const QString &detail) {
-        m_writable = false;
-        m_initializationError = i18nc("@info", "Could not load image history: %1. The existing index will not be overwritten.", detail);
+    auto rejectIndex = [&error](const QString &detail) {
+        error = i18nc("@info", "Could not load image history: %1. The existing index will not be overwritten.", detail);
         return false;
     };
     if (!file.open(QIODevice::ReadOnly)) {
+        if (confirmedMissing(m_indexPath)) {
+            return true;
+        }
         return rejectIndex(file.errorString());
     }
     QJsonParseError parseError;
     const auto document = QJsonDocument::fromJson(file.readAll(), &parseError);
+    if (file.error() != QFile::NoError) {
+        return rejectIndex(file.errorString());
+    }
     if (parseError.error != QJsonParseError::NoError || !document.isObject()) {
         return rejectIndex(parseError.errorString());
     }
@@ -409,7 +475,7 @@ bool HistoryStore::load()
 
     QList<HistoryRecord> loaded;
     QSet<QString> ids;
-    QSet<QString> managedIds;
+    index.legacy = version == 1;
     for (const auto &value : object.value(entriesKey).toArray()) {
         const auto entry = value.toObject();
         const auto origin = originFromName(entry.value(u"origin"_s).toString());
@@ -421,83 +487,238 @@ bool HistoryStore::load()
         }
         ids.insert(id);
         if (version == 1 && entry.value(u"managed"_s).toBool()) {
-            managedIds.insert(id);
+            index.managedIds.insert(id);
         }
         loaded.append({id, url, *origin, timestamp, entry.value(u"title"_s).toString()});
     }
-    if (version == 1) {
-        migrateManagedFiles(loaded, managedIds);
-    }
-    m_records = std::move(loaded);
+    index.records = std::move(loaded);
     return true;
 }
 
-void HistoryStore::migrateManagedFiles(QList<HistoryRecord> &records, const QSet<QString> &managedIds)
+void HistoryStore::rescanDirectories()
 {
-    auto staged = records;
-    QStringList copies;
-    QStringList sources;
-    const QUrl libraryUrl = Settings::imageSaveLocation();
-    const QString libraryPath = libraryUrl.isLocalFile() ? QDir::cleanPath(libraryUrl.toLocalFile()) : QString();
-    // A copy whose original cannot be removed afterwards would leave the hidden duplicate behind,
-    // so read-only sources stay where they are and keep their URLs.
-    const bool sourcesRemovable = QFileInfo(m_filesPath).isWritable();
-    if (!managedIds.isEmpty() && sourcesRemovable && !libraryPath.isEmpty() && QDir().mkpath(libraryPath)) {
-        const QString library = QFileInfo(libraryPath).canonicalFilePath();
-        const QString files = QFileInfo(m_filesPath).canonicalFilePath();
-        // Oldest first, so <#> numbering follows capture order.
-        for (auto record = staged.rbegin(); record != staged.rend(); ++record) {
-            const QFileInfo source(record->url.toLocalFile());
-            // Only the copies version 1 itself wrote are moved: <files>/<uuid>.png, a regular file.
-            const bool owned = managedIds.contains(record->id) && !QUuid::fromString(record->id).isNull() && source.isFile() && !source.isSymLink()
-                && !files.isEmpty() && source.canonicalPath() == files && source.fileName() == record->id + u".png"_s;
-            if (!owned) {
-                continue;
+    const auto changed = std::exchange(m_changedDirectories, {});
+    // A peer may have added the deleted file since our last refresh. QSaveFile
+    // makes this read atomic. Take the lock and read again only for mutations,
+    // so creating/removing a lock file cannot keep waking the watcher.
+    Index index;
+    QString error;
+    if (load(index, error) && !index.legacy) {
+        const bool deletion = std::any_of(index.records.cbegin(), index.records.cend(), [&changed](const HistoryRecord &record) {
+            const QFileInfo file(record.url.toLocalFile());
+            return changed.contains(file.absolutePath()) && confirmedMissing(file.filePath());
+        });
+        if (deletion) {
+            pruneDirectories(changed);
+        } else if (index.records != m_records) {
+            publish(std::move(index.records));
+        }
+    }
+    watchLibrary(changed);
+}
+
+static bool writeJson(const QString &path, const QJsonObject &object, QString &error)
+{
+    QSaveFile file(path);
+    const auto json = QJsonDocument(object).toJson();
+    if (!file.open(QIODevice::WriteOnly) || file.write(json) != json.size() || !file.commit()) {
+        error = file.errorString();
+        return false;
+    }
+    return true;
+}
+
+static bool identicalFiles(const QFileInfo &source, const QFileInfo &target)
+{
+    if (!source.isFile() || source.isSymLink() || !target.isFile() || target.isSymLink() || source.size() != target.size()) {
+        return false;
+    }
+    QFile left(source.filePath());
+    QFile right(target.filePath());
+    if (!left.open(QIODevice::ReadOnly) || !right.open(QIODevice::ReadOnly)) {
+        return false;
+    }
+    std::array<char, 32 * 1024> a, b;
+    while (true) {
+        const qint64 count = left.read(a.data(), a.size());
+        if (count < 0 || count != right.read(b.data(), b.size()) || std::memcmp(a.data(), b.data(), count) != 0) {
+            return false;
+        }
+        if (count == 0) {
+            return true;
+        }
+    }
+}
+
+static QString existingAutoSave(const QFileInfo &source, const QDir &directory, const QDateTime &timestamp, const QSet<QUrl> &claimed)
+{
+    // v1 did not store an auto-save URL. Only associate a unique byte-for-byte
+    // match named for this exact second. Never infer identity from decoded pixels.
+    QString pattern = Settings::imageFilenameTemplate();
+    if (!pattern.contains(u"<UnixTime>"_s)
+        && !(pattern.contains(u"<yyyy>"_s) && pattern.contains(u"<MM>"_s) && pattern.contains(u"<dd>"_s)
+             && pattern.contains(u"<HH>"_s) && pattern.contains(u"<mm>"_s) && pattern.contains(u"<ss>"_s))) {
+        return {};
+    }
+    const QString counter = u"\uE000"_s;
+    pattern.replace(QRegularExpression(u"<#+>"_s), counter);
+    const auto rendered = ExportManager::formattedFilename(pattern, timestamp).section(u'/', -1);
+    QString expression = QRegularExpression::escape(rendered);
+    expression.replace(QRegularExpression::escape(counter), u"[0-9]+"_s);
+    const QRegularExpression name(QRegularExpression::anchoredPattern(expression + u"(?:-[0-9]+)?\\.png"_s));
+    QString match;
+    const auto files = directory.entryInfoList({u"*.png"_s}, QDir::Files | QDir::NoSymLinks, QDir::Unsorted);
+    for (const auto &file : files) {
+        if (!name.match(file.fileName()).hasMatch() || claimed.contains(QUrl::fromLocalFile(file.filePath())) || !identicalFiles(source, file)) {
+            continue;
+        }
+        if (!match.isEmpty()) {
+            return {}; // Ambiguous: preserve both files and migrate separately.
+        }
+        match = file.filePath();
+    }
+    return match;
+}
+
+bool HistoryStore::migrateManagedFiles(Index &index, QString &error) const
+{
+    // Keep the v2 entries schema unchanged. This short-lived journal records
+    // v1 ownership across a partial migration and the commit/unlink boundary:
+    // empty destination = not transferred; URL = remove only after index commit.
+    QFile journal(QDir(m_historyPath).filePath(u"migration.json"_s));
+    QJsonObject previous;
+    if (journal.open(QIODevice::ReadOnly)) {
+        const auto document = QJsonDocument::fromJson(journal.readAll());
+        if (!document.isObject() || journal.error() != QFile::NoError) {
+            error = i18nc("@info", "Could not read the image history migration record.");
+            return false;
+        }
+        previous = document.object();
+        journal.close();
+    } else if (!confirmedMissing(journal.fileName())) {
+        error = journal.errorString();
+        return false;
+    } else if (!index.legacy) {
+        return true;
+    }
+
+    const auto libraryUrl = Settings::imageSaveLocation();
+    const auto libraryPath = libraryUrl.isLocalFile() ? QDir::cleanPath(libraryUrl.toLocalFile()) : QString();
+    const QFileInfo files(m_filesPath);
+    const bool canMove = !files.isSymLink() && accessibleDirectory(files) && files.isWritable()
+        && !libraryPath.isEmpty() && QDir().mkpath(libraryPath);
+    const QString library = canMove ? QFileInfo(libraryPath).canonicalFilePath() : QString();
+    QSet<QUrl> claimed;
+    QHash<qint64, int> capturesPerSecond;
+    for (const auto &record : std::as_const(index.records)) {
+        claimed.insert(record.url);
+        if (record.origin == HistoryRecord::Origin::Capture) {
+            ++capturesPerSecond[record.timestamp.toSecsSinceEpoch()];
+        }
+    }
+
+    auto staged = index.records;
+    auto prepared = previous;
+    QJsonObject pending;
+    QList<std::pair<QString, QString>> copies;
+    // Oldest first so <#> numbering follows capture order.
+    for (auto record = staged.rbegin(); record != staged.rend(); ++record) {
+        const QString &id = record->id;
+        const auto uuid = QUuid::fromString(id);
+        if (record->origin != HistoryRecord::Origin::Capture || uuid.isNull() || id != uuid.toString(QUuid::WithoutBraces)
+            || (index.legacy ? !index.managedIds.contains(id) : !previous.value(id).isString())) {
+            continue;
+        }
+        const QFileInfo source(QDir(m_filesPath).filePath(id + u".png"_s));
+        const QString prior = previous.value(id).toString();
+        if (record->url != QUrl::fromLocalFile(source.filePath())) {
+            if (!index.legacy && !prior.isEmpty() && record->url == QUrl(prior)) {
+                pending.insert(id, prior); // An earlier v2 commit still needs cleanup.
             }
-            const auto timestamp = record->timestamp.toLocalTime();
-            const QString name = ExportManager::formattedFilename(Settings::imageFilenameTemplate(), timestamp, {}, QUrl::fromLocalFile(library));
-            const QString base = QDir::cleanPath(QDir(library).filePath(name));
-            if (!base.startsWith(library + u'/') || !QDir().mkpath(QFileInfo(base).absolutePath())) {
-                continue;
-            }
-            QString target = base + u".png"_s;
-            for (int suffix = 1; QFileInfo::exists(target); ++suffix) {
+            continue;
+        }
+        if (source.isSymLink() || files.isSymLink() || confirmedMissing(source.filePath())) {
+            continue;
+        }
+        pending.insert(id, QString());
+        if (library.isEmpty() || !source.isFile() || library == files.canonicalFilePath()) {
+            continue;
+        }
+        const auto timestamp = record->timestamp.toLocalTime();
+        const QString name = ExportManager::formattedFilename(Settings::imageFilenameTemplate(), timestamp, {}, QUrl::fromLocalFile(library));
+        const QString base = QDir::cleanPath(QDir(library).filePath(name));
+        const QDir directory = QFileInfo(base).absoluteDir();
+        if (!base.startsWith(library + u'/') || !QDir().mkpath(directory.path()) || directory.canonicalPath() != directory.path()) {
+            continue;
+        }
+        QString target;
+        const auto interrupted = QUrl(prior);
+        if (interrupted.isLocalFile() && !claimed.contains(interrupted) && QFileInfo(interrupted.toLocalFile()).absoluteDir() == directory
+            && identicalFiles(source, QFileInfo(interrupted.toLocalFile()))) {
+            target = interrupted.toLocalFile();
+        } else if (capturesPerSecond.value(timestamp.toSecsSinceEpoch()) == 1) {
+            target = existingAutoSave(source, directory, timestamp, claimed);
+        }
+        if (target.isEmpty()) {
+            target = base + u".png"_s;
+            for (int suffix = 1; QFileInfo::exists(target) || claimed.contains(QUrl::fromLocalFile(target)); ++suffix) {
                 target = u"%1-%2.png"_s.arg(base).arg(suffix);
+            }
+            // Write intent before copying: a crash between copying and the v2
+            // commit must not allocate another counter on the next start.
+            prepared.insert(id, QUrl::fromLocalFile(target).toString(QUrl::FullyEncoded));
+            if (!writeJson(journal.fileName(), prepared, error)) {
+                break;
             }
             if (!QFile::copy(source.filePath(), target)) {
                 continue;
             }
-            copies.append(target);
-            sources.append(source.filePath());
-            record->url = QUrl::fromLocalFile(target);
-            record->title = QFileInfo(target).fileName();
+            copies.append({source.filePath(), target});
         }
+        record->url = QUrl::fromLocalFile(target);
+        record->title = QFileInfo(target).fileName();
+        claimed.insert(record->url);
+        pending.insert(id, record->url.toString(QUrl::FullyEncoded));
     }
 
-    QString error;
-    if (!commit(staged, &error)) {
-        // Nothing was committed, so the version 1 index and its files stay authoritative.
-        for (const auto &copy : std::as_const(copies)) {
-            QFile::remove(copy);
-        }
-        m_initializationError = i18nc("@info", "Could not move image history into the screenshot folder: %1", error);
-        return;
-    }
-    records = std::move(staged);
-    for (const auto &source : std::as_const(sources)) {
-        QFile::remove(source);
-    }
-    QDir().rmdir(m_filesPath); // Succeeds only when nothing is left behind.
-}
-
-bool HistoryStore::commit(const QList<HistoryRecord> &records, QString *error) const
-{
-    if (!m_writable) {
-        if (error) {
-            *error = i18nc("@info", "the existing history index could not be loaded safely");
+    if (!error.isEmpty() || (!pending.isEmpty() && pending != prepared && !writeJson(journal.fileName(), pending, error))
+        || ((index.legacy || staged != index.records) && !commit(staged, error))) {
+        // Never roll back an existing auto-save or a destination since changed by someone else.
+        for (const auto &[source, target] : std::as_const(copies)) {
+            if (identicalFiles(QFileInfo(source), QFileInfo(target))) {
+                QFile::remove(target);
+            }
         }
         return false;
     }
+    index.records = std::move(staged);
+    const auto beforeCleanup = pending.size();
+    for (auto it = pending.begin(); it != pending.end();) {
+        const auto target = QUrl(it.value().toString());
+        const QFileInfo source(QDir(m_filesPath).filePath(it.key() + u".png"_s));
+        if (confirmedMissing(source.filePath())
+            || (!files.isSymLink() && target.isLocalFile() && source.filePath() != target.toLocalFile()
+                && identicalFiles(source, QFileInfo(target.toLocalFile())) && QFile::remove(source.filePath()))) {
+            it = pending.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    if (pending.isEmpty()) {
+        if (journal.exists()) {
+            journal.remove();
+        }
+    } else if (pending.size() != beforeCleanup && !writeJson(journal.fileName(), pending, error)) {
+        return false;
+    }
+    if (!files.isSymLink()) {
+        QDir().rmdir(m_filesPath); // Only succeeds for an empty directory.
+    }
+    return true;
+}
+
+bool HistoryStore::commit(const QList<HistoryRecord> &records, QString &error) const
+{
     QJsonArray entries;
     for (const auto &record : records) {
         entries.append(QJsonObject{
@@ -508,26 +729,47 @@ bool HistoryStore::commit(const QList<HistoryRecord> &records, QString *error) c
             {u"title"_s, record.title},
         });
     }
-    const QJsonDocument document(QJsonObject{{u"version"_s, 2}, {u"entries"_s, entries}});
-    QSaveFile file(m_indexPath);
-    if (!file.open(QIODevice::WriteOnly) || file.write(document.toJson(QJsonDocument::Indented)) < 0 || !file.commit()) {
-        if (error) {
-            *error = file.errorString();
-        }
-        file.cancelWriting();
-        return false;
-    }
-    return true;
+    return writeJson(m_indexPath, {{u"version"_s, 2}, {u"entries"_s, entries}}, error);
 }
 
-bool HistoryStore::update(QList<HistoryRecord> records)
+bool HistoryStore::update(const std::function<bool(QList<HistoryRecord> &, QString &)> &mutate)
 {
+    Index index;
     QString error;
-    if (!commit(records, &error)) {
-        fail(i18nc("@info", "Could not update image history: %1", error));
+    QLockFile lock(m_indexPath + u".lock"_s);
+    lock.setStaleLockTime(0); // A large migration can legitimately outlive the default timeout.
+    if (!lock.tryLock(3000)) {
+        if (!m_model && load(index, error)) {
+            m_records = std::move(index.records); // Read-only startup; never mutate without the lock.
+        }
+        if (error.isEmpty()) {
+            error = i18nc("@info", "Could not lock the image history index.");
+        }
+    } else {
+        if (load(index, error)) {
+            if ((!m_model || index.legacy) && !migrateManagedFiles(index, error)) {
+                error = i18nc("@info", "Could not move image history into the screenshot folder: %1", error);
+            }
+            if (!m_model) {
+                m_records = index.records;
+            }
+            if (error.isEmpty() && mutate(index.records, error) && !commit(index.records, error)) {
+                error = i18nc("@info", "Could not update image history: %1", error);
+            }
+        }
+        lock.unlock(); // Qt model notifications can reenter the store.
+    }
+    if (!error.isEmpty()) {
+        if (m_model) {
+            fail(error);
+        } else {
+            m_initializationError = error;
+        }
         return false;
     }
-    publish(std::move(records));
+    if (index.records != m_records) {
+        publish(std::move(index.records));
+    }
     return true;
 }
 
@@ -537,34 +779,63 @@ void HistoryStore::publish(QList<HistoryRecord> records)
         m_model->refresh([this, &records] {
             m_records = std::move(records);
         });
+        watchLibrary();
     } else {
         m_records = std::move(records);
     }
-    watchLibrary();
 }
 
-void HistoryStore::watchLibrary()
+void HistoryStore::watchLibrary(const QSet<QString> &changed)
 {
-    QStringList directories;
-    const QUrl library = Settings::imageSaveLocation();
-    if (library.isLocalFile() && QFileInfo(library.toLocalFile()).isDir()) {
-        directories.append(QFileInfo(library.toLocalFile()).absoluteFilePath());
+    QSet<QString> directories;
+    const auto library = Settings::imageSaveLocation();
+    if (library.isLocalFile()) {
+        directories.insert(QDir::cleanPath(library.toLocalFile()));
     }
+    QSet<QString> unavailable;
+    QSet<QString> currentIds;
     for (const auto &record : std::as_const(m_records)) {
-        const QFileInfo parent(QFileInfo(record.url.toLocalFile()).absolutePath());
-        if (parent.isDir() && !directories.contains(parent.absoluteFilePath())) {
-            directories.append(parent.absoluteFilePath());
+        currentIds.insert(record.id);
+        directories.insert(QFileInfo(record.url.toLocalFile()).absolutePath());
+        if (!fileExists(record.url)) {
+            unavailable.insert(record.id);
+        }
+    }
+    // Directory watches follow the inode across rename on Linux. Watch its
+    // parent too; when the path disappears, watch the nearest reachable ancestor.
+    QSet<QString> wanted;
+    for (const auto &directory : std::as_const(directories)) {
+        QFileInfo current(directory);
+        if (accessibleDirectory(current)) {
+            wanted.insert(directory);
+            current = QFileInfo(current.absolutePath());
+        }
+        while (!accessibleDirectory(current) && current.absoluteFilePath() != current.absolutePath()) {
+            current = QFileInfo(current.absolutePath());
+        }
+        if (accessibleDirectory(current)) {
+            wanted.insert(current.absoluteFilePath());
         }
     }
     const auto watched = m_watcher.directories();
-    for (const auto &directory : watched) {
-        if (!directories.contains(directory)) {
-            m_watcher.removePath(directory);
+    for (const auto &path : watched) {
+        if (!wanted.contains(path) || changed.contains(QFileInfo(path).absolutePath())) {
+            m_watcher.removePath(path);
+        } else {
+            wanted.remove(path);
         }
     }
-    for (const auto &directory : std::as_const(directories)) {
-        if (!watched.contains(directory)) {
-            m_watcher.addPath(directory);
+    for (const auto &path : std::as_const(wanted)) {
+        m_watcher.addPath(path);
+    }
+    m_model->m_revisions.removeIf([&currentIds](auto it) {
+        return !currentIds.contains(it.key());
+    });
+    const auto availabilityChanged = (unavailable - m_unavailable) | (m_unavailable - unavailable);
+    m_unavailable = std::move(unavailable);
+    for (const auto &id : availabilityChanged) {
+        if (currentIds.contains(id)) {
+            m_model->invalidateFile(id);
         }
     }
 }

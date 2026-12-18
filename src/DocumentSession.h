@@ -55,7 +55,6 @@ public:
         Capture,
         OpenedFile,
         BlankCanvas,
-        HistoryFile,
     };
     Q_ENUM(DocumentOrigin)
 
@@ -72,6 +71,8 @@ public:
     AnnotationDocument *document() const;
     QUrl sourceUrl() const;
     QUrl saveUrl() const;
+    // Save As transfers ownership to the new file; sourceUrl remains provenance only.
+    QUrl ownedUrl() const;
     QUrl suggestedSaveUrl() const;
     QUrl saveDialogUrl() const;
     QString historyId() const;

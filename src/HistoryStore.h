@@ -8,7 +8,9 @@
 #include <QAbstractListModel>
 #include <QDateTime>
 #include <QFileSystemWatcher>
+#include <QHash>
 #include <QSet>
+#include <QTimer>
 #include <QUrl>
 
 #include <functional>
@@ -33,6 +35,8 @@ struct HistoryRecord {
     Origin origin = Origin::Capture;
     QDateTime timestamp;
     QString title;
+
+    bool operator==(const HistoryRecord &) const = default;
 };
 
 class HistoryModel : public QAbstractListModel
@@ -52,6 +56,7 @@ public:
         TimestampRole,
         TitleRole,
         AvailableRole,
+        RevisionRole,
     };
     Q_ENUM(Role)
 
@@ -94,10 +99,13 @@ Q_SIGNALS:
     void runHookRequested(const QString &id, const QString &hookId);
 
 private:
+    friend class HistoryStore;
+    void invalidateFile(const QString &id);
     void rebuildRows(const QString &selectedId);
 
     HistoryStore *const m_store;
     QList<int> m_rows;
+    QHash<QString, int> m_revisions;
     int m_currentIndex = -1;
 };
 
@@ -123,7 +131,7 @@ public:
     const HistoryRecord *findByUrl(const QUrl &url) const;
     bool forget(const QString &id);
     bool moveToTrash(const QString &id);
-    /// Drops entries whose file no longer exists.
+    /// Drops confirmed deletions, retaining entries on unavailable storage.
     void pruneMissing();
     QString initializationError() const;
 
@@ -137,12 +145,15 @@ private:
 
     static QString originName(HistoryRecord::Origin origin);
     static std::optional<HistoryRecord::Origin> originFromName(const QString &name);
-    bool load();
-    void migrateManagedFiles(QList<HistoryRecord> &records, const QSet<QString> &managedIds);
-    bool commit(const QList<HistoryRecord> &records, QString *error) const;
+    struct Index;
+    bool load(Index &index, QString &error) const;
+    bool migrateManagedFiles(Index &index, QString &error) const;
+    bool commit(const QList<HistoryRecord> &records, QString &error) const;
     void publish(QList<HistoryRecord> records);
-    bool update(QList<HistoryRecord> records);
-    void watchLibrary();
+    bool update(const std::function<bool(QList<HistoryRecord> &, QString &)> &mutate);
+    void pruneDirectories(const QSet<QString> &directories);
+    void rescanDirectories();
+    void watchLibrary(const QSet<QString> &changed = {});
     void fail(const QString &message);
 
     QString m_historyPath;
@@ -151,6 +162,8 @@ private:
     QList<HistoryRecord> m_records;
     std::unique_ptr<HistoryModel> m_model;
     QFileSystemWatcher m_watcher;
-    bool m_writable = true;
+    QTimer m_directoryTimer;
+    QSet<QString> m_changedDirectories;
+    QSet<QString> m_unavailable;
     QString m_initializationError;
 };

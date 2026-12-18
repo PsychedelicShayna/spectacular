@@ -35,7 +35,12 @@ ViewerWindow::ViewerWindow(Mode mode, QQmlEngine *engine, QWindow *parent)
     s_viewerWindowInstance = this;
 
     // Set up shortcuts. We won't need to access these again and the memory will be managed by Qt.
-    new QShortcut(QKeySequence::Save, this, this, &ViewerWindow::save);
+    new QShortcut(QKeySequence::Save, this, this, [this] {
+        auto core = SpectacleCore::instance();
+        if (!core->videoMode() && core->currentSession() && !(core->historyVisible() && core->viewerSubjectIsHistory())) {
+            save();
+        }
+    });
     new QShortcut(QKeySequence::SaveAs, this, this, &ViewerWindow::saveAs);
     new QShortcut(QKeySequence::Copy, this, this, &ViewerWindow::copyImage);
     new QShortcut(QKeySequence::Print, this, this, &ViewerWindow::showPrintDialog);
@@ -171,13 +176,13 @@ void ViewerWindow::startDrag()
     auto exportManager = ExportManager::instance();
     const bool video = core->videoMode();
     const auto target = video ? ExportManager::ExportTarget{} : core->exportTarget();
-    const auto &image = target.image;
     const bool hasCleanLocalFile = !target.dirty && target.saveUrl.isLocalFile();
     const QUrl tempFile = video ? core->currentVideo() : hasCleanLocalFile ? target.saveUrl : exportManager->tempSave(target);
     if (!tempFile.isValid()) {
         return;
     }
 
+    const auto image = video ? QImage() : ExportManager::exportedImage(target.image);
     auto mimeData = new QMimeData;
     mimeData->setUrls(QList<QUrl>{tempFile});
     if (!video && !image.isNull()) {
@@ -202,7 +207,6 @@ void ViewerWindow::startDrag()
     } else {
         QSize size = image.size();
         QPixmap pixmap = QPixmap::fromImage(image);
-        // TODO: use the composed pixmap with annotations instead
         if (size.width() > 256 || size.height() > 256) {
             dragHandler->setPixmap(pixmap.scaled(256, 256, Qt::KeepAspectRatio, Qt::SmoothTransformation));
         } else {

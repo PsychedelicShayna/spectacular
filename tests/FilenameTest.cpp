@@ -2,9 +2,12 @@
  *  SPDX-License-Identifier: GPL-2.0-only OR LGPL-2.0-only OR LicenseRef-KDE-Accepted-GPL
  */
 
+#include <KSystemClipboard>
+#include <QColorSpace>
 #include <QDir>
 #include <QFile>
 #include <QLocale>
+#include <QMimeData>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QUuid>
@@ -17,6 +20,9 @@ using namespace Qt::StringLiterals;
 class FilenameTest : public QObject
 {
     Q_OBJECT
+
+public:
+    static void initMain();
 
 private:
     ExportManager *mExportManager;
@@ -34,12 +40,29 @@ private Q_SLOTS:
     void testNumberingAcrossDates();
     void testCombined();
     void testWrittenImageUsesSourceScaleWithoutMetadata();
+    void testExportedPixelsRetainTheirStorage();
+    void testClipboardNameBelongsToTarget();
 };
+
+void FilenameTest::initMain()
+{
+    // Exercise the real clipboard and recent-file paths without touching the desktop.
+    static QTemporaryDir sandbox;
+    if (!sandbox.isValid()) {
+        qFatal("Cannot create filename test sandbox");
+    }
+    qputenv("QT_QPA_PLATFORM", "offscreen");
+    qputenv("XDG_CONFIG_HOME", QFile::encodeName(sandbox.filePath(u"config"_s)));
+    qputenv("XDG_DATA_HOME", QFile::encodeName(sandbox.filePath(u"data"_s)));
+    qputenv("XDG_CACHE_HOME", QFile::encodeName(sandbox.filePath(u"cache"_s)));
+    qputenv("TMPDIR", QFile::encodeName(sandbox.path()));
+}
 
 void FilenameTest::initTestCase()
 {
     mExportManager = ExportManager::instance();
     timestamp = QDateTime::fromString(u"2019-03-22T20:43:25Z"_s, Qt::ISODate);
+    Settings::setImageSaveLocation(QUrl::fromLocalFile(QDir::tempPath()));
     mExportManager->setTimestamp(timestamp);
     defaultTitle = u"Spectacle"_s;
 }
@@ -101,6 +124,10 @@ void FilenameTest::testWindowTitle()
     for (auto it = comparisons.cbegin(); it != comparisons.cend(); ++it) {
         QCOMPARE(mExportManager->formattedFilename(it.key(), timestamp), it.value()[WithoutTitle]);
     }
+    QTemporaryDir library;
+    QVERIFY(library.isValid());
+    QCOMPARE(mExportManager->formattedFilename(u"<title>_<#>"_s, timestamp, u"Page <yyyy> <#>"_s, QUrl::fromLocalFile(library.path())),
+             u"Page <yyyy> <#>_1"_s);
 }
 
 void FilenameTest::testNumbering()
@@ -112,19 +139,21 @@ void FilenameTest::testNumbering()
     QCOMPARE(mExportManager->formattedFilename(BaseName + u"_<####>"_s), BaseName + u"_0001"_s);
     QCOMPARE(mExportManager->formattedFilename(BaseName + u"_<#>_<##>_<###>"_s), BaseName + u"_1_01_001"_s);
 
-    const auto saveLocation = Settings::imageSaveLocation();
-    QFile file(QDir(mExportManager->defaultSaveLocation()).filePath(BaseName + u"_3.png"_s));
-    file.open(QIODevice::WriteOnly);
+    QTemporaryDir library;
+    QVERIFY(library.isValid());
+    const auto saveLocation = QUrl::fromLocalFile(library.path());
+    QFile file(library.filePath(BaseName + u"_3.png"_s));
+    QVERIFY(file.open(QIODevice::WriteOnly));
     file.close();
     QCOMPARE(mExportManager->formattedFilename(BaseName + u"_<#>"_s, {}, {}, saveLocation), BaseName + u"_4"_s);
     file.remove();
-    file.setFileName(QDir(mExportManager->defaultSaveLocation()).filePath(BaseName + u"_0008"_s));
-    file.open(QIODevice::WriteOnly);
+    file.setFileName(library.filePath(BaseName + u"_0008"_s));
+    QVERIFY(file.open(QIODevice::WriteOnly));
     file.close();
     QCOMPARE(mExportManager->formattedFilename(BaseName + u"_<####>"_s, {}, {}, saveLocation), BaseName + u"_0009"_s);
     file.remove();
-    file.setFileName(QDir(mExportManager->defaultSaveLocation()).filePath(BaseName + u"_7_07_007"_s));
-    file.open(QIODevice::WriteOnly);
+    file.setFileName(library.filePath(BaseName + u"_7_07_007"_s));
+    QVERIFY(file.open(QIODevice::WriteOnly));
     file.close();
     QCOMPARE(mExportManager->formattedFilename(BaseName + u"_<#>_<##>_<###>"_s, {}, {}, saveLocation), BaseName + u"_8_08_008"_s);
     file.remove();
@@ -140,6 +169,19 @@ void FilenameTest::testNumberingAcrossDates_data()
     const auto flamesnip = u"<#>_flamesnip_<yyyy>-<MM>-<dd>_<HH>-<mm>-<ss>"_s;
     QTest::newRow("flamesnip index continues on another day") << u"2113_flamesnip_2026-12-01_10-00-00.png"_s << flamesnip << QString() << u"2114_flamesnip_"_s;
     QTest::newRow("auto-increment suffix still counts") << u"2113_flamesnip_2026-12-01_10-00-00-1.png"_s << flamesnip << QString() << u"2114_flamesnip_"_s;
+    QTest::newRow("localized date and time") << u"2113_flamesnip_٢٠٢٦-١٢-٠١_١٠-٠٠-٠٠.png"_s << flamesnip << QString() << u"2114_flamesnip_"_s;
+    QTest::newRow("localized counter ignored") << u"٢١١٣_flamesnip_٢٠٢٦-١٢-٠١_١٠-٠٠-٠٠.png"_s << flamesnip << QString() << u"1_flamesnip_"_s;
+    QTest::newRow("counter past machine integer range") << u"18446744073709551615_x.png"_s << u"<#>_x"_s << QString() << u"18446744073709551616_x"_s;
+    QTest::newRow("counter grows past padding") << u"999_x.png"_s << u"<###>_x"_s << QString() << u"1000_x"_s;
+    QTest::newRow("numeric title ending") << u"Page-3-12.png"_s << u"<title>-<#>"_s << u"New"_s << u"New-13"_s;
+    QTest::newRow("disagreeing repeated counters") << u"43_007.png"_s << u"<#>_<###>"_s << QString() << u"1_001"_s;
+    QTest::newRow("unrelated overpadded fields") << u"00043_00043.png"_s << u"<#>_<###>"_s << QString() << u"1_001"_s;
+    QTest::newRow("padding cannot borrow a date digit") << u"12025.png"_s << u"<##><yyyy>"_s << QString() << u"01"_s;
+    QTest::newRow("padding next to unpadded day") << u"0131.png"_s << u"<##><d>"_s << QString() << u"02"_s;
+    QTest::newRow("outer separators trimmed before scanning") << u"7.png"_s << u"/<#>/"_s << QString() << u"8"_s;
+    QTest::newRow("adjacent repeated fields") << u"1212.png"_s << u"<#><#>"_s << QString() << u"1313"_s;
+    QTest::newRow("adjacent mixed widths") << u"12341234.png"_s << u"<#><###>"_s << QString() << u"12351235"_s;
+    QTest::newRow("adjacent mixed padding") << u"0077.png"_s << u"<###><#>"_s << QString() << u"0088"_s;
     QTest::newRow("unrelated names are ignored") << u"2113_other_2026-12-01_10-00-00.png"_s << flamesnip << QString() << u"1_flamesnip_"_s;
     QTest::newRow("title before counter, title present") << u"Editor_2113.png"_s << u"<title>_<#>"_s << u"Editor"_s << u"Editor_2114"_s;
     QTest::newRow("title before counter, title absent") << u"2113.png"_s << u"<title>_<#>"_s << QString() << u"2114"_s;
@@ -148,6 +190,9 @@ void FilenameTest::testNumberingAcrossDates_data()
     QTest::newRow("counter right before a compact date") << u"21132025.png"_s << u"<#><yyyy>"_s << QString() << u"21142026"_s;
     QTest::newRow("counter between date and time") << u"20251201211310.png"_s << u"<yyyy><MM><dd><#><HH>"_s << QString() << u"202612172114"_s;
     QTest::newRow("counter before short milliseconds") << u"2113_1.png"_s << u"<#>_<zz>"_s << QString() << u"2114_"_s;
+    QTest::newRow("counter after Unix time") << u"17672256002113.png"_s << u"<UnixTime><#>"_s << QString()
+                                             << QString::number(QDateTime::fromString(u"2026-12-17T09:30:15"_s, Qt::ISODate).toSecsSinceEpoch()) + u"2114"_s;
+    QTest::newRow("counter before Unix time") << u"21131767225600.png"_s << u"<#><UnixTime>"_s << QString() << u"2114"_s;
 }
 
 void FilenameTest::testNumberingAcrossDates()
@@ -197,6 +242,48 @@ void FilenameTest::testWrittenImageUsesSourceScaleWithoutMetadata()
     QVERIFY2(written.textKeys().isEmpty(), qPrintable(written.textKeys().join(u", "_s)));
 }
 
-QTEST_GUILESS_MAIN(FilenameTest)
+void FilenameTest::testExportedPixelsRetainTheirStorage()
+{
+    QImage source(32, 24, QImage::Format_ARGB32_Premultiplied);
+    source.fill(Qt::blue);
+    source.setDevicePixelRatio(2);
+    source.setColorSpace(QColorSpace::SRgb);
+    source.setText(u"Comment"_s, u"Private capture"_s);
+    auto pixels = ExportManager::exportedImage(source);
+    QVERIFY(pixels.textKeys().isEmpty());
+    QCOMPARE(pixels.devicePixelRatio(), source.devicePixelRatio());
+    QCOMPARE(pixels.colorSpace(), source.colorSpace());
+    source.fill(Qt::red);
+    source = {};
+    QCOMPARE(pixels.pixelColor(0, 0), QColor(Qt::blue));
+}
+
+void FilenameTest::testClipboardNameBelongsToTarget()
+{
+    QTemporaryDir library;
+    QVERIFY(library.isValid());
+    Settings::setImageSaveLocation(QUrl::fromLocalFile(library.path()));
+    Settings::setImageFilenameTemplate(u"Capture_<#>"_s);
+    Settings::setPreferredImageFormat(u"png"_s);
+    ExportManager::ExportTarget saved;
+    saved.image = QImage(4, 4, QImage::Format_RGB32);
+    saved.image.fill(Qt::red);
+    saved.timestamp = timestamp;
+    const auto previous = QUrl::fromLocalFile(library.filePath(u"Capture_1.png"_s));
+    mExportManager->exportImage(saved, ExportManager::Save, previous);
+    QVERIFY(QFile::exists(previous.toLocalFile()));
+
+    // A fresh, unsaved target can share the previous render's QImage cache key.
+    ExportManager::ExportTarget copy;
+    copy.image = saved.image;
+    copy.timestamp = timestamp.addSecs(1);
+    mExportManager->exportImage(copy, ExportManager::CopyImage);
+    const auto data = KSystemClipboard::instance()->mimeData(QClipboard::Clipboard);
+    QVERIFY(data);
+    QCOMPARE(data->data(u"application/x-kde-suggestedfilename"_s), QByteArray("Capture_2.png"));
+    QVERIFY(!QFile::exists(library.filePath(u"Capture_2.png"_s)));
+}
+
+QTEST_MAIN(FilenameTest)
 
 #include "FilenameTest.moc"

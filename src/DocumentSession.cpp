@@ -40,7 +40,7 @@ DocumentSession::DocumentSession(DocumentOrigin origin,
     , m_historyId(historyId)
     , m_title(title)
     , m_timestamp(timestamp)
-    , m_baseDirty(origin == DocumentOrigin::Capture || origin == DocumentOrigin::BlankCanvas)
+    , m_baseDirty(saveUrl.isEmpty() && (origin == DocumentOrigin::Capture || origin == DocumentOrigin::BlankCanvas))
 {
     Q_ASSERT(m_document);
     if (m_title.isEmpty()) {
@@ -118,6 +118,11 @@ qreal DocumentSession::zoom() const
 QPointF DocumentSession::viewportPosition() const
 {
     return m_viewportPosition;
+}
+
+QUrl DocumentSession::ownedUrl() const
+{
+    return m_saveUrl.isEmpty() ? m_sourceUrl : m_saveUrl;
 }
 
 void DocumentSession::setSaveUrl(const QUrl &url)
@@ -274,7 +279,7 @@ DocumentSession *DocumentSessionModel::findBySourceUrl(const QUrl &url) const
 DocumentSession *DocumentSessionModel::findByOwnedUrl(const QUrl &url, const DocumentSession *except) const
 {
     for (auto session : m_sessions) {
-        if (session != except && !url.isEmpty() && (session->sourceUrl() == url || session->saveUrl() == url)) {
+        if (session != except && !url.isEmpty() && session->ownedUrl() == url) {
             return session;
         }
     }

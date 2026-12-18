@@ -194,7 +194,8 @@ private:
                                    const QUrl &saveUrl = {},
                                    const QString &historyId = {},
                                    const QString &title = {},
-                                   const QDateTime &timestamp = QDateTime::currentDateTime());
+                                   const QDateTime &timestamp = QDateTime::currentDateTime(),
+                                   const CaptureMetadata &metadata = {});
     void setCurrentSession(DocumentSession *session);
     void acceptCapture(std::unique_ptr<AnnotationDocument> document, const CaptureMetadata &metadata, ExportManager::Actions actions);
     DocumentSession *openHistoryRecord(const QString &id);
@@ -229,14 +230,16 @@ private:
     bool m_ocrExportInProgress = false;
     bool m_historyVisible = false;
     // Set only while a capture is exported straight from the overlay without opening a tab.
-    bool m_terminalCaptureExport = false;
-    bool m_terminalSaveFailed = false;
+    struct OverlayExport {
+        bool failed = false;
+        QString error;
+    };
+    OverlayExport *m_overlayExport = nullptr;
     // Keeps a windowless process with open tabs running after an overlay Copy or Save.
     std::unique_ptr<QEventLoopLocker> m_worksetLocker;
     // Whether the editor had keyboard focus when the capture started, so an overlay Copy or Save can
     // hand it back without taking focus from another application.
     bool m_viewerHadFocus = false;
-    QString m_terminalCaptureError;
     QString m_previewHistoryId;
     CaptureMetadata m_pendingMetadata;
     bool m_quitAfterOcr = false;
@@ -259,7 +262,6 @@ private:
 
     std::array<bool, CommandLineOptions::TotalOptions> m_cliOptions = {};
 
-    QUrl m_editExistingUrl;
     QUrl m_outputUrl;
 
     ImagePlatform::GrabMode m_lastGrabMode = ImagePlatform::GrabMode::NoGrabModes;

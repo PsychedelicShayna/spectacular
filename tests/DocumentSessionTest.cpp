@@ -38,7 +38,8 @@ private Q_SLOTS:
         DocumentSession opened(DocumentSession::DocumentOrigin::OpenedFile, makeDocument());
         DocumentSession capture(DocumentSession::DocumentOrigin::Capture, makeDocument());
         DocumentSession canvas(DocumentSession::DocumentOrigin::BlankCanvas, makeDocument());
-        DocumentSession history(DocumentSession::DocumentOrigin::HistoryFile, makeDocument());
+        const auto saved = QUrl::fromLocalFile(QStringLiteral("/library/capture.png"));
+        DocumentSession history(DocumentSession::DocumentOrigin::Capture, makeDocument(), saved, saved);
 
         QVERIFY(!opened.dirty());
         QVERIFY(capture.dirty());
@@ -68,7 +69,7 @@ private Q_SLOTS:
         QVERIFY(!session.dirty());
     }
 
-    void modelOwnsSourceAndSaveDestinations()
+    void saveAsReleasesOriginalFile()
     {
         DocumentSessionModel model;
         const QUrl source = QUrl::fromLocalFile(QStringLiteral("/tmp/source.png"));
@@ -84,6 +85,8 @@ private Q_SLOTS:
         session->setSaveUrl(destination);
         QCOMPARE(session->title(), QStringLiteral("destination.png"));
         QCOMPARE(model.findByOwnedUrl(destination), session);
+        QCOMPARE(model.findByOwnedUrl(source), nullptr);
+        QCOMPARE(session->sourceUrl(), source);
         QVERIFY(!changed.isEmpty());
 
         QVERIFY(model.remove(session));

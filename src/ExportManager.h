@@ -67,12 +67,14 @@ public:
     static QString defaultSaveLocation();
     static QString defaultVideoSaveLocation();
     bool isFileExists(const QUrl &url) const;
-    bool isImageSavedNotInTemp() const;
     void setImage(const QImage &image);
     QImage image() const;
     void updateTimestamp();
     void setTimestamp(const QDateTime &timestamp);
     QDateTime timestamp() const;
+
+    /// Apply capture scaling and strip private image text before sharing pixels.
+    static QImage exportedImage(const QImage &image);
 
     /**
      * Returns a formatted filename using a template string.
@@ -178,7 +180,6 @@ private:
     bool remoteSave(const QUrl &url, const QString &suffix, QByteArrayView encodedImage);
     bool isTempFileAlreadyUsed(const QUrl &url) const;
 
-    bool m_imageSavedNotInTemp;
     QImage m_saveImage;
     QDateTime m_timestamp;
     QUrl m_tempFile;

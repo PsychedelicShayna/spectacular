@@ -49,6 +49,7 @@ QQC.Pane {
 
                 required property int index
                 required property string historyId
+                required property int historyRevision
                 required property url historyUrl
                 required property string historyOrigin
                 required property date historyTimestamp
@@ -65,7 +66,12 @@ QQC.Pane {
                     anchors.margins: Kirigami.Units.smallSpacing
                     checkable: true
                     checked: delegateRoot.index === historyGrid.currentIndex
-                    onClicked: SpectacleCore.history.currentIndex = delegateRoot.index
+                    onClicked: {
+                        if (SpectacleCore.historyVisible)
+                            SpectacleCore.previewHistory(delegateRoot.index);
+                        else
+                            SpectacleCore.history.currentIndex = delegateRoot.index;
+                    }
                     onDoubleClicked: {
                         if (delegateRoot.historyAvailable)
                             SpectacleCore.openSelectedHistory();
@@ -105,7 +111,7 @@ QQC.Pane {
                             Layout.fillWidth: true
                             Layout.fillHeight: true
                             source: delegateRoot.historyAvailable
-                                ? "image://historythumbnail/" + delegateRoot.historyId : ""
+                                ? "image://historythumbnail/" + delegateRoot.historyId + "/" + delegateRoot.historyRevision : ""
                             sourceSize: Qt.size(Math.round(width * Screen.devicePixelRatio),
                                                 Math.round(height * Screen.devicePixelRatio))
                             fillMode: Image.PreserveAspectFit
