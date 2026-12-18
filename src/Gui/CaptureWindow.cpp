@@ -226,7 +226,7 @@ void CaptureWindow::focusInteractive()
 
 void CaptureWindow::focusIfInteractive()
 {
-    if (!isInteractive() || !isExposed()) {
+    if (s_dialogSuspension || !isInteractive() || !isVisible() || !isExposed()) {
         return;
     }
     requestActivate();
@@ -286,8 +286,12 @@ void CaptureWindow::suspendForDialog(QDialog *dialog)
             }
         });
     };
-    connect(dialog, &QDialog::finished, qApp, resume, Qt::SingleShotConnection);
-    connect(dialog, &QObject::destroyed, qApp, resume, Qt::SingleShotConnection);
+    // A finished dialog may be destroyed after another one has already taken its place.
+    const auto destroyed = connect(dialog, &QObject::destroyed, qApp, resume, Qt::SingleShotConnection);
+    connect(dialog, &QDialog::finished, qApp, [destroyed, resume] {
+        QObject::disconnect(destroyed);
+        resume();
+    }, Qt::SingleShotConnection);
 #else
     Q_UNUSED(dialog);
 #endif
