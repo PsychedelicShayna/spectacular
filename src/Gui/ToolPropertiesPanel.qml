@@ -57,7 +57,7 @@ QQC.Pane {
     function flushScheduledSelectionCommit() {
         if (commitChangesTimer.scheduledDocument === document
                 && commitChangesTimer.scheduledSelectedItem === selectedItem
-                && hasObjectSelection)
+                && hasObjectSelection && !document.transformActive)
             commitChangesTimer.scheduledSelectedItem.commitChanges();
     }
 
@@ -126,6 +126,12 @@ QQC.Pane {
         document.commitSelectionTransform();
     }
 
+    Binding {
+        target: SpectacleCore
+        property: "viewerEditPending"
+        value: commitChangesTimer.running
+    }
+
     Timer {
         id: commitChangesTimer
         property AnnotationDocument scheduledDocument: null
@@ -144,14 +150,14 @@ QQC.Pane {
         if (!commitChangesTimer.running)
             return;
         commitChangesTimer.stop();
+        const scheduledDocument = commitChangesTimer.scheduledDocument;
         const item = commitChangesTimer.scheduledSelectedItem;
         commitChangesTimer.scheduledDocument = null;
         commitChangesTimer.scheduledSelectedItem = null;
-        if (item && item.hasSelection)
+        // A single-layer transform shares the wrapper's preview. Only Enter or Save may settle it here.
+        if (item && item.hasSelection && scheduledDocument && !scheduledDocument.transformActive)
             item.commitChanges();
     }
-
-    onDocumentChanged: flushPendingCommit()
 
     Connections {
         target: SpectacleCore
@@ -182,14 +188,7 @@ QQC.Pane {
     Connections {
         target: root
         function onDocumentChanged() {
-            if (commitChangesTimer.running
-                    && commitChangesTimer.scheduledDocument
-                    && commitChangesTimer.scheduledSelectedItem) {
-                commitChangesTimer.scheduledSelectedItem.commitChanges();
-            }
-            commitChangesTimer.stop();
-            commitChangesTimer.scheduledDocument = null;
-            commitChangesTimer.scheduledSelectedItem = null;
+            root.flushPendingCommit();
             if (toolPropertiesScrollView.contentItem)
                 toolPropertiesScrollView.contentItem.contentY = 0;
         }
@@ -384,7 +383,8 @@ QQC.Pane {
                         onEditingFinished: {
                             if (root.selectedItem.text !== text) {
                                 root.selectedItem.text = text;
-                                root.selectedItem.commitChanges();
+                                if (!root.document.transformActive)
+                                    root.selectedItem.commitChanges();
                             }
                         }
                     }

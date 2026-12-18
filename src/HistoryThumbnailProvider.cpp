@@ -54,7 +54,7 @@ QQuickImageResponse *HistoryThumbnailProvider::requestImageResponse(const QStrin
                 return;
             }
             const auto record = store->findById(historyId);
-            if (!record || !record->url.isValid()) {
+            if (!record || !record->isAvailable()) {
                 QMetaObject::invokeMethod(guardedResponse, [guardedResponse] {
                     if (guardedResponse) {
                         guardedResponse->complete({});

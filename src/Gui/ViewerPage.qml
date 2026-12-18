@@ -177,8 +177,18 @@ EmptyPage {
 
     // Needed for scrolling via keyboard input
     Keys.priority: Keys.AfterItem
-    Keys.enabled: root.editorActive
-    Keys.forwardTo: contentLoader.item ? [contentLoader.item] : []
+    // A transform left live in viewer mode still answers Escape.
+    Keys.enabled: root.editorActive || (!SpectacleCore.videoMode && !SpectacleCore.viewerSubjectIsHistory
+        && !!SpectacleCore.currentSession?.document.transformActive)
+    Keys.forwardTo: root.editorActive && contentLoader.item ? [contentLoader.item] : []
+    Keys.onEscapePressed: event => {
+        // Keyboard activation of a tab's Close button can leave focus in the tab bar after Cancel.
+        const document = SpectacleCore.currentSession?.document;
+        if (document?.transformActive)
+            document.cancelSelectionTransform();
+        else
+            event.accepted = false;
+    }
 
     // Tab navigation must bring the focused button into the clipped rail or panel,
     // including both scroll axes when the window is short as well as narrow.
@@ -526,6 +536,8 @@ EmptyPage {
                             display: QQC.AbstractButton.IconOnly
                             icon.name: "tab-close"
                             text: i18nc("@action:button", "Close Tab")
+                            // Cancelling the close prompt must leave Escape with the transform viewport.
+                            focusPolicy: Qt.TabFocus
                             onClicked: root.requestClose(tabButton.session)
                             QQC.ToolTip.text: text
                             QQC.ToolTip.visible: hovered

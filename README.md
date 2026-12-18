@@ -21,6 +21,10 @@ folders keep their entries. Copying from the overlay puts the image on the
 clipboard and writes nothing. Turn off **Save file to default folder** to keep
 new captures as unsaved tabs until you save them.
 
+Automatic captures from separate instances never replace one another. An explicit
+`-o` path applies only to that capture. If automatic saving is off, **Save** in
+that tab still uses the requested path.
+
 Use **Save As** to make a separate copy of a history preview. After saving a
 tab under a new name, opening its original file shows the original again.
 

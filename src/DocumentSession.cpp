@@ -53,10 +53,40 @@ DocumentSession::DocumentSession(DocumentOrigin origin,
     }
 
     connect(m_document.get(), &AnnotationDocument::modifiedChanged, this, &DocumentSession::dirtyChanged);
-    connect(m_document.get(), &AnnotationDocument::repaintNeeded, this, [this] {
+    m_transformEdited = m_document->transformActive();
+    const auto advanceRevision = [this] {
         ++m_revision;
         Q_EMIT revisionChanged();
+    };
+    connect(m_document.get(), &AnnotationDocument::repaintNeeded, this, [this, advanceRevision] {
+        if (m_document->transformActive()) {
+            m_transformEdited = true;
+        }
+        advanceRevision();
     });
+    // A close decision covers the preview too. Entering a transform need not repaint, and
+    // consecutive geometry changes can share a repaint or fall entirely outside the canvas.
+    connect(m_document.get(), &AnnotationDocument::transformActiveChanged, this, [this, advanceRevision] {
+        m_transformEdited = false;
+        advanceRevision();
+    });
+    connect(m_document.get(), &AnnotationDocument::selectionGeometryChanged, this, [this, advanceRevision] {
+        if (m_document->transformActive()) {
+            m_transformEdited = true;
+            advanceRevision();
+        }
+    });
+}
+
+bool DocumentSession::commitTransformForSave()
+{
+    if (!m_document->transformActive()) {
+        return true;
+    }
+    // Kollage returns false both for an untouched transform and for a rejected edit (e.g.
+    // canvas growth failed). Never write the old pixels or close the tab in the latter case.
+    const bool needsCommit = m_transformEdited || m_document->placementActive();
+    return m_document->commitSelectionTransform() || !needsCommit;
 }
 
 quint64 DocumentSession::sessionId() const
@@ -92,6 +122,17 @@ QUrl DocumentSession::saveUrl() const
 QUrl DocumentSession::suggestedSaveUrl() const
 {
     return m_suggestedSaveUrl;
+}
+
+void DocumentSession::setRequestedOutput(const QUrl &url)
+{
+    m_requestedOutput = url;
+    setSuggestedSaveUrl(url);
+}
+
+QUrl DocumentSession::saveDestination() const
+{
+    return m_saveUrl.isEmpty() ? m_requestedOutput : m_saveUrl;
 }
 
 QUrl DocumentSession::saveDialogUrl() const
@@ -140,6 +181,7 @@ void DocumentSession::setSaveUrl(const QUrl &url)
         return;
     }
     m_saveUrl = url;
+    m_requestedOutput.clear();
     Q_EMIT saveUrlChanged();
     const QString fileName = url.fileName();
     if (!fileName.isEmpty()) {

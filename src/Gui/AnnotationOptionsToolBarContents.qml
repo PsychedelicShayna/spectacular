@@ -52,7 +52,7 @@ Row {
     function flushScheduledSelectionCommit() {
         if (commitChangesTimer.scheduledDocument === document
                 && commitChangesTimer.scheduledSelectedItem === selectedItem
-                && hasObjectSelection)
+                && hasObjectSelection && !document.transformActive)
             commitChangesTimer.scheduledSelectedItem.commitChanges()
     }
 
@@ -62,10 +62,11 @@ Row {
         if (!commitChangesTimer.running)
             return
         commitChangesTimer.stop()
+        const scheduledDocument = commitChangesTimer.scheduledDocument
         const item = commitChangesTimer.scheduledSelectedItem
         commitChangesTimer.scheduledDocument = null
         commitChangesTimer.scheduledSelectedItem = null
-        if (item && item.hasSelection)
+        if (item && item.hasSelection && scheduledDocument && !scheduledDocument.transformActive)
             item.commitChanges()
     }
 

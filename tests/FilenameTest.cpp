@@ -3,14 +3,17 @@
  */
 
 #include <KSystemClipboard>
+#include <QApplication>
 #include <QColorSpace>
 #include <QDir>
 #include <QFile>
+#include <QFileDialog>
 #include <QFileInfo>
 #include <QLocale>
 #include <QMimeData>
-#include <QTemporaryDir>
+#include <QProcess>
 #include <QSignalSpy>
+#include <QTemporaryDir>
 #include <QTest>
 #include <QUuid>
 
@@ -46,6 +49,10 @@ private Q_SLOTS:
     void testFailedSaveReportsOnlyFailure();
     void testExportedPixelsRetainTheirStorage();
     void testClipboardNameBelongsToTarget();
+    void testConcurrentAutosave_data();
+    void testConcurrentAutosave();
+    void testFailedSaveWithSuccessfulCopy();
+    void testHistorySaveAsSuggestsCopy();
 };
 
 void FilenameTest::initMain()
@@ -56,6 +63,7 @@ void FilenameTest::initMain()
         qFatal("Cannot create filename test sandbox");
     }
     qputenv("QT_QPA_PLATFORM", "offscreen");
+    QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
     qputenv("XDG_CONFIG_HOME", QFile::encodeName(sandbox.filePath(u"config"_s)));
     qputenv("XDG_DATA_HOME", QFile::encodeName(sandbox.filePath(u"data"_s)));
     qputenv("XDG_CACHE_HOME", QFile::encodeName(sandbox.filePath(u"cache"_s)));
@@ -364,6 +372,123 @@ void FilenameTest::testClipboardNameBelongsToTarget()
     QVERIFY(data);
     QCOMPARE(data->data(u"application/x-kde-suggestedfilename"_s), QByteArray("Capture_2.png"));
     QVERIFY(!QFile::exists(library.filePath(u"Capture_2.png"_s)));
+}
+
+void FilenameTest::testConcurrentAutosave_data()
+{
+    QTest::addColumn<QString>("nameTemplate");
+    QTest::addColumn<QString>("first");
+    QTest::addColumn<QString>("second");
+    const auto seconds = QString::number(timestamp.toSecsSinceEpoch());
+    QTest::newRow("timestamp") << u"<UnixTime>"_s << QString(seconds + u".png"_s) << QString(seconds + u"-1.png"_s);
+    QTest::newRow("counter") << u"Shot_<#>"_s << u"Shot_1.png"_s << u"Shot_2.png"_s;
+}
+
+void FilenameTest::testConcurrentAutosave()
+{
+    QFETCH(QString, nameTemplate);
+    QFETCH(QString, first);
+    QFETCH(QString, second);
+    QTemporaryDir library;
+    QVERIFY(library.isValid());
+    const bool peer = qEnvironmentVariableIsSet("SPECTACULAR_AUTOSAVE_TEST_PEER");
+    const QDir directory(peer ? QDir::currentPath() : library.path());
+    Settings::setImageSaveLocation(QUrl::fromLocalFile(directory.path()));
+    Settings::setImageFilenameTemplate(nameTemplate);
+    Settings::setPreferredImageFormat(u"png"_s);
+
+    ExportManager::ExportTarget target;
+    target.timestamp = timestamp;
+    target.image = QImage(4, 4, QImage::Format_RGB32);
+    target.image.fill(peer ? Qt::red : Qt::blue);
+    QObject observer;
+    QUrl saved;
+    QUrl indexed;
+    connect(mExportManager, &ExportManager::imageTargetExported, &observer, [&](ExportManager::Actions, const QUrl &url) {
+        indexed = url;
+    });
+    connect(mExportManager, &ExportManager::imageExported, &observer, [&](ExportManager::Actions, const QUrl &url) {
+        QCOMPARE(indexed, url);
+        saved = url;
+    });
+    if (peer) {
+        mExportManager->exportImage(target, ExportManager::Save);
+        QCOMPARE(saved, QUrl::fromLocalFile(directory.filePath(first)));
+        return;
+    }
+
+    // Run another real export after this process chooses a path but before it publishes.
+    QProcess rival;
+    auto environment = QProcessEnvironment::systemEnvironment();
+    environment.insert(u"SPECTACULAR_AUTOSAVE_TEST_PEER"_s, u"1"_s);
+    rival.setProcessEnvironment(environment);
+    rival.setWorkingDirectory(directory.path());
+    QStringList candidates;
+    target.destinationAllowed = [&](const QUrl &url) {
+        candidates.append(url.fileName());
+        if (candidates.size() == 1) {
+            rival.start(QCoreApplication::applicationFilePath(), {u"testConcurrentAutosave:"_s + QString::fromLatin1(QTest::currentDataTag())});
+            return rival.waitForFinished() && rival.exitStatus() == QProcess::NormalExit && rival.exitCode() == 0;
+        }
+        return true;
+    };
+    mExportManager->exportImage(target, ExportManager::Save);
+    QVERIFY2(rival.exitStatus() == QProcess::NormalExit && rival.exitCode() == 0, (rival.readAllStandardOutput() + rival.readAllStandardError()).constData());
+    QCOMPARE(candidates, QStringList({first, second}));
+    QCOMPARE(saved, QUrl::fromLocalFile(directory.filePath(second)));
+    QCOMPARE(indexed, saved);
+    QCOMPARE(QImage(directory.filePath(first)).pixelColor(0, 0), QColor(Qt::red));
+    QCOMPARE(QImage(directory.filePath(second)).pixelColor(0, 0), QColor(Qt::blue));
+
+    // Intentional saves still replace the named file.
+    target.destinationAllowed = {};
+    mExportManager->exportImage(target, ExportManager::Save, QUrl::fromLocalFile(directory.filePath(first)));
+    QCOMPARE(QImage(directory.filePath(first)).pixelColor(0, 0), QColor(Qt::blue));
+}
+
+void FilenameTest::testFailedSaveWithSuccessfulCopy()
+{
+    QTemporaryDir library;
+    QVERIFY(library.isValid());
+    Settings::setImageSaveLocation(QUrl::fromLocalFile(library.path()));
+    QFile blocker(library.filePath(u"not-a-directory"_s));
+    QVERIFY(blocker.open(QIODevice::WriteOnly));
+    blocker.close();
+    ExportManager::ExportTarget target;
+    target.image = QImage(4, 4, QImage::Format_RGB32);
+    target.image.fill(Qt::blue);
+    target.timestamp = timestamp;
+    QSignalSpy failed(mExportManager, &ExportManager::imageTargetExportFailed);
+    QSignalSpy completed(mExportManager, &ExportManager::imageTargetExported);
+    QSignalSpy exported(mExportManager, &ExportManager::imageExported);
+    const auto url = QUrl::fromLocalFile(blocker.fileName() + u"/blocked.png"_s);
+    mExportManager->exportImage(target, ExportManager::Save | ExportManager::CopyImage, url);
+    QCOMPARE(failed.count(), 1);
+    QCOMPARE(completed.count(), 0);
+    QCOMPARE(exported.count(), 1);
+    QVERIFY(exported.first().at(1).toUrl().isEmpty());
+    const auto *data = KSystemClipboard::instance()->mimeData(QClipboard::Clipboard);
+    QVERIFY(data && data->hasImage());
+    QCOMPARE(qvariant_cast<QImage>(data->imageData()).pixelColor(0, 0), QColor(Qt::blue));
+}
+
+void FilenameTest::testHistorySaveAsSuggestsCopy()
+{
+    QTemporaryDir library;
+    QVERIFY(library.isValid());
+    Settings::setPreferredImageFormat(u"png"_s);
+    ExportManager::ExportTarget history;
+    history.image = QImage(4, 4, QImage::Format_RGB32);
+    history.image.fill(Qt::red);
+    history.saveUrl = QUrl::fromLocalFile(library.filePath(u"original.png"_s));
+    QVERIFY(history.image.save(history.saveUrl.toLocalFile()));
+    QVERIFY(history.image.save(library.filePath(u"original-copy.png"_s)));
+    mExportManager->exportImage(history, ExportManager::SaveAs);
+    auto *dialog = qobject_cast<QFileDialog *>(QApplication::activeModalWidget());
+    QVERIFY(dialog);
+    const auto selected = dialog->selectedUrls();
+    dialog->reject();
+    QCOMPARE(selected, QList<QUrl>{QUrl::fromLocalFile(library.filePath(u"original-copy-1.png"_s))});
 }
 
 QTEST_MAIN(FilenameTest)

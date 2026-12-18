@@ -76,6 +76,9 @@ public:
     // Save As transfers ownership to the new file; sourceUrl remains provenance only.
     QUrl ownedUrl() const;
     QUrl suggestedSaveUrl() const;
+    // A command-line destination belongs to this capture, but is not an owned file until written.
+    void setRequestedOutput(const QUrl &url);
+    QUrl saveDestination() const;
     QUrl saveDialogUrl() const;
     QString historyId() const;
     QString title() const;
@@ -92,6 +95,8 @@ public:
     void setZoom(qreal zoom);
     void setViewportPosition(const QPointF &position);
     void markClean(quint64 revision);
+    /// Returns false if a placement or edited transform could not be recorded.
+    bool commitTransformForSave();
     void setCaptureMetadata(const CaptureMetadata &metadata);
     /// The composed image to save, copy or share, carrying its capture metadata.
     QImage renderImage() const;
@@ -113,11 +118,13 @@ private:
     QUrl m_sourceUrl;
     QUrl m_saveUrl;
     QUrl m_suggestedSaveUrl;
+    QUrl m_requestedOutput;
     QString m_historyId;
     QString m_title;
     QDateTime m_timestamp;
     quint64 m_revision = 0;
     bool m_baseDirty = false;
+    bool m_transformEdited = false;
     qreal m_zoom = 0;
     QPointF m_viewportPosition;
     CaptureMetadata m_captureMetadata;

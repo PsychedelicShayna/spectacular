@@ -27,21 +27,6 @@ using G = Geometry;
 
 namespace
 {
-// A transform session is a preview the user can still cancel. Anything written to disk
-// has to carry what the user sees, so an open session is committed before saving.
-void commitActiveTransform()
-{
-    auto core = SpectacleCore::instance();
-    if (core->viewerSubjectIsHistory()) {
-        return;
-    }
-    // exportTarget() renders the tab, not a pending capture in another window.
-    auto session = core->currentSession();
-    if (auto document = session ? session->document() : nullptr; document && document->transformActive()) {
-        document->commitSelectionTransform();
-    }
-}
-
 // The overlay edits a pending capture even when the viewer behind it is read-only.
 AnnotationDocument *editableDocument(SpectacleWindow *window)
 {
@@ -373,12 +358,14 @@ void SpectacleWindow::save()
     auto core = SpectacleCore::instance();
     // A previewed history file is already on disk and unedited; Save would only re-encode it
     // in place. Save As asks for an explicit destination instead. A tab shown in viewer mode
-    // saves to its own file as in the editor.
+    // saves to its own file as in the editor; the save target commits a live transform first.
     if (core->videoMode() || (core->historyVisible() && core->viewerSubjectIsHistory())) {
         return;
     }
-    commitActiveTransform();
-    ExportManager::instance()->exportImage(core->exportTarget(), ExportManager::Save | ExportManager::UserAction, core->outputUrl());
+    const auto target = core->exportTarget(ExportManager::Save);
+    if (!target.image.isNull()) {
+        ExportManager::instance()->exportImage(target, ExportManager::Save | ExportManager::UserAction, target.saveUrl);
+    }
 }
 
 void SpectacleWindow::saveAs()
@@ -393,8 +380,10 @@ void SpectacleWindow::saveAs()
     if (!core->viewerSubjectAvailable()) {
         return;
     }
-    commitActiveTransform();
-    ExportManager::instance()->exportImage(core->exportTarget(), ExportManager::SaveAs | ExportManager::UserAction);
+    const auto target = core->exportTarget(ExportManager::SaveAs);
+    if (!target.image.isNull()) {
+        ExportManager::instance()->exportImage(target, ExportManager::SaveAs | ExportManager::UserAction);
+    }
 }
 
 void SpectacleWindow::copyImage()

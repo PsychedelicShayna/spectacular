@@ -16,12 +16,14 @@
 #include <QUrl>
 #include <functional>
 #include <memory>
+#include <system_error>
 
 class QFile;
 class QIODevice;
 class QLockFile;
 class QPrinter;
 class QTemporaryDir;
+class QTemporaryFile;
 
 class ExportManager : public QObject
 {
@@ -80,6 +82,10 @@ public:
 
     /// Apply capture scaling and strip private image text before sharing pixels.
     static QImage exportedImage(const QImage &image);
+
+    /// Publish a flushed, auto-removing sibling without replacing an existing destination.
+    /// On collision the staged file remains available for another attempt.
+    static std::error_code publishNewFile(QTemporaryFile &staged, const QString &destination);
 
     /**
      * Returns a formatted filename using a template string.
@@ -178,8 +184,8 @@ private:
     QString autoIncrementFilename(const QString &baseName, const QString &extension, FileNameAlreadyUsedCheck isFileNameUsed) const;
     QString imageFileSuffix(const QUrl &url) const;
     bool writeImage(QIODevice *device, const QByteArray &suffix, const QImage &image, QByteArrayView encodedImage = {});
-    bool save(const QUrl &url, const QImage &image, QByteArrayView encodedImage = {});
-    bool localSave(const QUrl &url, const QString &suffix, const QImage &image, QByteArrayView encodedImage);
+    bool save(QUrl &url, const ExportTarget &target, QByteArrayView encodedImage, bool automatic);
+    bool localSave(QUrl &url, const QString &suffix, const ExportTarget &target, QByteArrayView encodedImage, bool automatic);
     bool remoteSave(const QUrl &url, const QString &suffix, const QImage &image, QByteArrayView encodedImage);
 
     struct TemporaryFile {

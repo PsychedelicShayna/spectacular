@@ -58,8 +58,10 @@
 #include <QDBusMessage>
 #include <QDir>
 #include <QDrag>
+#include <QFile>
 #include <QFileInfo>
 #include <QImageReader>
+#include <QQuickImageProvider>
 #include <QKeySequence>
 #include <QMetaObject>
 #include <QMimeData>
@@ -157,6 +159,32 @@ static std::optional<uint32_t> shownDesktopAt(const QPoint &origin, xcb_atom_t &
 }
 #endif
 
+namespace
+{
+// QML requests this synchronously. Decoding happens off-thread; the provider
+// only shares the already published pixels, never a filename or a DPI variant.
+class HistoryPreviewProvider final : public QQuickImageProvider
+{
+public:
+    explicit HistoryPreviewProvider(const QImage &image)
+        : QQuickImageProvider(Image)
+        , m_image(image)
+    {
+    }
+
+    QImage requestImage(const QString &, QSize *size, const QSize &) override
+    {
+        if (size) {
+            *size = m_image.size();
+        }
+        return m_image;
+    }
+
+private:
+    const QImage &m_image;
+};
+}
+
 SpectacleCore::SpectacleCore(QObject *parent)
     : QObject(parent)
 {
@@ -235,7 +263,12 @@ SpectacleCore::SpectacleCore(QObject *parent)
         InlineMessageModel::instance()->push(InlineMessageModel::Error, message);
     });
     // History problems (a file that cannot be trashed, an unwritable index) are inline, never modal.
-    connect(m_historyStore.get(), &HistoryStore::errorMessage, this, [](const QString &message) {
+    connect(m_historyStore.get(), &HistoryStore::errorMessage, this, [this](const QString &message) {
+        if (m_overlayExport) {
+            m_overlayExport->indexError = message;
+            qWarning().noquote() << message;
+            return;
+        }
         InlineMessageModel::instance()->push(InlineMessageModel::Error, message);
     });
     if (!m_historyStore->initializationError().isEmpty()) {
@@ -288,6 +321,16 @@ SpectacleCore::SpectacleCore(QObject *parent)
         Q_EMIT viewerSubjectChanged();
     });
     connect(this, &SpectacleCore::currentSessionChanged, this, &SpectacleCore::viewerSubjectChanged);
+    connect(this, &SpectacleCore::historyVisibleChanged, this, &SpectacleCore::viewerSubjectChanged);
+    connect(this, &SpectacleCore::viewerSubjectChanged, this, &SpectacleCore::updateHistoryPreview);
+    connect(historyModel, &HistoryModel::dataChanged, this, [this](const QModelIndex &first, const QModelIndex &last) {
+        if (const auto record = viewerHistoryRecord(); m_historyVisible && record) {
+            const auto row = history()->rowOf(record->id);
+            if (row >= first.row() && row <= last.row()) {
+                Q_EMIT viewerSubjectChanged();
+            }
+        }
+    });
     connect(historyModel, &HistoryModel::currentIndexChanged, this, [this] {
         if (!m_currentSession && m_previewHistoryId.isEmpty()) {
             Q_EMIT viewerSubjectChanged();
@@ -631,6 +674,7 @@ SpectacleCore::SpectacleCore(QObject *parent)
     // set up the export manager
     auto exportManager = ExportManager::instance();
     auto onImageExported = [this](const ExportManager::Actions &actions, const QUrl &url) {
+        const auto [sessionId, revision] = std::exchange(m_lastExported, {});
         if (m_overlayExport && (!isGuiNull() || m_documents->rowCount() > 0)) {
             // Copy or Save straight from the overlay leaves the open window and tabs exactly as they
             // were, visible or not; open tabs keep the process alive (see acceptCapture).
@@ -640,7 +684,6 @@ SpectacleCore::SpectacleCore(QObject *parent)
             return;
         }
         if (actions & ExportManager::UserAction && Settings::quitAfterSaveCopyExport() && !m_overlayExport) {
-            const auto [sessionId, revision] = std::exchange(m_lastExported, {});
             quitAfterExport(sessionId, revision);
         }
 
@@ -1124,6 +1167,46 @@ bool SpectacleCore::viewerSubjectIsHistory() const
     return viewerHistoryRecord() != nullptr;
 }
 
+bool SpectacleCore::viewerSubjectAvailable() const
+{
+    if (viewerHistoryRecord()) {
+        return !m_historyPreview.isNull();
+    }
+    return m_currentSession != nullptr;
+}
+
+QUrl SpectacleCore::historyPreviewSource() const
+{
+    return m_historyPreview.isNull() ? QUrl() : QUrl(u"image://historypreview/"_s + QString::number(m_historyPreviewRevision));
+}
+
+void SpectacleCore::updateHistoryPreview()
+{
+    const auto record = m_historyVisible ? viewerHistoryRecord() : nullptr;
+    history()->watchPreview(record ? record->id : QString());
+    const auto url = record && record->isAvailable() ? record->url : QUrl();
+    const int revision = record ? history()->index(history()->rowOf(record->id)).data(HistoryModel::RevisionRole).toInt() : -1;
+    if (url == m_historyPreviewUrl && revision == m_historyFileRevision) {
+        return;
+    }
+    m_historyPreviewUrl = url;
+    m_historyFileRevision = revision;
+    m_historyPreview = {};
+    const auto generation = ++m_historyPreviewRevision;
+    m_historyPreviewLoading = url.isLocalFile();
+    if (m_historyPreviewLoading) {
+        QtConcurrent::run([url] {
+            return loadLocalImage(url, nullptr);
+        }).then(this, [this, generation](QImage image) {
+            if (generation == m_historyPreviewRevision) {
+                m_historyPreview = std::move(image);
+                m_historyPreviewLoading = false;
+                Q_EMIT viewerSubjectChanged();
+            }
+        });
+    }
+}
+
 void SpectacleCore::previewHistory(int row)
 {
     const auto record = history()->recordAt(row);
@@ -1167,7 +1250,15 @@ void SpectacleCore::stepViewerSubject(int delta)
 ExportManager::ExportTarget SpectacleCore::historyTarget(const HistoryRecord &record)
 {
     QString error;
-    const auto image = loadLocalImage(record.url, &error);
+    if (!record.isAvailable()) {
+        InlineMessageModel::instance()->push(InlineMessageModel::Error, i18nc("@info", "The selected history image is unavailable."));
+        return {};
+    }
+    const bool preview = m_historyVisible && m_historyPreviewUrl == record.url;
+    if (preview && m_historyPreview.isNull()) {
+        return {};
+    }
+    const auto image = preview ? m_historyPreview : loadLocalImage(record.url, &error);
     if (image.isNull()) {
         InlineMessageModel::instance()->push(InlineMessageModel::Error, error);
         return {};
@@ -1175,14 +1266,33 @@ ExportManager::ExportTarget SpectacleCore::historyTarget(const HistoryRecord &re
     ExportManager::ExportTarget target;
     target.image = image;
     target.timestamp = record.timestamp;
-    target.destinationAllowed = [core = QPointer(this)](const QUrl &url) {
+    target.destinationAllowed = [core = QPointer(this), source = canonicalSaveUrl(record.url)](const QUrl &url) {
+        if (canonicalSaveUrl(url) == source) {
+            InlineMessageModel::instance()->push(InlineMessageModel::Error, i18nc("@info", "Choose a different file to keep the history image unchanged."));
+            return false;
+        }
         return core && core->saveDestinationAllowed(url, nullptr);
     };
     target.saveUrl = record.url;
     return target;
 }
 
-ExportManager::ExportTarget SpectacleCore::sessionTarget(DocumentSession *session)
+static bool needsClosePrompt(const DocumentSession *session)
+{
+    // An image being placed is also an active transform, not yet an undo entry.
+    return session->dirty() || session->document()->transformActive();
+}
+
+static bool commitTransformForSave(DocumentSession *session)
+{
+    if (!session->commitTransformForSave()) {
+        InlineMessageModel::instance()->push(InlineMessageModel::Error, i18nc("@info", "The transform could not be applied. The document was not saved."));
+        return false;
+    }
+    return true;
+}
+
+ExportManager::ExportTarget SpectacleCore::sessionTarget(DocumentSession *session, bool forClose)
 {
     if (!session) {
         return {};
@@ -1193,38 +1303,58 @@ ExportManager::ExportTarget SpectacleCore::sessionTarget(DocumentSession *sessio
     target.timestamp = session->timestamp();
     target.sessionId = sessionId;
     target.revision = session->revision();
-    target.destinationAllowed = [core = QPointer(this), sessionId](const QUrl &url) {
+    target.destinationAllowed = [core = QPointer(this), sessionId, forClose, revision = target.revision](const QUrl &url) {
         if (!core) {
             return false;
         }
         auto session = core->m_documents->sessionById(sessionId);
+        if (session && session->document()->transformActive()) {
+            // A newer preview can start while Save As is waiting for a destination.
+            InlineMessageModel::instance()->push(InlineMessageModel::Error, i18nc("@info", "Finish or cancel the transform before saving this document."));
+            return false;
+        }
+        if (forClose && session && session->revision() != revision) {
+            InlineMessageModel::instance()->push(InlineMessageModel::Error,
+                                                 i18nc("@info", "Nothing was closed because a document changed while it was being saved."));
+            return false;
+        }
         return session && core->saveDestinationAllowed(url, session);
     };
     target.saveUrl = session->saveUrl();
     target.suggestedSaveUrl = session->suggestedSaveUrl();
-    target.dirty = session->dirty();
-    // A dialog that finishes later writes the tab as it is then, or nothing once it is closed.
-    target.refresh = [core = QPointer(this), sessionId] {
-        auto session = core ? core->m_documents->sessionById(sessionId) : nullptr;
-        return session ? core->sessionTarget(session) : ExportManager::ExportTarget{};
-    };
+    target.dirty = needsClosePrompt(session);
+    // Ordinary Save As follows edits until the dialog finishes. A close decision authorizes
+    // only this snapshot, checked again above before any file can be overwritten.
+    if (!forClose) {
+        target.refresh = [core = QPointer(this), sessionId] {
+            auto session = core ? core->m_documents->sessionById(sessionId) : nullptr;
+            return session ? core->sessionTarget(session) : ExportManager::ExportTarget{};
+        };
+    }
     return target;
 }
 
-ExportManager::ExportTarget SpectacleCore::exportTarget()
+ExportManager::ExportTarget SpectacleCore::exportTarget(ExportManager::Actions actions)
 {
-    Q_EMIT pendingEditsFlushRequested();
     if (m_historyVisible) {
         if (const auto record = viewerHistoryRecord()) {
             return historyTarget(*record);
         }
     }
-    return sessionTarget(m_currentSession);
+    Q_EMIT pendingEditsFlushRequested();
+    if (actions.testAnyFlags(ExportManager::AnySave) && m_currentSession && !commitTransformForSave(m_currentSession)) {
+        return {};
+    }
+    auto target = sessionTarget(m_currentSession);
+    if (actions.testFlag(ExportManager::Save) && m_currentSession) {
+        target.saveUrl = m_currentSession->saveDestination();
+    }
+    return target;
 }
 
 bool SpectacleCore::hasExportSubject() const
 {
-    return (m_historyVisible && viewerHistoryRecord()) || m_currentSession || m_pendingDocument;
+    return m_pendingDocument || (m_historyVisible ? viewerSubjectAvailable() : m_currentSession != nullptr);
 }
 
 std::optional<ExportManager::ExportTarget> SpectacleCore::acceptOverlayForExport(ExportManager::Actions actions)
@@ -1298,7 +1428,14 @@ QImage SpectacleCore::loadLocalImage(const QUrl &url, QString *error)
         return {};
     }
 
-    QImageReader reader(canonicalUrl.toLocalFile());
+    QFile file(canonicalUrl.toLocalFile());
+    if (!file.open(QIODevice::ReadOnly)) {
+        if (error) {
+            *error = file.errorString();
+        }
+        return {};
+    }
+    QImageReader reader(&file);
     reader.setAutoTransform(true);
     QImage image = reader.read();
     if (image.isNull() && error) {
@@ -1410,14 +1547,14 @@ bool SpectacleCore::openImage(const QUrl &url)
 
 bool SpectacleCore::openSelectedHistory()
 {
-    const auto record = history()->recordAt(history()->currentIndex());
+    const auto record = m_historyVisible ? viewerHistoryRecord() : history()->recordAt(history()->currentIndex());
     return record && openHistoryRecord(record->id);
 }
 
 DocumentSession *SpectacleCore::openHistoryRecord(const QString &id)
 {
     const auto record = m_historyStore->findById(id);
-    if (!record || !QFileInfo::exists(record->url.toLocalFile())) {
+    if (!record || !record->isAvailable()) {
         InlineMessageModel::instance()->push(InlineMessageModel::Error, i18nc("@info", "The selected history image is unavailable."));
         return nullptr;
     }
@@ -1627,6 +1764,9 @@ void SpectacleCore::acceptCapture(std::unique_ptr<AnnotationDocument> document, 
     const QPointF selectionCenter = metadata.origin + document->canvasRect().center();
     auto session = appendSession(DocumentSession::DocumentOrigin::Capture, std::move(document), {}, {}, {}, i18nc("@title:tab", "Capture"), timestamp, metadata);
     m_acceptedSessionId = session->sessionId();
+    if (!destination.isEmpty()) {
+        session->setRequestedOutput(destination);
+    }
     setHistoryVisible(false);
     showViewerIfGuiMode(false, selectionCenter);
     SpectacleWindow::setTitleForAll(SpectacleWindow::Unsaved);
@@ -1758,7 +1898,7 @@ void SpectacleCore::beginClose(const QList<quint64> &sessionIds, bool quit)
     for (const auto sessionId : sessionIds) {
         if (auto session = m_documents->sessionById(sessionId)) {
             request.sessionIds.append(sessionId);
-            if (session->dirty()) {
+            if (needsClosePrompt(session)) {
                 request.unsavedRevisions.insert(sessionId, session->revision());
             }
         }
@@ -1808,7 +1948,7 @@ void SpectacleCore::beginClose(const QList<quint64> &sessionIds, bool quit)
         if (request.quit) {
             for (int index = 0; index < m_documents->rowCount(); ++index) {
                 const auto session = m_documents->at(index);
-                if (session->dirty() && !request.unsavedRevisions.contains(session->sessionId())) {
+                if (needsClosePrompt(session) && !request.unsavedRevisions.contains(session->sessionId())) {
                     abandonClose(i18nc("@info", "Nothing was closed because a document changed while you were being asked."));
                     return;
                 }
@@ -1840,12 +1980,16 @@ void SpectacleCore::saveNextForClose()
             abandonClose(i18nc("@info", "Nothing was closed because a document changed while it was being saved."));
             return;
         }
-        auto target = sessionTarget(session);
+        if (!commitTransformForSave(session)) {
+            abandonClose();
+            return;
+        }
+        auto target = sessionTarget(session, true);
         // Saves run one after another; each reports back to this request alone.
-        target.completion = [this, sessionId](bool saved, const QUrl &) {
+        target.completion = [this, sessionId, revision = target.revision](bool saved, const QUrl &) {
             QMetaObject::invokeMethod(
                 this,
-                [this, sessionId, saved] {
+                [this, sessionId, revision, saved] {
                     if (!m_closeRequest) {
                         return;
                     }
@@ -1855,7 +1999,7 @@ void SpectacleCore::saveNextForClose()
                         return;
                     }
                     auto session = m_documents->sessionById(sessionId);
-                    if (!session || session->dirty()) {
+                    if (!session || session->revision() != revision || needsClosePrompt(session)) {
                         abandonClose(i18nc("@info", "Nothing was closed because a document changed while it was being saved."));
                         return;
                     }
@@ -1864,8 +2008,9 @@ void SpectacleCore::saveNextForClose()
                 },
                 Qt::QueuedConnection);
         };
-        const auto action = session->saveUrl().isEmpty() ? ExportManager::SaveAs : ExportManager::Save;
-        ExportManager::instance()->exportImage(target, action, session->saveUrl());
+        const auto destination = session->saveDestination();
+        const auto action = destination.isEmpty() ? ExportManager::SaveAs : ExportManager::Save;
+        ExportManager::instance()->exportImage(target, action, destination);
         return;
     }
     finishClose();
@@ -1896,7 +2041,7 @@ void SpectacleCore::finishClose()
         }
         const auto agreed = request->unsavedRevisions.constFind(sessionId);
         const bool discardable = request->discard && agreed != request->unsavedRevisions.cend() && *agreed == session->revision();
-        if (session->dirty() && !discardable) {
+        if (needsClosePrompt(session) && !discardable) {
             abandonClose(i18nc("@info", "Nothing was closed because a document changed while it was being closed."));
             return;
         }
@@ -1907,16 +2052,30 @@ void SpectacleCore::finishClose()
         return;
     }
     for (auto session : std::as_const(sessions)) {
+        if (request->discard && session->document()->transformActive()) {
+            // Detaching the viewport would otherwise commit the discarded preview as a tab switch.
+            session->document()->cancelSelectionTransform();
+        }
         removeSession(session);
     }
     if (!request->quit) {
         return;
     }
-    // Every tab is saved or discarded: let the window close, and with it the application.
-    m_quitApproved = true;
-    m_worksetLocker.reset();
+    // The original close event is still being handled. A capture queued ahead of the retry
+    // can open a new tab in this same window; the previous approval never covers it.
     if (auto viewer = ViewerWindow::instance()) {
-        QMetaObject::invokeMethod(viewer, &QWindow::close, Qt::QueuedConnection);
+        QMetaObject::invokeMethod(
+            viewer,
+            [this, viewer] {
+                if (viewer == ViewerWindow::instance() && m_documents->rowCount() == 0 && !m_closeRequest) {
+                    m_quitApproved = true;
+                    m_worksetLocker.reset();
+                    viewer->close();
+                }
+            },
+            Qt::QueuedConnection);
+    } else {
+        m_worksetLocker.reset();
     }
 }
 
@@ -1941,16 +2100,6 @@ void SpectacleCore::setScreenCaptureUrl(const QString &filePath)
     } else {
         setScreenCaptureUrl(QUrl::fromUserInput(filePath));
     }
-}
-
-QUrl SpectacleCore::outputUrl() const
-{
-    if (m_historyVisible) {
-        if (const auto record = viewerHistoryRecord()) {
-            return record->url;
-        }
-    }
-    return m_currentSession ? m_currentSession->saveUrl() : QUrl();
 }
 
 int SpectacleCore::captureTimeRemaining() const
@@ -2423,13 +2572,17 @@ void SpectacleCore::requestAllDone()
 
 void SpectacleCore::quitAfterExport(quint64 exportedSession, quint64 exportedRevision)
 {
-    Q_EMIT pendingEditsFlushRequested();
+    // A completed export cannot answer a close prompt, interrupt a capture or settle a
+    // different tab's pending property edit. Explicit tab exports already flushed their edits.
+    if (m_closeRequest || m_pendingDocument || m_viewerEditPending) {
+        return;
+    }
     for (int index = 0; index < m_documents->rowCount(); ++index) {
         const auto session = m_documents->at(index);
         // Only the exported tab, exactly as it was exported, may be closed unsaved.
         const bool exported = exportedSession && session->sessionId() == exportedSession && session->revision() == exportedRevision;
-        if (session->dirty() && !exported) {
-            // Quitting would throw away another tab's unsaved work.
+        if (session->document()->transformActive() || (session->dirty() && !exported)) {
+            // A live preview was not part of the exported pixels, even at the same revision.
             return;
         }
     }
@@ -2530,7 +2683,9 @@ void SpectacleCore::doNotify(ScreenCapture type, const ExportManager::Actions &a
     using Action = ExportManager::Action;
     if (type == ScreenCapture::Screenshot) {
         if (actions & Action::AnySave && !saveFileName.isEmpty()) {
-            if (actions & Action::CopyPath) {
+            if (m_overlayExport && !m_overlayExport->indexError.isEmpty()) {
+                notification->setText(i18nc("@info", "Saved %1, but could not add it to history: %2", saveUrl.toDisplayString(), m_overlayExport->indexError));
+            } else if (actions & Action::CopyPath) {
                 notification->setText(i18nc("%1 is the filename, %2 the path to the save location",
                                             "A screenshot was saved as '%1' to '%2' and the file path of the screenshot has been saved to your clipboard.",
                                             saveFileName,
@@ -2698,6 +2853,7 @@ QQmlEngine *SpectacleCore::getQmlEngine()
         m_engine = std::make_unique<QQmlEngine>(this);
         m_engine->rootContext()->setContextObject(new KLocalizedQmlContext(m_engine.get()));
         m_engine->addImageProvider(u"historythumbnail"_s, new HistoryThumbnailProvider(m_historyStore.get()));
+        m_engine->addImageProvider(u"historypreview"_s, new HistoryPreviewProvider(m_historyPreview));
     }
     return m_engine.get();
 }
