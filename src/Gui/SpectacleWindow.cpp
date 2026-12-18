@@ -363,9 +363,10 @@ bool SpectacleWindow::hasCompletedVideo()
 void SpectacleWindow::save()
 {
     auto core = SpectacleCore::instance();
-    // History supplies its own image, but outputUrl() belongs to the active tab.
-    // Never pair those on Ctrl+S. Save As asks for an explicit destination instead.
-    if (core->historyVisible() || core->videoMode()) {
+    // A previewed history file is already on disk and unedited; Save would only re-encode it
+    // in place. Save As asks for an explicit destination instead. A tab shown in viewer mode
+    // saves to its own file as in the editor.
+    if (core->videoMode() || (core->historyVisible() && core->viewerSubjectIsHistory())) {
         return;
     }
     commitActiveTransform();

@@ -13,8 +13,7 @@ Kirigami.Action {
         && SpectacleCore.videoPlatform.recordingState !== VideoPlatform.RecordingState.Rendering
 
     enabled: SpectacleCore.videoMode ? recordingDone
-        : !SpectacleCore.historyVisible || SpectacleCore.history.currentAvailable
-            || (SpectacleCore.history.currentIndex < 0 && SpectacleCore.currentSession !== null)
+        : SpectacleCore.viewerSubjectIsHistory || SpectacleCore.currentSession !== null
     icon.name: "document-save-as"
     text: i18nc("@action", "Save As…")
     onTriggered: contextWindow.saveAs()

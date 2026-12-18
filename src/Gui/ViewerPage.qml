@@ -1294,20 +1294,14 @@ EmptyPage {
                 Layout.preferredWidth: Math.max(Layout.minimumWidth, Math.min(maximumContentWidth, headerRow.width - headerRow.fixedWidth))
 
                 actions: [
-                    CopyImageAction {
-                        enabled: root.subjectAvailable
-                    },
+                    CopyImageAction {},
                     Kirigami.Action {
                         text: i18nc("@action:button", "Open")
                         icon.name: "document-open"
                         onTriggered: openDialog.open()
                     },
-                    SaveAction {
-                        enabled: root.subjectAvailable
-                    },
-                    SaveAsAction {
-                        enabled: SpectacleCore.videoMode ? recordingDone : root.subjectAvailable
-                    },
+                    SaveAction {},
+                    SaveAsAction {},
                     Kirigami.Action {
                         // FIXME: make export menu actually work with videos
                         enabled: root.subjectAvailable
@@ -1323,6 +1317,7 @@ EmptyPage {
                         onTriggered: (source) => HooksMenu.popup(source && source.mapToGlobal ? source : actionBar)
                     },
                     OcrAction {
+                        // The action's own conditions, plus an image to read.
                         enabled: root.subjectAvailable && SpectacleCore.ocrAvailable && SpectacleCore.ocrStatus !== 1
                     }
                 ]

@@ -8,7 +8,9 @@ import io.github.psychedelicshayna.spectacular
 Kirigami.Action {
     // We don't use this in video mode because the video is already
     // automatically saved and you can't edit the video.
-    enabled: !SpectacleCore.videoMode && !SpectacleCore.historyVisible
+    // A previewed history file is already on disk and unedited; only Save As applies.
+    enabled: !SpectacleCore.videoMode && SpectacleCore.currentSession !== null
+        && !(SpectacleCore.historyVisible && SpectacleCore.viewerSubjectIsHistory)
     icon.name: "document-save"
     text: i18nc("@action", "Save")
     onTriggered: contextWindow.save()
