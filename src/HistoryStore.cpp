@@ -398,6 +398,14 @@ void HistoryModel::moveToTrash(int row)
     }
 }
 
+void HistoryModel::copyAndEject(int row)
+{
+    if (const auto record = recordAt(row)) {
+        const QString id = record->id;
+        Q_EMIT copyAndEjectRequested(id);
+    }
+}
+
 HistoryStore::HistoryStore(const QString &dataRoot, QObject *parent)
     : QObject(parent)
 {

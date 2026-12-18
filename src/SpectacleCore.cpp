@@ -385,6 +385,7 @@ SpectacleCore::SpectacleCore(QObject *parent)
             }
         }
     });
+    connect(historyModel, &HistoryModel::copyAndEjectRequested, this, &SpectacleCore::copyAndEjectHistory);
     connect(historyModel, &HistoryModel::copyPathRequested, this, [this](const QString &id) {
         const auto record = m_historyStore->findById(id);
         if (!record || !QFileInfo(record->url.toLocalFile()).isFile()) {
@@ -1421,6 +1422,60 @@ static bool needsClosePrompt(const DocumentSession *session)
 {
     // An image being placed is also an active transform, not yet an undo entry.
     return session->dirty() || session->document()->transformActive();
+}
+
+void SpectacleCore::copyAndEject()
+{
+    const HistoryRecord *record = m_historyVisible ? viewerHistoryRecord() : nullptr;
+    if (!record && m_currentSession) {
+        record = m_historyStore->findById(m_currentSession->historyId());
+    }
+    // The key acts on whatever is in front, which may be a file opened from anywhere. Only a
+    // capture is trashed this way; the history menu ejects any entry it lists, like Move to Trash.
+    if (!record || record->origin != HistoryRecord::Origin::Capture) {
+        InlineMessageModel::instance()->push(InlineMessageModel::Error, i18nc("@info", "Only a saved capture can be copied and ejected."));
+        return;
+    }
+    copyAndEjectHistory(QString(record->id));
+}
+
+void SpectacleCore::copyAndEjectHistory(const QString &id)
+{
+    Q_EMIT pendingEditsFlushRequested();
+    QList<quint64> openTabs;
+    for (int index = 0; index < m_documents->rowCount(); ++index) {
+        const auto session = m_documents->at(index);
+        if (session->historyId() != id) {
+            continue;
+        }
+        // The clipboard would get the saved file, and the edits would lose their file.
+        if (needsClosePrompt(session)) {
+            InlineMessageModel::instance()->push(
+                InlineMessageModel::Error,
+                i18nc("@info %1 is a document title", "%1 has unsaved changes. Save or close it before Copy & Eject.", session->title()));
+            return;
+        }
+        openTabs.append(session->sessionId());
+    }
+    const auto record = m_historyStore->findById(id);
+    if (!record) {
+        return;
+    }
+    // historyTarget() reports a file it cannot read; nothing is trashed without a copy.
+    const auto target = historyTarget(*record);
+    if (target.image.isNull()) {
+        return;
+    }
+    ExportManager::instance()->exportImage(target, ExportManager::CopyImage | ExportManager::UserAction);
+    // The store reports a file it could not trash and keeps the entry.
+    if (!m_historyStore->moveToTrash(id)) {
+        return;
+    }
+    for (const auto sessionId : std::as_const(openTabs)) {
+        if (const auto session = m_documents->sessionById(sessionId)) {
+            removeSession(session);
+        }
+    }
 }
 
 static bool commitTransformForSave(DocumentSession *session)

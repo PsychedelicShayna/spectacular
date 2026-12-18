@@ -95,6 +95,9 @@ public:
     Q_INVOKABLE void previewHistory(int row);
     Q_INVOKABLE void previewActiveTab();
     Q_INVOKABLE void stepViewerSubject(int delta);
+    /// Copies the viewer subject's saved capture, moves its file to the trash and closes its tabs.
+    /// A subject with unsaved changes, or one that is not a saved capture, is refused inline.
+    Q_INVOKABLE void copyAndEject();
     /// What Copy, Save, Export, Hooks and OCR act on: the viewer subject in viewer mode, else the active tab.
     /// Explicit saves accept the subject's live transform before taking the snapshot.
     ExportManager::ExportTarget exportTarget(ExportManager::Actions actions = {});
@@ -244,6 +247,7 @@ private:
     void updateHistoryPreview();
     ExportManager::ExportTarget historyTarget(const HistoryRecord &record);
     ExportManager::ExportTarget sessionTarget(DocumentSession *session, bool forClose = false);
+    void copyAndEjectHistory(const QString &id);
     void updateSessionHistoryAfterSave(DocumentSession *session, const QUrl &url);
     void removeSession(DocumentSession *session);
     void beginClose(const QList<quint64> &sessionIds, bool quit);
