@@ -177,12 +177,6 @@ void ViewerWindow::startDrag()
     if (video && !hasCompletedVideo()) {
         return;
     }
-    // In viewer mode the export target is the selected history item, while the canvas
-    // still shows the active tab. Dragging that canvas must not hand over a different
-    // image, so it is refused until the viewer previews its own subject.
-    if (!video && core->historyVisible()) {
-        return;
-    }
     const auto target = video ? ExportManager::ExportTarget{} : core->exportTarget();
     const auto &image = target.image;
     const bool hasCleanLocalFile = !target.dirty && target.saveUrl.isLocalFile();

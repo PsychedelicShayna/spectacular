@@ -10,17 +10,33 @@ import io.github.psychedelicshayna.spectacular
 ListView {
     id: root
     model: InlineMessageModel
-    interactive: false
+    // DialogPage also uses this list and sizes its window from the implicit height.
+    property real maximumHeight: Kirigami.Units.gridUnit * 10
+    interactive: contentHeight > height
+    boundsBehavior: Flickable.StopAtBounds
+    clip: true
     // Not `height > 0`: a message's implicit height is 0 while its list is hidden, so the
     // list would never grow tall enough to become visible.
     visible: count > 0
     height: implicitHeight
-    implicitHeight: contentHeight
+    implicitHeight: Math.min(maximumHeight, Math.max(0, contentHeight))
     contentWidth: width
-    Behavior on height {
-        NumberAnimation {
-            duration: Kirigami.Units.longDuration
-            easing.type: Easing.OutCubic
+    QQC.ScrollBar.vertical: QQC.ScrollBar {
+        id: messageScrollBar
+        interactive: true
+        palette.mid: Kirigami.Theme.disabledTextColor
+        policy: root.interactive ? QQC.ScrollBar.AlwaysOn : QQC.ScrollBar.AlwaysOff
+    }
+
+    // New feedback goes at the end of the model. Reveal its first line, not the
+    // bottom of potentially many pages of stderr.
+    Connections {
+        target: InlineMessageModel
+        function onRowsInserted() {
+            Qt.callLater(() => {
+                if (root.count > 0)
+                    root.positionViewAtIndex(root.count - 1, ListView.Beginning);
+            });
         }
     }
     add: Transition {
@@ -72,24 +88,53 @@ ListView {
             easing.type: Easing.OutCubic
         }
     }
-    delegate: Kirigami.InlineMessage {
+    delegate: QQC.Control {
         id: delegate
         required property int index
         required property var model
         z: -index // stack newer items under older items so there's no ugly visual overlap
-        type: {
-            const type = model.type
-            if (type === InlineMessageModel.Error) {
-                return Kirigami.MessageType.Error
-            } else if (type === InlineMessageModel.Warning) {
-                return Kirigami.MessageType.Warning
-            }
-            return Kirigami.MessageType.Information
-        }
-        text: model.text
-        visible: true
-        position: Kirigami.InlineMessage.Position.Header
+        readonly property bool error: model.type === InlineMessageModel.Error
+        readonly property bool warning: model.type === InlineMessageModel.Warning
+        Accessible.role: Accessible.AlertMessage
+        Accessible.name: model.text
         width: root.width
+        padding: Kirigami.Units.smallSpacing
+        leftPadding: statusIcon.width + padding * 2
+        implicitHeight: Math.max(body.implicitHeight, closeButton.implicitHeight, statusIcon.height) + topPadding + bottomPadding
+        rightPadding: closeButton.implicitWidth + Kirigami.Units.smallSpacing * 2
+            + (root.interactive ? messageScrollBar.implicitWidth : 0)
+        background: Rectangle {
+            color: Kirigami.Theme.backgroundColor
+            Rectangle {
+                anchors.fill: parent
+                color: delegate.error ? Kirigami.Theme.negativeTextColor
+                    : delegate.warning ? Kirigami.Theme.neutralTextColor : Kirigami.Theme.activeTextColor
+                opacity: 0.2
+            }
+        }
+        Kirigami.Icon {
+            id: statusIcon
+            parent: delegate
+            anchors.left: parent.left
+            anchors.leftMargin: delegate.padding
+            y: closeButton.y + (closeButton.height - height) / 2
+            width: Kirigami.Units.iconSizes.smallMedium
+            height: width
+            source: delegate.error ? "dialog-error" : delegate.warning ? "dialog-warning" : "dialog-information"
+        }
+        // Kirigami.InlineMessage puts actions below multiline text and only wraps
+        // between words. Long paths and stderr need wrapping and a pinned close button.
+        QQC.ToolButton {
+            id: closeButton
+            parent: delegate
+            anchors.right: parent.right
+            anchors.rightMargin: delegate.rightPadding - implicitWidth - Kirigami.Units.smallSpacing
+            y: Math.max(0, Math.min(parent.height - height, root.contentY - delegate.y + Kirigami.Units.smallSpacing))
+            display: QQC.AbstractButton.IconOnly
+            icon.name: "dialog-close"
+            text: i18nc("@action:button close inline notification", "Close")
+            onClicked: delegate.close()
+        }
         // Declared rather than created on demand: this binding re-runs while a replaced
         // window's delegates are being torn down, where creating objects is not possible.
         readonly property var messageData: model.data
@@ -102,34 +147,34 @@ ListView {
             if (index >= 0)
                 InlineMessageModel.pop(index)
         }
-        actions: [
-            Kirigami.Action {
-                visible: delegate.isFileUrl
-                icon.name: "document-open-folder"
-                text: i18nc("@action:button", "Open Containing Folder")
-                onTriggered: InlineMessageModel.openContainingFolder(delegate.messageData)
-            },
-            Kirigami.Action {
-                visible: delegate.dataString !== ""
-                displayHint: Kirigami.DisplayHint.IconOnly
-                icon.name: "edit-copy"
-                text: i18nc("@action:button", "Copy to Clipboard")
-                onTriggered: InlineMessageModel.copyToClipboard(delegate.messageData)
-            },
-            // Not using showCloseButton because it toggles visible on this item.
-            // This makes it not work as well with animations from the list view.
-            Kirigami.Action {
-                id: closeAction
-                icon.name: "dialog-close"
-                text: i18nc("@action:button close inline notification", "Close")
-                onTriggered: delegate.close()
-                displayComponent: QQC.ToolButton {
-                    display: QQC.AbstractButton.IconOnly
-                    action: closeAction
-                }
+        contentItem: Column {
+            id: body
+            spacing: Kirigami.Units.smallSpacing
+            Kirigami.SelectableLabel {
+                width: parent.width
+                text: delegate.model.text
+                wrapMode: Text.Wrap
+                onLinkActivated: link => Qt.openUrlExternally(link)
             }
-        ]
-        onLinkActivated: (link) => Qt.openUrlExternally(link)
+            Kirigami.ActionToolBar {
+                width: parent.width
+                visible: delegate.dataString !== ""
+                actions: [
+                    Kirigami.Action {
+                        visible: delegate.isFileUrl
+                        icon.name: "document-open-folder"
+                        text: i18nc("@action:button", "Open Containing Folder")
+                        onTriggered: InlineMessageModel.openContainingFolder(delegate.messageData)
+                    },
+                    Kirigami.Action {
+                        displayHint: Kirigami.DisplayHint.IconOnly
+                        icon.name: "edit-copy"
+                        text: i18nc("@action:button", "Copy to Clipboard")
+                        onTriggered: InlineMessageModel.copyToClipboard(delegate.messageData)
+                    }
+                ]
+            }
+        }
         Timer {
             running: switch (delegate.model.type) {
             case InlineMessageModel.Copied:

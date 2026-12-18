@@ -105,7 +105,6 @@ public Q_SLOTS:
     void showPrintDialog();
     void showPreferencesDialog();
     void showShortcutsSettings();
-    void showHelp();
     void showAboutDialog();
     void showFontDialog();
     void showColorDialog(int option);

@@ -248,7 +248,7 @@ EmptyPage {
 
             target: null
             acceptedButtons: Qt.LeftButton
-            acceptedModifiers: SpectacleCore.annotationDocument?.tool.type === AnnotationTool.NoTool ? Qt.NoModifier : Qt.ShiftModifier
+            acceptedModifiers: !root.editable || SpectacleCore.annotationDocument?.tool.type === AnnotationTool.NoTool ? Qt.NoModifier : Qt.ShiftModifier
             onActiveChanged: {
                 if (active)
                     contextWindow.startDrag();
@@ -258,7 +258,7 @@ EmptyPage {
 
         DragHandler {
             target: null
-            enabled: SpectacleCore.annotationDocument !== null && SpectacleCore.annotationDocument.tool.type !== AnnotationTool.NoTool
+            enabled: root.editable && SpectacleCore.annotationDocument !== null && SpectacleCore.annotationDocument.tool.type !== AnnotationTool.NoTool
             acceptedButtons: Qt.LeftButton
             acceptedModifiers: Qt.ControlModifier | Qt.ShiftModifier
             onActiveChanged: {

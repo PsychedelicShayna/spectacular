@@ -11,6 +11,7 @@ import org.kollage
 ButtonGrid {
     id: root
     property bool showUndoRedo: true
+    property int buttonFocusPolicy: Qt.StrongFocus
     property bool showNoneButton: false
     property alias checkedButton: toolGroup.checkedButton
     property bool isFullscreenCapture: false
@@ -23,7 +24,7 @@ ButtonGrid {
         active: root.showUndoRedo
         sourceComponent: UndoRedoGroup {
             animationsEnabled: root.animationsEnabled
-            focusPolicy: root.focusPolicy
+            buttonFocusPolicy: root.buttonFocusPolicy
             flow: root.flow
             spacing: root.spacing
         }
@@ -73,7 +74,7 @@ ButtonGrid {
     component ToolButton: QQC.ToolButton {
         id: button
         property string extraHelp: ""
-        focusPolicy: root.focusPolicy
+        focusPolicy: root.buttonFocusPolicy
         display: root.displayMode
         checkable: true
         containmentMask: Item {

@@ -5,6 +5,15 @@ can also be used in non-KDE X11 desktop environments.
 
 ![Screenshot of Spectacle](https://cdn.kde.org/screenshots/spectacle/spectacle.png)
 
+## Working in a narrow window
+
+Use the overflow menu for actions that no longer fit on the toolbar. Drag the
+grips beside history and between the editor panels to resize them. Scroll long
+messages to read the details without losing the canvas.
+
+History is read-only. Use **Save As** to write a copy, or open an image in
+the editor to change it.
+
 ## Get help
 You can get help in :
 * Forum: https://discuss.kde.org/tag/spectacle
