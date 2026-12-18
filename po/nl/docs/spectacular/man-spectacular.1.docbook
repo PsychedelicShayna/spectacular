@@ -28,7 +28,7 @@
 <refmeta>
 <refentrytitle
 ><command
->spectacle</command
+>spectacular</command
 ></refentrytitle>
 <manvolnum
 >1</manvolnum>
@@ -36,7 +36,7 @@
 
 <refnamediv>
 <refname
->spectacle</refname>
+>spectacular</refname>
 <refpurpose
 >hulpmiddel voor het maken van een schermafdruk</refpurpose>
 </refnamediv>
@@ -44,7 +44,7 @@
 <refsynopsisdiv id='synopsis'>
 <cmdsynopsis
 ><command
->spectacle</command
+>spectacular</command
 > <arg choice="opt"
 ><replaceable
 >Opties voor Spectacle</replaceable
@@ -58,7 +58,7 @@
 >Beschrijving</title>
 <para
 ><command
->spectacle</command
+>spectacular</command
 > is een eenvoudige toepassing voor het opnemen van schermafbeeldingen van het bureaublad. Het kan afbeeldingen van het gehele bureaublad, een enkele monitor, het nu actieve venster, het venster nu onder de muis of een rechthoekig gebied van het scherm. De afbeelding kan dan geannoteerd, afgedrukt worden, naar een andere toepassing voor bewerking worden verzonden of snel worden opgeslagen zoals deze nu is.</para>
 
 </refsect1>

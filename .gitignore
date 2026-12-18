@@ -33,3 +33,4 @@ src/build/
 src/pkg/
 pkg/
 dist/
+/result

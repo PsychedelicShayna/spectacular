@@ -28,7 +28,7 @@
 <refmeta>
 <refentrytitle
 ><command
->spectacle</command
+>spectacular</command
 ></refentrytitle>
 <manvolnum
 >1</manvolnum>
@@ -36,7 +36,7 @@
 
 <refnamediv>
 <refname
->spectacle</refname>
+>spectacular</refname>
 <refpurpose
 >Програма для створення знімків вікон</refpurpose>
 </refnamediv>
@@ -44,7 +44,7 @@
 <refsynopsisdiv id='synopsis'>
 <cmdsynopsis
 ><command
->spectacle</command
+>spectacular</command
 > <arg choice="opt"
 ><replaceable
 >параметри Spectacle</replaceable
@@ -58,7 +58,7 @@
 >Опис</title>
 <para
 ><command
->spectacle</command
+>spectacular</command
 > — проста програма для створення знімків екрана. Вона здатна захоплювати знімки усієї стільниці, окремого монітора, поточного активного вікна, вікна, у якому перебуватиме вказівник миші, чи прямокутної ділянки вікна. Створені зображення можна анотувати, друкувати, надсилати до інших програм для обробки або швидко зберігати без обробки.</para>
 
 </refsect1>

@@ -28,7 +28,7 @@
 <refmeta>
 <refentrytitle
 ><command
->spectacle</command
+>spectacular</command
 ></refentrytitle>
 <manvolnum
 >1</manvolnum>
@@ -36,7 +36,7 @@
 
 <refnamediv>
 <refname
->spectacle</refname>
+>spectacular</refname>
 <refpurpose
 >Accessorio per catturare schermate</refpurpose>
 </refnamediv>
@@ -44,7 +44,7 @@
 <refsynopsisdiv id='synopsis'>
 <cmdsynopsis
 ><command
->spectacle</command
+>spectacular</command
 > <arg choice="opt"
 ><replaceable
 >Opzioni di Spectacle</replaceable
@@ -58,7 +58,7 @@
 >Descrizione</title>
 <para
 ><command
->spectacle</command
+>spectacular</command
 > è una semplice applicazione per catturare schermate del desktop. Può acquisire immagini dell'intero desktop, di un singolo monitor, della finestra attiva, della finestra sotto il puntatore del mouse, o di una regione rettangolare dello schermo. Le immagini possono essere annotate, stampate, inviate ad altre applicazioni per essere manipolate, o salvate rapidamente così come sono.</para>
 
 </refsect1>

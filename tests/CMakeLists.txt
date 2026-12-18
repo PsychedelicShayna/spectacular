@@ -101,3 +101,33 @@ if (Python3_Interpreter_FOUND)
     add_test(NAME capture_return_test COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/CaptureReturnTest.py $<TARGET_FILE:spectacular>)
     set_tests_properties(capture_return_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
 endif()
+
+# Starts the built spectacular on an image under the offscreen platform and fails on any QML
+# warning or error, a crash, or a missing editor. The generic plugin from the same source is
+# loaded into the binary to tell when the editor shows the image and to close the window.
+if(BUILD_TESTING)
+    find_program(DBUS_RUN_SESSION dbus-run-session)
+    if(NOT DBUS_RUN_SESSION)
+        message(FATAL_ERROR "dbus-run-session (from dbus) is needed for the startup test")
+    endif()
+    # Multi-config generators build one plugin per configuration; Qt looks for it in
+    # <plugin path>/generic, so the configuration goes in the plugin path, not below generic.
+    set(STARTUP_SMOKE_PLUGIN_DIR ${CMAKE_CURRENT_BINARY_DIR}/startup-smoke-plugins/$<CONFIG>)
+    file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/StartupSmokePlugin.json "{ \"Keys\": [ \"startupsmoke\" ] }\n")
+
+    add_library(startup_smoke_plugin MODULE StartupSmokeTest.cpp)
+    target_compile_definitions(startup_smoke_plugin PRIVATE STARTUP_SMOKE_PLUGIN)
+    target_include_directories(startup_smoke_plugin PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+    target_link_libraries(startup_smoke_plugin PRIVATE Qt::Gui Qt::Qml Qt::Quick)
+    set_target_properties(startup_smoke_plugin PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${STARTUP_SMOKE_PLUGIN_DIR}/generic)
+
+    # The test starts the private session bus itself, inside its isolated environment.
+    add_executable(startup_smoke_test StartupSmokeTest.cpp)
+    target_compile_definitions(startup_smoke_test PRIVATE
+        SPECTACULAR_BINARY="$<TARGET_FILE:spectacular>"
+        DBUS_RUN_SESSION="${DBUS_RUN_SESSION}"
+        STARTUP_SMOKE_PLUGIN_DIR="${STARTUP_SMOKE_PLUGIN_DIR}")
+    target_link_libraries(startup_smoke_test PRIVATE Qt::Test Qt::Gui)
+    add_dependencies(startup_smoke_test spectacular startup_smoke_plugin)
+    add_test(NAME startup_smoke_test COMMAND startup_smoke_test)
+endif()
