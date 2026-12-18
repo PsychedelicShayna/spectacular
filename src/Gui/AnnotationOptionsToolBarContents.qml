@@ -15,6 +15,7 @@ Row {
 
     readonly property AnnotationDocument document: options ? options.document : null
     property int displayMode: QQC.AbstractButton.TextBesideIcon
+    property int buttonFocusPolicy: Qt.StrongFocus
     readonly property bool mirrored: effectiveLayoutDirection === Qt.RightToLeft
 
     clip: childrenRect.width > width || childrenRect.height > height
@@ -25,7 +26,7 @@ Row {
     required property AnnotationOptions options
 
     component ToolButton: TtToolButton {
-        focusPolicy: root.focusPolicy
+        focusPolicy: root.buttonFocusPolicy
         display: root.displayMode
     }
 
@@ -264,7 +265,7 @@ Row {
 
         QQC.ComboBox {
             anchors.verticalCenter: parent.verticalCenter
-            focusPolicy: root.focusPolicy
+            focusPolicy: root.buttonFocusPolicy
             model: options.hasFont ? Qt.fontFamilies() : []
             currentIndex: model.length > 0 ? model.indexOf(options.font.family) : -1
             displayText: options.font.family

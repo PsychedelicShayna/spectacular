@@ -29,6 +29,13 @@ QQC.Pane {
         document: root.document
     }
 
+    // A delayed property commit keeps "quit after save or copy" from closing this tab unsaved.
+    Binding {
+        target: SpectacleCore
+        property: "viewerEditPending"
+        value: options.commitTimer.item !== null
+    }
+
     onDocumentChanged: {
         if (toolPropertiesScrollView.contentItem)
             toolPropertiesScrollView.contentItem.contentY = 0;

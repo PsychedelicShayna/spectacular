@@ -117,8 +117,18 @@ QQC.Pane {
     Connections {
         target: SpectacleCore.history
 
+        // The menu acts on a row number, which a reset or a removal may give to another file.
+        function onModelReset() {
+            entryMenu.close();
+        }
         function onCountChanged() {
             entryMenu.close();
+        }
+        // Stepping in the viewer, or a click in the editor, keeps the selected thumbnail in view.
+        function onCurrentIndexChanged() {
+            const row = SpectacleCore.history.currentIndex;
+            if (row >= 0 && row < historyGrid.count)
+                historyGrid.positionViewAtIndex(row, GridView.Contain);
         }
     }
 
@@ -158,6 +168,7 @@ QQC.Pane {
 
                 required property int index
                 required property string historyId
+                required property int historyRevision
                 required property url historyUrl
                 required property string historyOrigin
                 required property date historyTimestamp
@@ -226,14 +237,10 @@ QQC.Pane {
                         Image {
                             Layout.fillWidth: true
                             Layout.fillHeight: true
-                            // The URL and time are part of the key: an entry whose file
+                            // The entry's revision is part of the key: an entry whose file
                             // was replaced must not show the old thumbnail.
                             source: delegateRoot.historyAvailable
-                                ? "image://historythumbnail/" + delegateRoot.historyId + "/"
-                                  + encodeURIComponent(delegateRoot.historyUrl.toString()) + "/"
-                                  + delegateRoot.historyTimestamp.getTime()
-                                : ""
-                            cache: false
+                                ? "image://historythumbnail/" + delegateRoot.historyId + "/" + delegateRoot.historyRevision : ""
                             sourceSize: Qt.size(Math.round(width * Screen.devicePixelRatio),
                                                 Math.round(height * Screen.devicePixelRatio))
                             fillMode: Image.PreserveAspectFit

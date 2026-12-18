@@ -9,59 +9,63 @@
 #include "spectacle_debug.h"
 
 #include <QApplication>
-#include <QBuffer>
-#include <QClipboard>
-#include <QDir>
-#include <QFile>
 #include <QLocale>
-#include <QMutexLocker>
-#include <QStandardPaths>
-#include <QStringList>
-#include <QThread>
+#include <QPointer>
+#include <QRegularExpression>
+#include <QScopedValueRollback>
 
 #include <KLocalizedString>
 
+#include <tesseract/baseapi.h>
+#include <tesseract/ocrclass.h>
+#include <tesseract/resultiterator.h>
+
 #include <algorithm>
-#include <memory>
+#include <optional>
+#include <utility>
+#include <vector>
 
 using namespace Qt::StringLiterals;
+
+struct OcrEngine {
+    explicit OcrEngine(QStringList codes)
+        : languages(std::move(codes))
+    {
+    }
+
+    const QStringList languages;
+    tesseract::TessBaseAPI api;
+};
+
+namespace
+{
+std::optional<QString> processImage(const QImage &image, tesseract::TessBaseAPI &api, const std::atomic<quint64> &liveEpoch, quint64 epoch);
+}
 
 OcrManager *OcrManager::s_instance = nullptr;
 
 OcrManager::OcrManager(QObject *parent)
     : QObject(parent)
-    , m_tesseract(nullptr)
-    , m_worker(nullptr)
-    , m_workerThread(std::make_unique<QThread>())
+    , m_worker(new QObject)
     , m_timeoutTimer(new QTimer(this))
-    , m_status(OcrStatus::Ready)
-    , m_currentLanguageCode() // Current language code ("eng+spa")
-    , m_configuredLanguages() // Languages from Settings (persistent)
-    , m_activeLanguages()
-    , m_shouldRestoreToConfigured(false) // Flag to restore after temp language use
-    , m_initialized(false)
 {
     m_timeoutTimer->setSingleShot(true);
     m_timeoutTimer->setInterval(30000);
 
     connect(m_timeoutTimer, &QTimer::timeout, this, [this]() {
         qCWarning(SPECTACLE_LOG) << "OCR recognition timed out";
-        setStatus(OcrStatus::Error);
+        // Stop the worker too, or the next request would wait behind this one.
+        m_liveEpoch = 0;
+        finishRecognition(m_pendingEpoch, {}, false);
     });
 
-    m_worker = new OcrWorker();
-    m_worker->moveToThread(m_workerThread.get());
-    connect(m_worker, &OcrWorker::imageProcessed, this, &OcrManager::handleRecognitionComplete);
-    m_workerThread->start();
+    m_worker->moveToThread(&m_workerThread);
+    connect(&m_workerThread, &QThread::finished, m_worker, &QObject::deleteLater);
+    m_workerThread.start();
 
     connect(Settings::self(), &Settings::ocrLanguagesChanged, this, [this]() {
-        if (m_configSyncSuspended) {
-            return;
-        }
-        const QStringList newLanguages = Settings::ocrLanguages();
-        const QString combinedLanguages = newLanguages.join(u"+"_s);
-        if (combinedLanguages != m_currentLanguageCode) {
-            setLanguagesByCode(newLanguages);
+        if (!m_configSyncSuspended) {
+            applyConfiguredLanguages(Settings::ocrLanguages(), false);
         }
     });
 
@@ -70,23 +74,10 @@ OcrManager::OcrManager(QObject *parent)
 
 OcrManager::~OcrManager()
 {
-    if (m_workerThread && m_workerThread->isRunning()) {
-        m_workerThread->quit();
-        if (!m_workerThread->wait(3000)) {
-            qCWarning(SPECTACLE_LOG) << "Worker thread did not stop in time, terminating";
-            m_workerThread->terminate();
-            m_workerThread->wait();
-        }
-    }
-    if (m_worker) {
-        delete m_worker;
-        m_worker = nullptr;
-    }
-    if (m_tesseract) {
-        m_tesseract->End();
-        delete m_tesseract;
-        m_tesseract = nullptr;
-    }
+    m_timeoutTimer->stop();
+    m_workerThread.requestInterruption();
+    m_workerThread.quit();
+    m_workerThread.wait();
 }
 
 OcrManager *OcrManager::instance()
@@ -99,7 +90,7 @@ OcrManager *OcrManager::instance()
 
 bool OcrManager::isAvailable() const
 {
-    return m_initialized && m_tesseract != nullptr;
+    return bool(m_engine);
 }
 
 OcrManager::OcrStatus OcrManager::status() const
@@ -116,26 +107,14 @@ QMap<QString, QString> OcrManager::availableLanguagesWithNames() const
     return result;
 }
 
-void OcrManager::setLanguagesByCode(const QStringList &languageCodes)
+bool OcrManager::setLanguagesByCode(const QStringList &languageCodes)
 {
-    if (languageCodes.isEmpty()) {
-        qCWarning(SPECTACLE_LOG) << "No OCR languages specified";
-        return;
-    }
-
-    if (validateAndApplyLanguages(languageCodes)) {
-        m_configuredLanguages = m_activeLanguages;
-        Settings::setOcrLanguages(m_activeLanguages);
-        Settings::self()->save();
-        qCDebug(SPECTACLE_LOG) << "OCR languages successfully changed to:" << m_currentLanguageCode;
-    } else {
-        qCWarning(SPECTACLE_LOG) << "Failed to set OCR languages";
-    }
+    return applyConfiguredLanguages(languageCodes, true);
 }
 
 QString OcrManager::currentLanguageCode() const
 {
-    return m_currentLanguageCode;
+    return m_engine ? m_engine->languages.join(u'+') : QString();
 }
 
 void OcrManager::setConfigSyncSuspended(bool suspended)
@@ -146,12 +125,8 @@ void OcrManager::setConfigSyncSuspended(bool suspended)
 
     m_configSyncSuspended = suspended;
 
-    // On resume, apply any changes made to Settings
     if (!m_configSyncSuspended) {
-        const QStringList settingsLanguages = Settings::ocrLanguages();
-        if (settingsLanguages != m_configuredLanguages) {
-            setLanguagesByCode(settingsLanguages);
-        }
+        applyConfiguredLanguages(Settings::ocrLanguages(), false);
     }
 }
 
@@ -162,301 +137,152 @@ bool OcrManager::isConfigSyncSuspended() const
 
 void OcrManager::recognizeText(const QImage &image)
 {
-    if (!isAvailable()) {
-        qCWarning(SPECTACLE_LOG) << "Cannot start OCR: engine is not available";
-        Q_EMIT textRecognized(QString(), QStringList(), false);
-        return;
-    }
-
-    if (m_status == OcrStatus::Processing) {
-        qCWarning(SPECTACLE_LOG) << "Cannot start OCR: text extraction already running";
-        Q_EMIT textRecognized(QString(), QStringList(), false);
-        return;
-    }
-
-    if (image.isNull() || image.size().isEmpty()) {
-        qCWarning(SPECTACLE_LOG) << "Cannot start OCR: invalid image provided";
-        Q_EMIT textRecognized(QString(), QStringList(), false);
-        return;
-    }
-
-    // Ensure configured languages are active
-    if (m_configuredLanguages.isEmpty() || m_activeLanguages != m_configuredLanguages) {
-        if (!validateAndApplyLanguages(m_configuredLanguages)) {
-            qCWarning(SPECTACLE_LOG) << "Cannot start OCR: failed to activate configured languages";
-            Q_EMIT textRecognized(QString(), QStringList(), false);
-            return;
-        }
-    }
-
-    beginRecognition(image);
+    recognize(image, {});
 }
 
 void OcrManager::recognizeTextWithLanguage(const QImage &image, const QString &languageCode)
 {
-    if (languageCode.isEmpty()) {
-        recognizeText(image);
-        return;
-    }
-
-    if (!isAvailable()) {
-        qCWarning(SPECTACLE_LOG) << "Cannot start OCR with language" << languageCode << ": engine is not available";
-        Q_EMIT textRecognized(QString(), QStringList(), false);
-        return;
-    }
-
-    if (m_status == OcrStatus::Processing) {
-        qCWarning(SPECTACLE_LOG) << "Cannot start OCR with language" << languageCode << ": text extraction already running";
-        Q_EMIT textRecognized(QString(), QStringList(), false);
-        return;
-    }
-
-    if (image.isNull() || image.size().isEmpty()) {
-        qCWarning(SPECTACLE_LOG) << "Cannot start OCR with language" << languageCode << ": invalid image provided";
-        Q_EMIT textRecognized(QString(), QStringList(), false);
-        return;
-    }
-
-    const QStringList tempLanguages{languageCode};
-    if (!validateAndApplyLanguages(tempLanguages)) {
-        qCWarning(SPECTACLE_LOG) << "Cannot start OCR with language" << languageCode << ": failed to activate language";
-        Q_EMIT textRecognized(QString(), QStringList(), false);
-        return;
-    }
-
-    // Store that we need to restore after recognition
-    m_shouldRestoreToConfigured = (m_activeLanguages != m_configuredLanguages);
-
-    beginRecognition(image);
+    recognize(image, languageCode);
 }
 
-void OcrManager::handleRecognitionComplete(const QString &text, bool success)
+void OcrManager::recognize(const QImage &image, const QString &languageCode)
 {
-    m_timeoutTimer->stop();
-
-    if (success) {
-        setStatus(OcrStatus::Ready);
-
-        if (!text.isEmpty()) {
-            QApplication::clipboard()->setText(text);
-        }
-
-        Q_EMIT textRecognized(text, m_activeLanguages, true);
-        qCDebug(SPECTACLE_LOG) << "OCR recognition completed successfully";
-    } else {
-        setStatus(OcrStatus::Error);
-        Q_EMIT textRecognized(QString(), QStringList(), false);
-        qCWarning(SPECTACLE_LOG) << "OCR recognition failed";
+    if (m_pendingEpoch != 0) {
+        qCWarning(SPECTACLE_LOG) << "Cannot start OCR: text extraction already running";
+        return;
     }
 
-    // Restore configured languages if we used temporary ones
-    if (m_shouldRestoreToConfigured && !m_configuredLanguages.isEmpty()) {
-        validateAndApplyLanguages(m_configuredLanguages);
-        m_shouldRestoreToConfigured = false;
-    }
-}
-
-bool OcrManager::validateAndApplyLanguages(const QStringList &languageCodes)
-{
-    if (languageCodes.isEmpty()) {
-        qCWarning(SPECTACLE_LOG) << "No OCR languages provided";
-        return false;
+    if (!isAvailable() || image.isNull()) {
+        qCWarning(SPECTACLE_LOG) << "Cannot start OCR: unavailable engine or invalid image";
+        Q_EMIT textRecognized({}, {}, false);
+        return;
     }
 
-    QStringList validLanguages;
-    for (const QString &lang : languageCodes) {
-        if (lang == u"osd"_s) {
-            qCDebug(SPECTACLE_LOG) << "Skipping 'osd' language";
-            continue;
-        }
-
-        if (!isLanguageAvailable(lang)) {
-            qCWarning(SPECTACLE_LOG) << "OCR language not available:" << lang;
-            continue;
-        }
-
-        if (!validLanguages.contains(lang)) {
-            validLanguages.append(lang);
+    auto engine = m_engine;
+    if (!languageCode.isEmpty()) {
+        engine = engineForLanguages({languageCode});
+    } else if (m_usingRecoveryEngine) {
+        // Retry the saved selection rather than silently recognizing with the recovery language.
+        if (applyConfiguredLanguages(Settings::ocrLanguages(), false)) {
+            engine = m_engine;
+        } else {
+            engine.reset();
         }
     }
-
-    if (validLanguages.isEmpty()) {
-        qCWarning(SPECTACLE_LOG) << "No valid OCR languages after filtering";
-        return false;
+    if (!engine) {
+        Q_EMIT textRecognized({}, {}, false);
+        return;
     }
 
-    if (validLanguages.size() > MAX_OCR_LANGUAGES) {
-        validLanguages = validLanguages.mid(0, MAX_OCR_LANGUAGES);
-        qCInfo(SPECTACLE_LOG) << "Limited to" << MAX_OCR_LANGUAGES << "languages:" << validLanguages;
-    }
+    const auto epoch = ++m_epoch;
+    m_pendingEpoch = epoch;
+    m_liveEpoch = epoch;
+    m_pendingLanguages = engine->languages;
 
-    const QString combinedLanguages = validLanguages.join(u"+"_s);
-
-    if (m_currentLanguageCode == combinedLanguages && !m_activeLanguages.isEmpty()) {
-        qCDebug(SPECTACLE_LOG) << "Languages already active, no change needed";
-        return true;
-    }
-
-    if (!setupTesseractLanguages(validLanguages)) {
-        qCWarning(SPECTACLE_LOG) << "Failed to apply OCR languages:" << combinedLanguages;
-        return false;
-    }
-
-    m_activeLanguages = validLanguages;
-    m_currentLanguageCode = combinedLanguages;
-
-    qCDebug(SPECTACLE_LOG) << "OCR languages applied:" << combinedLanguages;
-    return true;
-}
-
-void OcrManager::beginRecognition(const QImage &image)
-{
-    setStatus(OcrStatus::Processing);
-    m_timeoutTimer->start();
-
+    // Published engines are never reinitialized. The queued job owns its engine,
+    // and only this worker thread uses published engines for recognition.
     QMetaObject::invokeMethod(
         m_worker,
-        [worker = m_worker, image, tesseract = m_tesseract]() {
-            worker->processImage(image, tesseract);
+        [this, epoch, image, engine = std::move(engine)]() {
+            if (m_liveEpoch != epoch) {
+                return;
+            }
+            // The timeout covers this request's own work, not time spent queued behind another.
+            QMetaObject::invokeMethod(this, [this, epoch] { startTimeout(epoch); }, Qt::QueuedConnection);
+            auto result = processImage(image, engine->api, m_liveEpoch, epoch);
+            if (QThread::currentThread()->isInterruptionRequested() || m_liveEpoch != epoch) {
+                return;
+            }
+            QMetaObject::invokeMethod(
+                this,
+                [this, epoch, result = std::move(result)]() {
+                    finishRecognition(epoch, result ? *result : QString(), result.has_value());
+                },
+                Qt::QueuedConnection);
         },
         Qt::QueuedConnection);
+    setStatus(OcrStatus::Processing);
+}
+
+void OcrManager::startTimeout(quint64 epoch)
+{
+    if (epoch != 0 && epoch == m_pendingEpoch) {
+        m_timeoutTimer->start();
+    }
+}
+
+void OcrManager::finishRecognition(quint64 epoch, const QString &text, bool success)
+{
+    if (epoch == 0 || epoch != m_pendingEpoch) {
+        return;
+    }
+
+    m_timeoutTimer->stop();
+    m_pendingEpoch = 0;
+    m_liveEpoch = 0;
+    const auto languages = std::exchange(m_pendingLanguages, {});
+    m_status = success ? OcrStatus::Ready : OcrStatus::Error;
+
+    // Deliver the result before notifying status observers that they can start
+    // another request. A result observer may already have started one directly.
+    const QPointer<OcrManager> guard(this);
+    Q_EMIT textRecognized(text, success ? languages : QStringList(), success);
+    if (guard && m_epoch == epoch) {
+        Q_EMIT statusChanged(m_status);
+    }
+}
+
+bool OcrManager::applyConfiguredLanguages(const QStringList &languageCodes, bool save)
+{
+    auto engine = engineForLanguages(languageCodes);
+    if (!engine) {
+        return false;
+    }
+
+    if (save) {
+        const auto previous = Settings::ocrLanguages();
+        const QScopedValueRollback suspended(m_configSyncSuspended, true);
+        Settings::setOcrLanguages(engine->languages);
+        if (!Settings::self()->save()) {
+            Settings::setOcrLanguages(previous);
+            qCWarning(SPECTACLE_LOG) << "Failed to save OCR languages:" << engine->languages;
+            return false;
+        }
+    }
+
+    const bool wasAvailable = isAvailable();
+    if (!wasAvailable) {
+        setupAvailableLanguages(*engine);
+    }
+    m_engine = std::move(engine);
+    m_usingRecoveryEngine = false;
+    if (!wasAvailable) {
+        setStatus(OcrStatus::Ready);
+    }
+    return true;
 }
 
 void OcrManager::initializeTesseract()
 {
-    auto cleanupTesseract = [this]() {
-        if (m_tesseract) {
-            m_tesseract->End();
-            delete m_tesseract;
-            m_tesseract = nullptr;
-        }
-    };
-
-    try {
-        m_tesseract = new TessBaseAPI;
-
-        if (m_tesseract->Init(nullptr, nullptr) != 0) {
-            qCWarning(SPECTACLE_LOG) << "Failed to initialize Tesseract OCR engine";
-            setStatus(OcrStatus::Error);
-            cleanupTesseract();
-            return;
-        }
-
-        const char *datapath = m_tesseract->GetDatapath();
-        QString tessdataPath = datapath ? QString::fromUtf8(datapath) : QString();
-        if (tessdataPath.isEmpty()) {
-            qCWarning(SPECTACLE_LOG) << "Tesseract datapath is empty";
-            setStatus(OcrStatus::Error);
-            cleanupTesseract();
-            return;
-        }
-        qCDebug(SPECTACLE_LOG) << "Using tessdata path:" << tessdataPath;
-
-        setupAvailableLanguages(tessdataPath);
-
-        if (m_availableLanguages.isEmpty()) {
-            qCWarning(SPECTACLE_LOG) << "No language data files found in tessdata directory";
-            setStatus(OcrStatus::Error);
-            cleanupTesseract();
-            return;
-        }
-
-        m_tesseract->End();
-
-        QStringList configLanguages = Settings::ocrLanguages();
-        QStringList initLanguages;
-
-        // Use configured languages if valid, otherwise fallback to first available
-        for (const QString &lang : configLanguages) {
-            if (!lang.isEmpty() && m_availableLanguages.contains(lang) && lang != u"osd"_s) {
-                initLanguages.append(lang);
-            }
-        }
-
-        if (initLanguages.isEmpty()) {
-            auto it = std::find_if(m_availableLanguages.begin(), m_availableLanguages.end(), [](const QString &lang) {
-                return lang != u"osd"_s;
-            });
-
-            if (it != m_availableLanguages.end()) {
-                initLanguages.append(*it);
-            } else {
-                qCCritical(SPECTACLE_LOG) << "No fallback language available (only osd present)";
-                setStatus(OcrStatus::Error);
-                cleanupTesseract();
-                return;
-            }
-        }
-
-        const QString combinedInitLanguages = initLanguages.join(u"+"_s);
-        qCDebug(SPECTACLE_LOG) << "Initializing Tesseract with languages:" << combinedInitLanguages;
-
-        if (m_tesseract->Init(nullptr, combinedInitLanguages.toUtf8().constData()) != 0) {
-            qCWarning(SPECTACLE_LOG) << "Failed to initialize Tesseract with languages:" << combinedInitLanguages;
-            setStatus(OcrStatus::Error);
-            cleanupTesseract();
-            return;
-        }
-
-        m_currentLanguageCode = combinedInitLanguages;
-        m_tesseract->SetPageSegMode(tesseract::PSM_AUTO);
-
-        m_initialized = true;
-        setStatus(OcrStatus::Ready);
-        qCDebug(SPECTACLE_LOG) << "Tesseract OCR engine initialized successfully with languages:" << combinedInitLanguages;
-
-        loadSavedLanguageSetting();
-    } catch (const std::exception &e) {
-        qCWarning(SPECTACLE_LOG) << "Exception during Tesseract initialization:" << e.what();
-        setStatus(OcrStatus::Error);
-        cleanupTesseract();
-    }
-}
-
-void OcrManager::loadSavedLanguageSetting()
-{
-    if (!isAvailable()) {
-        qCDebug(SPECTACLE_LOG) << "OCR not available, skipping language loading";
+    if (isAvailable()) {
         return;
     }
 
-    QStringList savedLanguages = Settings::ocrLanguages();
-    qCDebug(SPECTACLE_LOG) << "Loaded OCR languages setting from config:" << savedLanguages;
-    qCDebug(SPECTACLE_LOG) << "Current OCR language code:" << m_currentLanguageCode;
-    qCDebug(SPECTACLE_LOG) << "Available languages:" << m_availableLanguages;
-
-    QStringList validLanguages;
-    for (const QString &lang : savedLanguages) {
-        if (lang != u"osd"_s && isLanguageAvailable(lang)) {
-            validLanguages.append(lang);
-        }
+    const auto savedLanguages = Settings::ocrLanguages();
+    if (applyConfiguredLanguages(savedLanguages, false)) {
+        return;
     }
 
-    if (validLanguages.isEmpty()) {
-        // Find first valid language as fallback
-        auto it = std::find_if(m_availableLanguages.begin(), m_availableLanguages.end(), [](const QString &lang) {
-            return lang != u"osd"_s;
-        });
-        if (it != m_availableLanguages.end()) {
-            validLanguages.append(*it);
-        } else {
-            qCWarning(SPECTACLE_LOG) << "No usable languages available (only osd present), cannot set default";
-            return;
+    // Keep settings and explicit-language recognition usable without pretending
+    // that the saved selection loaded or overwriting it in the configuration.
+    const QStringList recoveryLanguages{u"eng"_s};
+    if (savedLanguages != recoveryLanguages) {
+        if (auto recoveryEngine = engineForLanguages(recoveryLanguages)) {
+            setupAvailableLanguages(*recoveryEngine);
+            m_engine = std::move(recoveryEngine);
+            m_usingRecoveryEngine = true;
+            setStatus(OcrStatus::Ready);
         }
-        qCDebug(SPECTACLE_LOG) << "No valid saved languages, using default:" << validLanguages;
-        Settings::setOcrLanguages(validLanguages);
-        Settings::self()->save();
-    }
-
-    m_configuredLanguages = validLanguages;
-
-    const QString combinedLanguages = validLanguages.join(u"+"_s);
-    if (combinedLanguages != m_currentLanguageCode) {
-        qCDebug(SPECTACLE_LOG) << "Loading OCR languages setting:" << validLanguages;
-        validateAndApplyLanguages(validLanguages);
-    } else {
-        qCDebug(SPECTACLE_LOG) << "OCR languages already set to:" << combinedLanguages;
-        m_activeLanguages = validLanguages;
     }
 }
 
@@ -470,108 +296,66 @@ void OcrManager::setStatus(OcrStatus status)
     Q_EMIT statusChanged(status);
 }
 
-bool OcrManager::isLanguageAvailable(const QString &languageCode) const
+std::shared_ptr<OcrEngine> OcrManager::engineForLanguages(const QStringList &languageCodes) const
 {
-    return m_availableLanguages.contains(languageCode);
-}
-
-bool OcrManager::setupTesseractLanguages(const QStringList &langCodes)
-{
-    if (!m_tesseract || langCodes.isEmpty()) {
-        return false;
+    QStringList languages = languageCodes;
+    languages.removeDuplicates();
+    if (languages.isEmpty() || languages.size() > MAX_OCR_LANGUAGES) {
+        qCWarning(SPECTACLE_LOG) << "Invalid number of OCR languages:" << languages;
+        return {};
+    }
+    if (m_engine && m_engine->languages == languages) {
+        return m_engine;
     }
 
-    const char *datapath = m_tesseract->GetDatapath();
-    QString tessdataPath = datapath ? QString::fromUtf8(datapath) : QString();
-
-    if (tessdataPath.isEmpty()) {
-        qCWarning(SPECTACLE_LOG) << "Tessdata path not found";
-        return false;
-    }
-
-    for (const QString &langCode : langCodes) {
-        const QString langFile = QDir(tessdataPath).filePath(langCode + u".traineddata"_s);
-        if (!QFile::exists(langFile)) {
-            qCWarning(SPECTACLE_LOG) << "Language file not found:" << langFile;
-            return false;
+    // Tesseract parses '+' and '~' as operators, and supports language codes
+    // from subdirectories (e.g. script/Latin).
+    static const QRegularExpression languagePattern(u"\\A[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*\\z"_s);
+    for (const QString &code : languages) {
+        if (code == u"osd"_s || !languagePattern.match(code).hasMatch()) {
+            qCWarning(SPECTACLE_LOG) << "Invalid OCR language:" << code;
+            return {};
         }
     }
 
     try {
-        m_tesseract->End();
-
-        const QString combinedLangs = langCodes.join(u"+"_s);
-
-        if (m_tesseract->Init(nullptr, combinedLangs.toUtf8().constData()) != 0) {
-            // Fallback to first available language
-            QString fallbackLang;
-            if (!m_availableLanguages.isEmpty()) {
-                auto it = std::find_if(m_availableLanguages.begin(), m_availableLanguages.end(), [](const QString &lang) {
-                    return lang != u"osd"_s;
-                });
-                if (it != m_availableLanguages.end()) {
-                    fallbackLang = *it;
-                }
-            }
-
-            if (fallbackLang.isEmpty() || m_tesseract->Init(nullptr, fallbackLang.toUtf8().constData()) != 0) {
-                qCWarning(SPECTACLE_LOG) << "Failed to initialize Tesseract with languages:" << combinedLangs << "and fallback:" << fallbackLang;
-                return false;
-            }
-
-            m_activeLanguages = QStringList{fallbackLang};
-            m_currentLanguageCode = fallbackLang;
+        auto engine = std::make_shared<OcrEngine>(std::move(languages));
+        const auto combined = engine->languages.join(u'+').toUtf8();
+        if (engine->api.Init(nullptr, combined.constData()) != 0) {
+            qCWarning(SPECTACLE_LOG) << "Failed to load OCR languages:" << engine->languages;
+            return {};
         }
 
-        m_tesseract->SetPageSegMode(tesseract::PSM_AUTO);
-        return true;
+        // Init can succeed even when some of its requested languages failed.
+        std::vector<std::string> loaded;
+        engine->api.GetLoadedLanguagesAsVector(&loaded);
+        for (const QString &code : engine->languages) {
+            if (std::find(loaded.cbegin(), loaded.cend(), code.toStdString()) == loaded.cend()) {
+                qCWarning(SPECTACLE_LOG) << "Tesseract did not load requested OCR language:" << code;
+                return {};
+            }
+        }
+        engine->api.SetPageSegMode(tesseract::PSM_AUTO);
+        return engine;
     } catch (const std::exception &e) {
-        qCWarning(SPECTACLE_LOG) << "Exception while setting up Tesseract languages:" << e.what();
-        return false;
+        qCWarning(SPECTACLE_LOG) << "Exception while loading OCR languages:" << e.what();
+        return {};
     }
 }
 
-void OcrManager::setupAvailableLanguages(const QString &tessdataPath)
+void OcrManager::setupAvailableLanguages(OcrEngine &engine)
 {
-    m_availableLanguages.clear();
-    m_languageNames.clear();
-
-    if (!m_tesseract) {
-        qCWarning(SPECTACLE_LOG) << "Cannot enumerate OCR languages: Tesseract not initialized";
-        return;
-    }
-
-    QStringList detectedLanguages;
-
     std::vector<std::string> languages;
-    m_tesseract->GetAvailableLanguagesAsVector(&languages);
-    if (languages.empty()) {
-        qCWarning(SPECTACLE_LOG) << "Tesseract API returned no languages";
-        return;
+    try {
+        engine.api.GetAvailableLanguagesAsVector(&languages);
+    } catch (const std::exception &e) {
+        qCWarning(SPECTACLE_LOG) << "Unable to enumerate OCR languages:" << e.what();
     }
 
-    detectedLanguages.reserve(languages.size());
+    m_availableLanguages.reserve(languages.size());
     for (const auto &entry : languages) {
-        const QString langCode = QString::fromUtf8(entry);
-        if (langCode.isEmpty()) {
-            continue;
-        }
-
-        if (!tessdataPath.isEmpty()) {
-            const QString trainedDataPath = QDir(tessdataPath).filePath(langCode + u".traineddata"_s);
-            if (!QFile::exists(trainedDataPath)) {
-                qCDebug(SPECTACLE_LOG) << "Skipping OCR language" << langCode << "- missing traineddata at" << trainedDataPath;
-                continue;
-            }
-        }
-
-        if (!detectedLanguages.contains(langCode)) {
-            detectedLanguages.append(langCode);
-        }
+        m_availableLanguages.append(QString::fromUtf8(entry));
     }
-
-    std::sort(detectedLanguages.begin(), detectedLanguages.end());
-    m_availableLanguages = detectedLanguages;
 
     for (const QString &langCode : std::as_const(m_availableLanguages)) {
         if (langCode == u"osd"_s) {
@@ -642,53 +426,57 @@ QString OcrManager::tesseractLangName(const QString &tesseractCode) const
     return tesseractCode;
 }
 
-OcrWorker::OcrWorker(QObject *parent)
-    : QObject(parent)
+namespace
 {
-}
-
-void OcrWorker::processImage(const QImage &image, TessBaseAPI *tesseract)
+std::optional<QString> processImage(const QImage &image, tesseract::TessBaseAPI &api, const std::atomic<quint64> &liveEpoch, quint64 epoch)
 {
-    QMutexLocker locker(&m_mutex);
-
-    if (!tesseract || image.isNull()) {
-        Q_EMIT imageProcessed(QString(), false);
-        return;
+    struct Request {
+        const std::atomic<quint64> &liveEpoch;
+        quint64 epoch;
+    } request{liveEpoch, epoch};
+    const auto cancelled = [](void *data, int) {
+        const auto request = static_cast<const Request *>(data);
+        return QThread::currentThread()->isInterruptionRequested() || request->liveEpoch != request->epoch;
+    };
+    if (cancelled(&request, 0)) {
+        return std::nullopt;
     }
-
     try {
-        QImage rgbImage = image.convertToFormat(QImage::Format_RGB888);
+        const QImage rgbImage = image.convertToFormat(QImage::Format_RGB888);
+        if (rgbImage.isNull()) {
+            return std::nullopt;
+        }
 
-        tesseract->SetImage(rgbImage.bits(), rgbImage.width(), rgbImage.height(), 3, rgbImage.bytesPerLine());
-
-        if (tesseract->Recognize(nullptr) != 0) {
-            Q_EMIT imageProcessed(QString(), false);
-            return;
+        api.SetImage(rgbImage.constBits(), rgbImage.width(), rgbImage.height(), 3, rgbImage.bytesPerLine());
+        // Tesseract polls this during word recognition; layout analysis before it cannot be stopped.
+        tesseract::ETEXT_DESC monitor;
+        monitor.cancel = cancelled;
+        monitor.cancel_this = &request;
+        if (api.Recognize(&monitor) != 0 || cancelled(&request, 0)) {
+            return std::nullopt;
         }
 
         QStringList lines;
-        TessResultIterator *iterator = tesseract->GetIterator();
+        const std::unique_ptr<tesseract::ResultIterator> iterator(api.GetIterator());
 
         if (iterator) {
             do {
-                char *lineText = iterator->GetUTF8Text(tesseract::RIL_TEXTLINE);
-                if (lineText != nullptr) {
-                    QString line = QString::fromUtf8(lineText).trimmed();
+                const std::unique_ptr<char[]> lineText(iterator->GetUTF8Text(tesseract::RIL_TEXTLINE));
+                if (lineText) {
+                    const QString line = QString::fromUtf8(lineText.get()).trimmed();
                     if (!line.isEmpty()) {
                         lines.append(line);
                     }
-                    delete [] lineText;
                 }
             } while (iterator->Next(tesseract::RIL_TEXTLINE) != 0);
-            delete iterator;
         }
 
-        const QString result = lines.join(QLatin1Char('\n')).trimmed();
-        Q_EMIT imageProcessed(result, true);
+        return lines.join(u'\n');
     } catch (const std::exception &e) {
         qCWarning(SPECTACLE_LOG) << "Exception in OCR worker:" << e.what();
-        Q_EMIT imageProcessed(QString(), false);
+        return std::nullopt;
     }
+}
 }
 
 #include "moc_OcrManager.cpp"

@@ -54,7 +54,7 @@ QQuickImageResponse *HistoryThumbnailProvider::requestImageResponse(const QStrin
                 return;
             }
             const auto record = store->findById(historyId);
-            if (!record || !record->url.isValid()) {
+            if (!record || !record->isAvailable()) {
                 QMetaObject::invokeMethod(guardedResponse, [guardedResponse] {
                     if (guardedResponse) {
                         guardedResponse->complete({});
@@ -65,6 +65,9 @@ QQuickImageResponse *HistoryThumbnailProvider::requestImageResponse(const QStrin
 
             const QUrl url = record->url;
             auto job = KIO::filePreview(KFileItemList{KFileItem(url)}, size);
+            // The library can be edited in place twice within the same timestamp tick.
+            // Let the revisioned QML URL own caching, not a second cache keyed by path.
+            job->setScaleType(KIO::PreviewJob::Scaled);
             job->setIgnoreMaximumSize(true);
             QObject::connect(job, &KIO::PreviewJob::generated, guardedResponse, [guardedResponse](const KFileItem &, const QImage &image) {
                 if (guardedResponse) {

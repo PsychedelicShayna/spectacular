@@ -6,43 +6,22 @@
 
 #pragma once
 
-#include "Config.h"
-
 #include <QImage>
 #include <QMap>
-#include <QMutex>
 #include <QObject>
 #include <QString>
+#include <QStringList>
 #include <QThread>
 #include <QTimer>
 
+#include <atomic>
 #include <memory>
 
-#include <tesseract/capi.h>
-
-/**
- * @brief Worker class for OCR processing in background thread
- */
-class OcrWorker : public QObject
-{
-    Q_OBJECT
-
-public:
-    explicit OcrWorker(QObject *parent = nullptr);
-
-public Q_SLOTS:
-    void processImage(const QImage &image, TessBaseAPI *tesseract);
-
-Q_SIGNALS:
-    void imageProcessed(const QString &text, bool success);
-
-private:
-    QMutex m_mutex;
-};
+struct OcrEngine;
 
 /**
  * This class uses Tesseract OCR engine to extract text from images.
- * It provides both synchronous and asynchronous text recognition capabilities.
+ * It recognizes text asynchronously on a dedicated worker thread.
  */
 class OcrManager : public QObject
 {
@@ -84,8 +63,9 @@ public:
     /**
      * @brief Set multiple languages for OCR processing
      * @param languageCodes List of language codes to use (e.g., ["eng", "spa", "fra"])
+     * @return true if the complete language selection was applied and saved
      */
-    void setLanguagesByCode(const QStringList &languageCodes);
+    bool setLanguagesByCode(const QStringList &languageCodes);
 
     /**
      * @brief Get the current language code
@@ -130,42 +110,33 @@ Q_SIGNALS:
      */
     void statusChanged(OcrStatus status);
 
-private Q_SLOTS:
-    void handleRecognitionComplete(const QString &text, bool success);
-
 private:
+    void finishRecognition(quint64 epoch, const QString &text, bool success);
+    void startTimeout(quint64 epoch);
+
+    void recognize(const QImage &image, const QString &languageCode);
     void initializeTesseract();
     void setStatus(OcrStatus status);
-    bool setupTesseractLanguages(const QStringList &langCodes);
-    void setupAvailableLanguages(const QString &tessdataPath);
-    void loadSavedLanguageSetting();
-    bool isLanguageAvailable(const QString &languageCode) const;
+    bool applyConfiguredLanguages(const QStringList &languageCodes, bool save);
+    std::shared_ptr<OcrEngine> engineForLanguages(const QStringList &languageCodes) const;
+    void setupAvailableLanguages(OcrEngine &engine);
     QString tesseractLangName(const QString &tesseractCode) const;
-
-    /**
-     * @brief Validate, filter, and apply languages to Tesseract
-     * @param languageCodes Languages to validate and apply
-     * @return true if languages were successfully applied
-     */
-    bool validateAndApplyLanguages(const QStringList &languageCodes);
-    void beginRecognition(const QImage &image);
 
     static OcrManager *s_instance;
 
-    TessBaseAPI *m_tesseract;
-    OcrWorker *m_worker;
-    std::unique_ptr<QThread> m_workerThread;
+    std::shared_ptr<OcrEngine> m_engine;
+    QObject *m_worker;
+    QThread m_workerThread;
     QTimer *m_timeoutTimer;
 
-    OcrStatus m_status;
-    QString m_currentLanguageCode;
-    QStringList m_configuredLanguages;
-    QStringList m_activeLanguages;
-    bool m_shouldRestoreToConfigured;
+    OcrStatus m_status = OcrStatus::Error;
+    quint64 m_epoch = 0;
+    quint64 m_pendingEpoch = 0;
+    // The request the worker may still spend time on; the worker's Tesseract monitor reads it.
+    std::atomic<quint64> m_liveEpoch = 0;
+    QStringList m_pendingLanguages;
     QStringList m_availableLanguages;
     QMap<QString, QString> m_languageNames;
     bool m_configSyncSuspended = false;
-    bool m_initialized;
-
-private:
+    bool m_usingRecoveryEngine = false;
 };

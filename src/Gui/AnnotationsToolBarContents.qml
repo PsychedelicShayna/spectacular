@@ -13,6 +13,7 @@ import org.kollage
 ButtonGrid {
     id: root
     property bool showUndoRedo: true
+    property int buttonFocusPolicy: Qt.StrongFocus
     // The highlighted slot button, derived from the bindings rather than an exclusive
     // ButtonGroup: a group assigns `checked` directly and would break those bindings.
     readonly property Item checkedButton: {
@@ -40,7 +41,7 @@ ButtonGrid {
         active: root.showUndoRedo
         sourceComponent: UndoRedoGroup {
             animationsEnabled: root.animationsEnabled
-            focusPolicy: root.focusPolicy
+            buttonFocusPolicy: root.buttonFocusPolicy
             flow: root.flow
             spacing: root.spacing
         }
@@ -110,7 +111,7 @@ ButtonGrid {
                                     ? implicitHeight : implicitBackgroundWidth + leftInset + rightInset,
                                 implicitContentWidth + leftPadding + rightPadding,
                                 iconExtent + cornerReserve * 2)
-        focusPolicy: root.focusPolicy
+        focusPolicy: root.buttonFocusPolicy
         display: root.displayMode
         checkable: true
         checked: tools.activeIndex(slot) >= 0

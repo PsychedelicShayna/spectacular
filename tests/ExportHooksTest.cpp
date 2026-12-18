@@ -6,10 +6,15 @@
 #include "ExportHooks.h"
 
 #include <KConfigGroup>
+#include <KLocalizedString>
 
+#include <QCoreApplication>
 #include <QSignalSpy>
 #include <QTemporaryDir>
+#include <QTemporaryFile>
 #include <QTest>
+
+#include <utility>
 
 using namespace Qt::StringLiterals;
 
@@ -28,9 +33,12 @@ private Q_SLOTS:
     void storeRoundTripsOrderAndFields();
     void storeDropsRemovedAndInvalidHooks();
     void enabledHooksAreFilteredWithoutDeletion();
-    void successfulRunReportsNothing();
-    void missingProgramReportsStartFailure();
+    void delayedHookCopiesLeasedFile();
+    void missingProgramCleansUp_data();
+    void missingProgramCleansUp();
     void nonZeroExitReportsCodeAndStandardError();
+    void crashCleansUp_data();
+    void crashCleansUp();
 };
 
 KSharedConfig::Ptr ExportHooksTest::config() const
@@ -97,34 +105,81 @@ void ExportHooksTest::enabledHooksAreFilteredWithoutDeletion()
 {
     ExportHook shown{u"on"_s, u"Shown"_s, u"true"_s, {}, {}, true};
     ExportHook hidden{u"off"_s, u"Hidden"_s, u"true"_s, {}, {}, false};
-    ExportHookStore::save(config(), {shown, hidden});
+    ExportHookStore::save({shown, hidden});
 
-    const auto all = ExportHookStore::load(config());
+    const auto enabled = ExportHookStore::enabledHooks();
+    QCOMPARE(enabled.size(), 1);
+    QCOMPARE(enabled.first().id, shown.id);
+
+    const auto all = ExportHookStore::load();
     QCOMPARE(all.size(), 2);
-
-    int enabled = 0;
-    for (const auto &hook : all) {
-        enabled += hook.enabled ? 1 : 0;
-    }
-    QCOMPARE(enabled, 1);
+    QCOMPARE(all.at(0).id, shown.id);
+    QCOMPARE(all.at(1).id, hidden.id);
 }
 
-void ExportHooksTest::successfulRunReportsNothing()
+void ExportHooksTest::delayedHookCopiesLeasedFile()
 {
-    QSignalSpy spy(ExportHookRunner::instance(), &ExportHookRunner::failed);
-    ExportHookRunner::instance()->run({u"ok"_s, u"True"_s, u"true"_s, {}, {}, true}, u"/tmp/shot.png"_s);
-    QVERIFY(!spy.wait(2000));
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    auto lease = std::make_shared<QTemporaryFile>(dir.filePath(u"source file.XXXXXX"_s));
+    QVERIFY(lease->open());
+    const auto source = lease->fileName();
+    const QByteArray contents("hook\0payload", 12);
+    QCOMPARE(lease->write(contents), contents.size());
+    lease->close();
+
+    const auto destination = dir.filePath(u"copied file"_s);
+    auto *runner = ExportHookRunner::instance();
+    QSignalSpy spy(runner, &ExportHookRunner::failed);
+    const ExportHook hook{u"copy"_s,
+                          u"Copy"_s,
+                          u"sh"_s,
+                          {u"-c"_s, u"sleep 0.1; exec cp \"$1\" \"$2\""_s, u"copy"_s, u"{file}"_s, destination},
+                          {},
+                          true};
+    runner->run(hook, source, {}, std::move(lease));
+    QVERIFY(QFile::exists(source));
+    QTRY_VERIFY(!QFile::exists(source));
     QCOMPARE(spy.count(), 0);
+
+    QFile copied(destination);
+    QVERIFY(copied.open(QIODevice::ReadOnly));
+    QCOMPARE(copied.readAll(), contents);
 }
 
-void ExportHooksTest::missingProgramReportsStartFailure()
+void ExportHooksTest::missingProgramCleansUp_data()
 {
-    QSignalSpy spy(ExportHookRunner::instance(), &ExportHookRunner::failed);
-    ExportHookRunner::instance()->run({u"missing"_s, u"Absent"_s, u"spectacular-nonexistent-hook"_s, {}, {}, true}, u"/tmp/shot.png"_s);
-    QVERIFY(spy.wait(5000));
-    QCOMPARE(spy.count(), 1);
-    QVERIFY(spy.first().first().toString().contains(u"could not start"_s));
-    QVERIFY(spy.first().first().toString().contains(u"Absent"_s));
+    QTest::addColumn<bool>("sessionLive");
+    QTest::newRow("unbound") << true;
+    QTest::newRow("stale") << false;
+}
+
+void ExportHooksTest::missingProgramCleansUp()
+{
+    QFETCH(bool, sessionLive);
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    auto lease = std::make_shared<QTemporaryFile>(dir.filePath(u"source.XXXXXX"_s));
+    QVERIFY(lease->open());
+    const auto source = lease->fileName();
+    lease->close();
+
+    auto *runner = ExportHookRunner::instance();
+    QSignalSpy spy(runner, &ExportHookRunner::failed);
+    const ExportHook hook{u"missing"_s, u"Absent"_s, dir.filePath(u"no-such-hook"_s), {}, {}, true};
+    std::function<bool()> isLive;
+    if (!sessionLive) {
+        isLive = [] { return false; };
+    }
+    runner->run(hook, source, std::move(isLive), std::move(lease));
+
+    QTRY_VERIFY(!QFile::exists(source));
+    QCOMPARE(spy.count(), sessionLive ? 1 : 0);
+    if (sessionLive) {
+        const auto message = spy.first().first().toString();
+        QVERIFY(message.contains(u"could not start"_s));
+        QVERIFY(message.contains(u"Absent"_s));
+    }
 }
 
 void ExportHooksTest::nonZeroExitReportsCodeAndStandardError()
@@ -140,6 +195,56 @@ void ExportHooksTest::nonZeroExitReportsCodeAndStandardError()
     QVERIFY(message.contains(u"boom"_s));
 }
 
-QTEST_MAIN(ExportHooksTest)
+void ExportHooksTest::crashCleansUp_data()
+{
+    QTest::addColumn<bool>("sessionLive");
+    QTest::newRow("live") << true;
+    QTest::newRow("closed-after-launch") << false;
+}
+
+void ExportHooksTest::crashCleansUp()
+{
+    QFETCH(bool, sessionLive);
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    auto lease = std::make_shared<QTemporaryFile>(dir.filePath(u"source.XXXXXX"_s));
+    QVERIFY(lease->open());
+    const auto source = lease->fileName();
+    lease->close();
+
+    auto *runner = ExportHookRunner::instance();
+    QSignalSpy spy(runner, &ExportHookRunner::failed);
+    const ExportHook hook{u"crash"_s, u"Crash Test"_s, u"sh"_s, {u"-c"_s, u"echo crash-detail >&2; kill -TERM \"$$\""_s}, {}, true};
+    auto live = std::make_shared<bool>(true);
+    runner->run(hook, source, [live] { return *live; }, std::move(lease));
+    *live = sessionLive;
+
+    QTRY_VERIFY(!QFile::exists(source));
+    QCOMPARE(spy.count(), sessionLive ? 1 : 0);
+    if (sessionLive) {
+        const auto message = spy.first().first().toString();
+        QVERIFY(message.contains(u"Crash Test"_s));
+        QVERIFY(message.contains(u"crashed"_s));
+        QVERIFY(message.contains(u"crash-detail"_s));
+    }
+}
+
+int main(int argc, char *argv[])
+{
+    QTemporaryDir configDir;
+    if (!configDir.isValid()) {
+        qCritical("Could not create an isolated export hook config directory");
+        return 1;
+    }
+    const auto configPath = QFile::encodeName(configDir.path());
+    if (!qputenv("XDG_CONFIG_HOME", configPath) || !qputenv("XDG_CONFIG_DIRS", configPath)) {
+        qCritical("Could not set the isolated export hook config paths");
+        return 1;
+    }
+    QCoreApplication app(argc, argv);
+    KLocalizedString::setLanguages({u"en_US"_s});
+    ExportHooksTest test;
+    return QTest::qExec(&test, argc, argv);
+}
 
 #include "ExportHooksTest.moc"

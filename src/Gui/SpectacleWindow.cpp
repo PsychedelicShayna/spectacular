@@ -26,25 +26,82 @@ using G = Geometry;
 
 namespace
 {
-// A transform session is a preview the user can still cancel. Anything written to disk
-// has to carry what the user sees, so an open session is committed before saving.
-void commitActiveTransform()
+// The overlay edits a pending capture even when the viewer behind it is read-only.
+AnnotationDocument *editableDocument(SpectacleWindow *window)
 {
     auto core = SpectacleCore::instance();
-    if (core->historyVisible()) {
-        return;
+    if (!window->isVisible() || core->videoMode()) {
+        return nullptr;
     }
-    if (auto document = core->annotationDocument(); document && document->transformActive()) {
-        document->commitSelectionTransform();
+    auto document = core->annotationDocument();
+    if (qobject_cast<CaptureWindow *>(window)) {
+        return document;
+    }
+    auto session = core->currentSession();
+    if (window != ViewerWindow::instance() || core->historyVisible() || !session || session->document() != document) {
+        return nullptr;
+    }
+    return document;
+}
+
+enum class EditTarget { Canvas, ToolOrSelection };
+
+template<typename Dialog, typename Value, typename Apply>
+void bindEditDialog(SpectacleWindow *window, AnnotationDocument *document, Dialog *dialog, void (Dialog::*selected)(const Value &), EditTarget target, Apply apply)
+{
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    setWidgetTransientParent(dialog, window);
+    if (window->flags().testFlag(Qt::WindowStaysOnTopHint)) {
+        dialog->setWindowFlag(Qt::WindowStaysOnTopHint);
+    }
+
+    // Consume the connection before applying the choice: committing a property can
+    // itself rebind the selected item, which must not reject an accepted dialog.
+    const auto result = QObject::connect(dialog, selected, window, [window, origin = QPointer(document), apply](const Value &value) {
+        if (origin && origin == editableDocument(window)) {
+            apply(value);
+        }
+    }, Qt::SingleShotConnection);
+    const auto retire = [dialog, result] {
+        if (QObject::disconnect(result)) {
+            dialog->reject();
+        }
+    };
+
+    auto core = SpectacleCore::instance();
+    QObject::connect(window, &QObject::destroyed, dialog, &QDialog::reject);
+    QObject::connect(window, &QWindow::visibleChanged, dialog, retire);
+    QObject::connect(document, &QObject::destroyed, dialog, retire);
+    QObject::connect(core, &SpectacleCore::currentSessionChanged, dialog, [core, document, retire] {
+        if (core->annotationDocument() != document) {
+            retire();
+        }
+    });
+    QObject::connect(core, &SpectacleCore::videoModeChanged, dialog, retire);
+    if (window == ViewerWindow::instance()) {
+        QObject::connect(core, &SpectacleCore::historyVisibleChanged, dialog, retire);
+    }
+    if (target == EditTarget::ToolOrSelection) {
+        QObject::connect(document->tool(), &AnnotationTool::typeChanged, dialog, retire);
+        QObject::connect(document, &AnnotationDocument::selectionChanged, dialog, retire);
+        QObject::connect(document->selectedItemWrapper(), &SelectedItemWrapper::selectedItemChanged, dialog, retire);
     }
 }
 
 // Font edits target the selected object when the user is editing it, and the tool's
 // defaults otherwise.
-bool editsSelection(const AnnotationTool *tool, const SelectedItemWrapper *wrapper)
+bool prepareSelectionEdit(AnnotationDocument *document)
 {
-    return tool->type() == AnnotationTool::SelectTool
+    auto tool = document->tool();
+    auto wrapper = document->selectedItemWrapper();
+    const bool selection = tool->type() == AnnotationTool::SelectTool
         || (tool->type() == AnnotationTool::TextTool && wrapper->options().testFlag(AnnotationTool::TextOption));
+    // Flush a pending text/property edit before installing the rebind guard.
+    // Otherwise its debounce timer can dismiss the newly opened dialog.
+    if (selection && !document->transformActive()) {
+        wrapper->commitChanges();
+    }
+    return selection;
 }
 }
 
@@ -269,12 +326,16 @@ bool SpectacleWindow::hasCompletedVideo()
 void SpectacleWindow::save()
 {
     auto core = SpectacleCore::instance();
-    // Recordings are saved when they finish; there is no image to save in video mode.
-    if (core->videoMode()) {
+    // A previewed history file is already on disk and unedited; Save would only re-encode it
+    // in place. Save As asks for an explicit destination instead. A tab shown in viewer mode
+    // saves to its own file as in the editor; the save target commits a live transform first.
+    if (core->videoMode() || (core->historyVisible() && core->viewerSubjectIsHistory())) {
         return;
     }
-    commitActiveTransform();
-    ExportManager::instance()->exportImage(core->exportTarget(), ExportManager::Save | ExportManager::UserAction, core->outputUrl());
+    const auto target = core->exportTarget(ExportManager::Save);
+    if (!target.image.isNull()) {
+        ExportManager::instance()->exportImage(target, ExportManager::Save | ExportManager::UserAction, target.saveUrl);
+    }
 }
 
 void SpectacleWindow::saveAs()
@@ -286,14 +347,19 @@ void SpectacleWindow::saveAs()
         }
         return;
     }
-    commitActiveTransform();
-    ExportManager::instance()->exportImage(core->exportTarget(), ExportManager::SaveAs | ExportManager::UserAction);
+    if (!core->viewerSubjectAvailable()) {
+        return;
+    }
+    const auto target = core->exportTarget(ExportManager::SaveAs);
+    if (!target.image.isNull()) {
+        ExportManager::instance()->exportImage(target, ExportManager::SaveAs | ExportManager::UserAction);
+    }
 }
 
 void SpectacleWindow::copyImage()
 {
     auto core = SpectacleCore::instance();
-    if (core->videoMode()) {
+    if (core->videoMode() || !core->viewerSubjectAvailable()) {
         return;
     }
     ExportManager::instance()->exportImage(core->exportTarget(), ExportManager::CopyImage | ExportManager::UserAction);
@@ -308,11 +374,18 @@ void SpectacleWindow::copyLocation()
         }
         return;
     }
+    if (!core->viewerSubjectAvailable()) {
+        return;
+    }
     ExportManager::instance()->exportImage(core->exportTarget(), ExportManager::CopyPath | ExportManager::UserAction);
 }
 
 void SpectacleWindow::showPrintDialog()
 {
+    auto core = SpectacleCore::instance();
+    if (this == ViewerWindow::instance() && (core->videoMode() || !core->viewerSubjectAvailable())) {
+        return;
+    }
     ExportMenu::instance()->openPrintDialog();
 }
 
@@ -326,11 +399,6 @@ void SpectacleWindow::showShortcutsSettings()
     SettingsDialog::openPage(SettingsDialog::Page::Shortcuts, this);
 }
 
-void SpectacleWindow::showHelp()
-{
-    HelpMenu::instance()->showAppHelp();
-}
-
 void SpectacleWindow::showAboutDialog()
 {
     HelpMenu::instance()->showAboutApplication(this);
@@ -338,29 +406,15 @@ void SpectacleWindow::showAboutDialog()
 
 void SpectacleWindow::showFontDialog()
 {
-    QPointer<AnnotationDocument> document = SpectacleCore::instance()->annotationDocument();
+    auto document = editableDocument(this);
     if (!document) {
         return;
     }
     auto tool = document->tool();
     auto wrapper = document->selectedItemWrapper();
-    const QFont font = editsSelection(tool, wrapper) ? wrapper->font() : tool->font();
-    QFontDialog *dialog = new QFontDialog(font);
-    dialog->setAttribute(Qt::WA_DeleteOnClose);
-
-    setWidgetTransientParent(dialog, this);
-
-    if (flags().testFlag(Qt::WindowStaysOnTopHint)) {
-        dialog->setWindowFlag(Qt::WindowStaysOnTopHint);
-    }
-
-    // The dialog is modeless, so the tab or selection may change while it is open. A
-    // choice only applies to the document it was opened for, and only while that
-    // document is still the one being edited; tool and selection are read at that time.
-    connect(dialog, &QFontDialog::fontSelected, this, [document](const QFont &font) {
-        if (!document || document != SpectacleCore::instance()->annotationDocument()) {
-            return;
-        }
+    const bool selection = prepareSelectionEdit(document);
+    auto dialog = new QFontDialog(selection ? wrapper->font() : tool->font());
+    bindEditDialog(this, document, dialog, &QFontDialog::fontSelected, EditTarget::ToolOrSelection, [tool, wrapper, selection](const QFont &font) {
         QFont newFont = font;
         // Copied from stripRegularStyleName() in KFontChooserDialog.
         // For more details see:
@@ -371,17 +425,12 @@ void SpectacleWindow::showFontDialog()
                 || newFont.styleName() == "Roman"_L1)) {
             newFont.setStyleName(QString());
         }
-        auto tool = document->tool();
-        auto wrapper = document->selectedItemWrapper();
-        if (tool->type() == AnnotationTool::SelectTool) {
+        if (tool->type() != AnnotationTool::SelectTool) {
+            tool->setFont(newFont);
+        }
+        if (selection) {
             wrapper->setFont(newFont);
             wrapper->commitChanges();
-        } else if (editsSelection(tool, wrapper)) {
-            tool->setFont(newFont);
-            wrapper->setFont(newFont);
-            wrapper->commitChanges();
-        } else {
-            tool->setFont(newFont);
         }
     });
 

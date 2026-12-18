@@ -6,9 +6,13 @@
 
 #include <KSharedConfig>
 
+#include <QFile>
 #include <QObject>
 #include <QString>
 #include <QStringList>
+
+#include <functional>
+#include <memory>
 
 /**
  * One user-configured external command that can be run against an exported file.
@@ -59,7 +63,8 @@ class ExportHookRunner : public QObject
 public:
     static ExportHookRunner *instance();
 
-    void run(const ExportHook &hook, const QString &filePath);
+    /// Keeps lease alive until the process finishes; an empty isLive leaves failures unbound.
+    void run(const ExportHook &hook, const QString &filePath, std::function<bool()> isLive = {}, std::shared_ptr<QFile> lease = {});
 
 Q_SIGNALS:
     void failed(const QString &message);

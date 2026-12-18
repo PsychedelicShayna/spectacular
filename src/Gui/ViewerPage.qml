@@ -37,10 +37,16 @@ EmptyPage {
     // The panels keep the last document while they are torn down, so closing the last tab
     // never hands them a null document mid-teardown.
     property var panelDocument: null
-    // What Copy, Save, Export, Hooks and OCR act on: the previewed history file in viewer
-    // mode, otherwise the active tab.
-    readonly property bool subjectAvailable: !SpectacleCore.videoMode
+    // What the viewer shows: the previewed history file in viewer mode, otherwise the active tab.
+    readonly property bool hasSubject: !SpectacleCore.videoMode
         && (SpectacleCore.viewerSubjectIsHistory || SpectacleCore.currentSession !== null)
+    // Copy, Save, Export, Hooks and OCR act on the subject only once its pixels are loaded.
+    readonly property bool subjectAvailable: !SpectacleCore.videoMode && SpectacleCore.viewerSubjectAvailable
+    // The plain arrows step through the history while the viewer shows an image. Text
+    // fields that have focus and open menus keep their arrows.
+    readonly property bool arrowsStepHistory: !root.editorActive && root.hasSubject
+        && !historyPanel.menuOpen && !appMenu.visible
+
     // Used in ViewerWindow::setMode()
     readonly property real minimumWidth: header.leftPadding + header.rightPadding + headerRow.minimumWidth
     readonly property real minimumHeight: header.implicitHeight + tabRow.height + footer.implicitHeight + Kirigami.Units.gridUnit * 8
@@ -53,27 +59,25 @@ EmptyPage {
         return Math.max(minimum, Math.min(value, maximum));
     }
 
-    function sessionIndex(session) {
-        for (let i = 0; i < tabRepeater.count; ++i) {
-            if (tabRepeater.itemAt(i)?.session === session)
-                return i;
-        }
-        return -1;
-    }
-
     function requestClose(session) {
-        if (session.dirty) {
-            closeDialog.session = session;
-            closeDialog.open();
-        } else {
-            SpectacleCore.closeSession(sessionIndex(session));
-        }
+        // The core asks about unsaved work, including a transform still in progress, and
+        // closes the tab; Cancel leaves that transform live.
+        SpectacleCore.requestCloseSession(session.sessionId);
     }
 
     // Inserted images arrive at their own size; the editor asks about an oversized one.
     function requestImageInsert(document, url, center) {
         if (root.editorActive && document && document === root.sessionDocument)
             SpectacleCore.insertImage(document, url, center);
+    }
+
+    onEditorActiveChanged: {
+        if (!editorActive) {
+            insertImageDialog.originDocument = null;
+            embedImageDialog.originDocument = null;
+            rasterizeDialog.close();
+            canvasSizeDialog.close();
+        }
     }
 
     Behavior on editReveal {
@@ -102,26 +106,81 @@ EmptyPage {
         anchors.fill: parent
         z: -1
         keys: ["text/uri-list"]
+        // Only a copy is ever made: a source that offers no copy must not be told it was moved.
+        function acceptable(event) {
+            return event.source !== contextWindow
+                && (event.supportedActions & Qt.CopyAction)
+                && event.urls.some(url => url.toString().startsWith("file:"));
+        }
         onEntered: (drag) => {
             // Drags this window started itself (a thumbnail, the preview) have nothing to open.
-            if (drag.source === contextWindow)
-                drag.accepted = false;
-            else
+            if (acceptable(drag))
                 drag.accept(Qt.CopyAction);
+            else
+                drag.accepted = false;
         }
         onDropped: (drop) => {
-            if (drop.source === contextWindow)
+            if (!acceptable(drop))
                 return;
-            drop.accept(Qt.CopyAction);
-            for (const url of drop.urls)
-                SpectacleCore.openImage(url);
+            let opened = false;
+            for (const url of drop.urls) {
+                if (url.toString().startsWith("file:"))
+                    opened = SpectacleCore.openImage(url) || opened;
+            }
+            // The source learns of a copy only if a tab really opened.
+            if (opened)
+                drop.accept(Qt.CopyAction);
         }
     }
 
     // Needed for scrolling via keyboard input
     Keys.priority: Keys.AfterItem
-    Keys.enabled: root.editorActive
-    Keys.forwardTo: contentLoader.item ? [contentLoader.item] : []
+    // A transform left live in viewer mode still answers Escape.
+    Keys.enabled: root.editorActive || (!SpectacleCore.videoMode && !SpectacleCore.viewerSubjectIsHistory
+        && !!SpectacleCore.currentSession?.document.transformActive)
+    Keys.forwardTo: root.editorActive && contentLoader.item ? [contentLoader.item] : []
+    Keys.onEscapePressed: event => {
+        // Keyboard activation of a tab's Close button can leave focus in the tab bar after Cancel.
+        const document = SpectacleCore.currentSession?.document;
+        if (document?.transformActive)
+            document.cancelSelectionTransform();
+        else
+            event.accepted = false;
+    }
+
+    // Tab navigation must bring the focused button into the clipped rail or panel,
+    // including both scroll axes when the window is short as well as narrow.
+    Connections {
+        target: root.Window.window
+        function onActiveFocusItemChanged() {
+            const item = root.Window.window?.activeFocusItem;
+            // Don't move a button or selected message text under the pointer.
+            // Raw TextEdits inside selectable labels have no focusReason.
+            if (!item || item.focusReason === Qt.MouseFocusReason
+                    || (item.focusReason === undefined && !item.activeFocusOnTab))
+                return;
+            let region = item?.parent;
+            while (region && region !== railFlickable && region !== rightColumn && region !== inlineMessageList)
+                region = region.parent;
+            if (!region)
+                return;
+
+            // Scroll inner lists and ScrollViews before mapping into the outer stack.
+            for (let view = item.parent; view !== region.parent; view = view.parent) {
+                if (!(view instanceof Flickable))
+                    continue;
+                const pos = item.mapToItem(view.contentItem, 0, 0);
+                if (view.contentWidth > view.width) {
+                    const x = root.clamp(view.contentX, pos.x + Math.min(item.width, view.width) - view.width, pos.x);
+                    view.contentX = root.clamp(x, view.originX, view.originX + view.contentWidth - view.width);
+                }
+                if (view.contentHeight > view.height) {
+                    const y = root.clamp(view.contentY, pos.y + Math.min(item.height, view.height) - view.height, pos.y);
+                    view.contentY = root.clamp(y, view.originY, view.originY + view.contentHeight - view.height);
+                }
+            }
+        }
+    }
 
     Dialogs.FileDialog {
         id: openDialog
@@ -141,7 +200,7 @@ EmptyPage {
         fileMode: Dialogs.FileDialog.OpenFile
         nameFilters: [i18nc("@item:inlistbox", "Images (*.png *.jpg *.jpeg *.webp *.bmp *.gif *.tif *.tiff)"), i18nc("@item:inlistbox", "All Files (*)")]
         onAccepted: {
-            if (originDocument && originDocument === root.sessionDocument && root.zoomView)
+            if (originDocument && originDocument === root.sessionDocument && root.canInsert)
                 root.zoomView.insertImage(selectedFile);
         }
     }
@@ -155,7 +214,7 @@ EmptyPage {
         fileMode: Dialogs.FileDialog.OpenFile
         nameFilters: [i18nc("@item:inlistbox", "Images (*.png *.jpg *.jpeg *.webp *.bmp *.gif *.tif *.tiff)"), i18nc("@item:inlistbox", "All Files (*)")]
         onAccepted: {
-            if (originDocument && originDocument === root.sessionDocument && root.zoomView)
+            if (originDocument && originDocument === root.sessionDocument && root.canInsert)
                 root.zoomView.embedImageFile(selectedFile);
         }
     }
@@ -249,7 +308,7 @@ EmptyPage {
         }
         onAccepted: {
             const document = targetDocument;
-            if (!document || document !== root.sessionDocument)
+            if (!root.editorActive || !document || document !== root.sessionDocument)
                 return;
             const canvas = document.canvasRect;
             document.resizeCanvas(Qt.rect(canvas.x, canvas.y,
@@ -303,7 +362,7 @@ EmptyPage {
         // Escape answers No, as in the capture overlay's copy of this question.
         onOpened: contentItem.forceActiveFocus()
         onAccepted: {
-            if (targetDocument && targetDocument === root.sessionDocument)
+            if (root.editorActive && targetDocument && targetDocument === root.sessionDocument)
                 targetDocument.rasterizeLayer(layerId);
         }
 
@@ -323,6 +382,8 @@ EmptyPage {
         target: root.sessionDocument
 
         function onRasterizeRequired(id) {
+            if (!root.editorActive)
+                return;
             rasterizeDialog.targetDocument = root.sessionDocument;
             rasterizeDialog.layerId = id;
             rasterizeDialog.open();
@@ -354,49 +415,14 @@ EmptyPage {
         // A question about one document must not stay open over another.
         function onCurrentSessionChanged() {
             const document = root.sessionDocument;
+            if (insertImageDialog.originDocument !== document)
+                insertImageDialog.originDocument = null;
+            if (embedImageDialog.originDocument !== document)
+                embedImageDialog.originDocument = null;
             if (rasterizeDialog.visible && rasterizeDialog.targetDocument !== document)
                 rasterizeDialog.close();
             if (canvasSizeDialog.visible && canvasSizeDialog.targetDocument !== document)
                 canvasSizeDialog.close();
-        }
-    }
-
-    QQC.Dialog {
-        id: closeDialog
-
-        property var session: null
-
-        title: i18nc("@title:window", "Save Changes?")
-        modal: true
-        anchors.centerIn: parent
-        width: Kirigami.Units.gridUnit * 20
-        onAboutToShow: width = root.messageDialogWidth
-        onClosed: session = null
-
-        contentItem: QQC.Label {
-            text: closeDialog.session
-                ? i18nc("@info %1 is a tab title", "%1 has unsaved changes.", closeDialog.session.title)
-                : ""
-            wrapMode: Text.Wrap
-        }
-
-        footer: QQC.DialogButtonBox {
-            standardButtons: QQC.DialogButtonBox.Save | QQC.DialogButtonBox.Discard | QQC.DialogButtonBox.Cancel
-            onClicked: (button) => {
-                const session = closeDialog.session;
-                const index = root.sessionIndex(session);
-                if (index >= 0 && button === standardButton(QQC.DialogButtonBox.Save)) {
-                    // Saving exports what the editor shows, so the tab being closed has to
-                    // be the edited one, with any open transform made permanent first.
-                    SpectacleCore.historyVisible = false;
-                    if (session.document.transformActive)
-                        session.document.commitSelectionTransform();
-                    SpectacleCore.saveAndCloseSession(index);
-                } else if (index >= 0 && button === standardButton(QQC.DialogButtonBox.Discard)) {
-                    SpectacleCore.closeSession(index, true);
-                }
-                closeDialog.close();
-            }
         }
     }
 
@@ -417,6 +443,7 @@ EmptyPage {
             anchors.top: parent.top
             anchors.bottom: parent.bottom
             width: Math.min(contentWidth, tabRow.width - newTabButton.width)
+            clip: true
 
             Repeater {
                 id: tabRepeater
@@ -449,6 +476,8 @@ EmptyPage {
                             display: QQC.AbstractButton.IconOnly
                             icon.name: "tab-close"
                             text: i18nc("@action:button", "Close Tab")
+                            // Cancelling the close prompt must leave Escape with the transform viewport.
+                            focusPolicy: Qt.TabFocus
                             onClicked: root.requestClose(tabButton.session)
                             QQC.ToolTip.text: text
                             QQC.ToolTip.visible: hovered
@@ -491,22 +520,18 @@ EmptyPage {
     Item {
         id: rail
 
-        // The rail's width is remembered once its tools exist, so the right column can
-        // budget for it the same way in both modes.
-        property real fullWidth: 0
+        // Budget for a full icon button and scrollbar before any document exists,
+        // so loading the rail or scrolling it cannot reflow the history grid.
+        readonly property real fullWidth: newTabButton.implicitWidth + railPane.leftPadding + railPane.rightPadding
+            + railScrollBar.implicitWidth
 
         anchors.left: parent.left
         anchors.top: tabRow.bottom
-        anchors.bottom: footer.top
-        width: railPane.implicitWidth * root.editReveal
+        anchors.bottom: inlineMessageList.top
+        width: railPane.width * root.editReveal
         visible: width > 0
+        enabled: root.editorActive
         clip: true
-
-        Binding on fullWidth {
-            when: railLoader.status === Loader.Ready
-            value: railPane.implicitWidth
-            restoreMode: Binding.RestoreNone
-        }
 
         QQC.Pane {
             id: railPane
@@ -514,26 +539,32 @@ EmptyPage {
             anchors.right: parent.right
             anchors.top: parent.top
             anchors.bottom: parent.bottom
-            width: implicitWidth
+            width: Math.max(newTabButton.implicitWidth, railLoader.implicitWidth) + leftPadding + rightPadding
+                + (railFlickable.interactive ? railScrollBar.implicitWidth : 0)
             padding: Kirigami.Units.smallSpacing
 
             // Short windows scroll the rail instead of cutting off its last tools.
             contentItem: Flickable {
                 id: railFlickable
 
-                implicitWidth: railLoader.implicitWidth
-                contentWidth: width
+                contentWidth: width - (interactive ? railScrollBar.implicitWidth : 0)
                 contentHeight: railLoader.implicitHeight
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
                 interactive: contentHeight > height
 
                 QQC.ScrollBar.vertical: QQC.ScrollBar {
+                    id: railScrollBar
+                    interactive: true
                     policy: railFlickable.interactive ? QQC.ScrollBar.AsNeeded : QQC.ScrollBar.AlwaysOff
                 }
 
                 Loader {
                     id: railLoader
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    // The tool grid offsets its tooltips by its parent's padding.
+                    readonly property real leftPadding: railPane.leftPadding
+                    readonly property real rightPadding: railPane.rightPadding + (railFlickable.interactive ? railScrollBar.implicitWidth : 0)
 
                     active: root.sessionDocument !== null && root.editReveal > 0
 
@@ -552,9 +583,10 @@ EmptyPage {
         id: railSeparator
 
         visible: rail.visible
+        width: visible ? implicitWidth : 0
         anchors.left: rail.right
         anchors.top: tabRow.bottom
-        anchors.bottom: footer.top
+        anchors.bottom: inlineMessageList.top
     }
 
     // The editor bar slides down from the tab bar, over the canvas column only.
@@ -566,6 +598,7 @@ EmptyPage {
         anchors.top: tabRow.bottom
         height: editorBar.implicitHeight * root.editReveal
         visible: height > 0
+        enabled: root.editorActive
         clip: true
 
         QQC.ToolBar {
@@ -576,6 +609,7 @@ EmptyPage {
             anchors.bottom: parent.bottom
 
             contentItem: Kirigami.ActionToolBar {
+                display: width < Kirigami.Units.gridUnit * 38 ? QQC.AbstractButton.IconOnly : QQC.AbstractButton.TextBesideIcon
                 actions: [
                     Kirigami.Action {
                         text: i18nc("@action:button", "Insert Image")
@@ -642,9 +676,11 @@ EmptyPage {
     InlineMessageList {
         id: inlineMessageList
 
-        anchors.left: railSeparator.right
-        anchors.right: rightColumnSeparator.left
-        anchors.top: editorBarSlot.bottom
+        // Give long errors the full window width, clear of the resize grips.
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: footer.top
+        maximumHeight: Math.max(0, (footer.y - editorBarSlot.y - editorBarSlot.height) / 3)
     }
 
     Kirigami.Separator {
@@ -653,7 +689,7 @@ EmptyPage {
         visible: rightColumn.visible
         anchors.right: rightColumn.left
         anchors.top: tabRow.bottom
-        anchors.bottom: footer.top
+        anchors.bottom: inlineMessageList.top
     }
 
     // Qt Quick never hit-tests a child outside its parent's bounds, so a wide grab area
@@ -696,28 +732,51 @@ EmptyPage {
 
     // History grid on top, then tool properties and layers. The column's width does not
     // depend on the mode, so the grid never reflows; edit mode only makes it shorter.
-    Item {
+    HistoryView {
+        id: historyPanel
+
+        editing: root.editorActive
+        visible: rightColumn.visible
+        anchors.right: parent.right
+        anchors.top: tabRow.bottom
+        anchors.bottom: rightColumn.top
+        width: rightColumn.width
+        clip: true
+    }
+
+    Flickable {
         id: rightColumn
 
         // Preferences set by dragging; the live sizes below are always clamped to fit.
-        property real panelWidth: Kirigami.Units.gridUnit * 22
+        property real panelWidth: 0
         property real propertiesHeight: 0
         property real layersHeight: 0
 
-        readonly property real availableWidth: root.width - rail.fullWidth - railSeparator.width - rightColumnSeparator.width
-        readonly property real minimumWidth: Math.min(Kirigami.Units.gridUnit * 14, availableWidth / 2)
-        readonly property real maximumWidth: Math.max(minimumWidth, availableWidth - Kirigami.Units.gridUnit * 6)
+        readonly property real availableWidth: Math.max(0, root.width - rail.fullWidth - railSeparator.implicitWidth - rightColumnSeparator.implicitWidth)
+        // Keep a complete ten-unit history cell. At narrow widths start at one cell
+        // rather than making the user drag the column out of the way of the canvas.
+        readonly property real cellWidth: Kirigami.Units.gridUnit * 10 + historyPanel.leftPadding + historyPanel.rightPadding
+        readonly property real minimumWidth: Math.min(cellWidth, maximumWidth)
+        readonly property real maximumWidth: Math.max(0, availableWidth - Kirigami.Units.gridUnit * 6)
+        readonly property real preferredWidth: Math.min(historyPanel.implicitWidth, availableWidth / 2)
 
         readonly property real gripHeight: Kirigami.Units.gridUnit
-        readonly property real historyMinimumHeight: Kirigami.Units.gridUnit * 6
-        readonly property real panelSpace: Math.max(0, height - historyMinimumHeight - gripHeight * (root.layersVisible ? 2 : 1) - layersRestore.implicitHeight * (root.layersVisible ? 0 : 1))
-        readonly property real minimumPanelHeight: Math.min(Kirigami.Units.gridUnit * 4, panelSpace / 2)
+        readonly property real availableHeight: Math.max(0, inlineMessageList.y - tabRow.y - tabRow.height)
+        readonly property real historyMinimumHeight: Math.min(Kirigami.Units.gridUnit * 6, availableHeight / 2)
+        // Properties scroll internally; Layers also needs its header, switch, one row,
+        // action row and horizontal scrollbar. Scroll the stack in a short window,
+        // rather than collapsing either panel or raising the window minimum on entry.
+        readonly property real minimumPropertiesHeight: Kirigami.Units.gridUnit * 7
+        readonly property real minimumLayersHeight: Kirigami.Units.gridUnit * 12
+        readonly property real fixedHeight: root.layersVisible ? 2 * gripHeight : gripHeight + layersRestore.implicitHeight
+        readonly property real panelSpace: Math.max(minimumPropertiesHeight + (root.layersVisible ? minimumLayersHeight : 0),
+                                                   availableHeight - historyMinimumHeight - fixedHeight)
         readonly property real layersExpanded: root.layersVisible
-            ? root.clamp(layersHeight > 0 ? layersHeight : Math.max(Kirigami.Units.gridUnit * 13, height * 0.38),
-                         minimumPanelHeight, panelSpace - minimumPanelHeight)
+            ? root.clamp(layersHeight > 0 ? layersHeight : Math.max(Kirigami.Units.gridUnit * 13, availableHeight * 0.38),
+                         minimumLayersHeight, panelSpace - minimumPropertiesHeight)
             : 0
-        readonly property real propertiesExpanded: root.clamp(propertiesHeight > 0 ? propertiesHeight : Math.min(height * 0.32, Kirigami.Units.gridUnit * 15),
-                                                              minimumPanelHeight, panelSpace - layersExpanded)
+        readonly property real propertiesExpanded: root.clamp(propertiesHeight > 0 ? propertiesHeight : Math.min(availableHeight * 0.32, Kirigami.Units.gridUnit * 15),
+                                                              minimumPropertiesHeight, panelSpace - layersExpanded)
 
         // A grab bar that resizes the panel below it by dragging. It reports how far the
         // pointer moved from its centre; the column turns that into a clamped height.
@@ -729,6 +788,7 @@ EmptyPage {
             anchors.left: parent.left
             anchors.right: parent.right
             visible: height > 0
+            enabled: root.editorActive
             clip: true
             z: 2
 
@@ -762,6 +822,7 @@ EmptyPage {
             property alias active: panelLoader.active
 
             clip: true
+            enabled: root.editorActive
             interactive: false
             // The panels pin their implicit width, so their real need is their content's.
             readonly property real neededWidth: panelLoader.item
@@ -773,6 +834,7 @@ EmptyPage {
 
             QQC.ScrollBar.horizontal: QQC.ScrollBar {
                 id: frameScrollBar
+                interactive: true
                 policy: frame.contentWidth > frame.width ? QQC.ScrollBar.AlwaysOn : QQC.ScrollBar.AlwaysOff
                 // The style draws the handle in palette.mid, which vanishes into dark panels;
                 // this bar is the only way to reach the hidden controls, so it must show.
@@ -789,27 +851,38 @@ EmptyPage {
         }
 
         visible: !SpectacleCore.videoMode
-        width: visible ? root.clamp(panelWidth, minimumWidth, maximumWidth) : 0
+        width: visible ? root.clamp(panelWidth > 0 ? panelWidth : preferredWidth, minimumWidth, maximumWidth) : 0
         anchors.right: parent.right
-        anchors.top: tabRow.bottom
-        anchors.bottom: footer.top
+        height: Math.min(availableHeight - historyMinimumHeight, contentHeight)
+        anchors.bottom: inlineMessageList.top
         clip: true
+        contentWidth: Math.max(0, width - (interactive ? columnScrollBar.implicitWidth : 0))
+        contentHeight: (fixedHeight + propertiesExpanded + layersExpanded) * root.editReveal
+        boundsBehavior: Flickable.StopAtBounds
+        // Leave mouse drags to the layer rows and resize grips; allow wheel and
+        // touch scrolling on the rest of the stack.
+        acceptedButtons: Qt.NoButton
+        flickableDirection: Flickable.VerticalFlick
+        interactive: contentHeight > height
+        readonly property real maximumContentY: Math.max(0, contentHeight - height)
+        onMaximumContentYChanged: {
+            if (contentY > maximumContentY)
+                contentY = maximumContentY;
+        }
 
-        HistoryView {
-            id: historyPanel
-
-            editing: root.editorActive
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.top: parent.top
-            anchors.bottom: propertiesGrip.top
+        QQC.ScrollBar.vertical: QQC.ScrollBar {
+            id: columnScrollBar
+            interactive: true
+            policy: rightColumn.interactive ? QQC.ScrollBar.AlwaysOn : QQC.ScrollBar.AlwaysOff
+            palette.mid: Kirigami.Theme.disabledTextColor
         }
 
         PanelGrip {
             id: propertiesGrip
 
             // 0 means "never dragged", so a drag bottoms out at the minimum, not at 0.
-            onDragged: (delta) => rightColumn.propertiesHeight = Math.max(rightColumn.minimumPanelHeight, 1, rightColumn.propertiesExpanded - delta)
+            onDragged: (delta) => rightColumn.propertiesHeight = root.clamp(rightColumn.propertiesExpanded - delta,
+                rightColumn.minimumPropertiesHeight, rightColumn.panelSpace - rightColumn.layersExpanded)
             height: rightColumn.gripHeight * root.editReveal
             anchors.bottom: propertiesSlot.top
         }
@@ -842,7 +915,8 @@ EmptyPage {
         PanelGrip {
             id: layersGrip
 
-            onDragged: (delta) => rightColumn.layersHeight = Math.max(rightColumn.minimumPanelHeight, 1, rightColumn.layersExpanded - delta)
+            onDragged: (delta) => rightColumn.layersHeight = root.clamp(rightColumn.layersExpanded - delta,
+                rightColumn.minimumLayersHeight, rightColumn.panelSpace - rightColumn.minimumPropertiesHeight)
             height: root.layersVisible ? rightColumn.gripHeight * root.editReveal : 0
             anchors.bottom: layersSlot.top
         }
@@ -880,6 +954,7 @@ EmptyPage {
             anchors.bottom: parent.bottom
             height: root.layersVisible ? 0 : implicitHeight * root.editReveal
             visible: height > 0
+            enabled: root.editorActive
             clip: true
             icon.name: "layer-visible-on"
             text: i18nc("@action:button", "Show Layers")
@@ -889,18 +964,19 @@ EmptyPage {
 
     Loader {
         id: contentLoader
+        clip: true
 
         anchors {
             left: railSeparator.right
             right: rightColumnSeparator.left
-            top: inlineMessageList.bottom
-            bottom: footer.top
+            top: editorBarSlot.bottom
+            bottom: inlineMessageList.top
         }
 
         // Viewer mode never shows the editor: its read-only preview holds only the image.
         sourceComponent: SpectacleCore.videoMode ? recordingViewComponent
             : root.editorActive ? screenshotViewComponent
-            : root.subjectAvailable ? previewComponent
+            : root.hasSubject ? previewComponent
             : emptyComponent
 
         Component {
@@ -1081,11 +1157,6 @@ EmptyPage {
         onActivated: SpectacleCore.currentSessionIndex = (SpectacleCore.currentSessionIndex - 1 + documentTabs.count) % documentTabs.count
     }
 
-    // The plain arrows step through the history while the viewer shows an image. Text
-    // fields that have focus and open menus keep their arrows.
-    readonly property bool arrowsStepHistory: !root.editorActive && root.subjectAvailable
-        && !historyPanel.menuOpen && !appMenu.visible
-
     Shortcut {
         enabled: root.arrowsStepHistory
         sequences: ["Left"]
@@ -1138,30 +1209,28 @@ EmptyPage {
             Kirigami.ActionToolBar {
                 id: actionBar
 
+                // KeepVisible only compacts Hooks; switch all seven actions to icons
+                // while there is still room for them, before Kirigami starts overflowing.
+                display: headerRow.width - headerRow.fixedWidth < Kirigami.Units.gridUnit * 40
+                    ? QQC.AbstractButton.IconOnly : QQC.AbstractButton.TextBesideIcon
                 Layout.fillWidth: false
                 Layout.preferredWidth: Math.max(Layout.minimumWidth, Math.min(maximumContentWidth, headerRow.width - headerRow.fixedWidth))
 
                 actions: [
-                    CopyImageAction {
-                        enabled: root.subjectAvailable
-                    },
+                    CopyImageAction {},
                     Kirigami.Action {
                         text: i18nc("@action:button", "Open")
                         icon.name: "document-open"
                         onTriggered: openDialog.open()
                     },
-                    SaveAction {
-                        enabled: root.subjectAvailable
-                    },
-                    SaveAsAction {
-                        enabled: SpectacleCore.videoMode ? recordingDone : root.subjectAvailable
-                    },
+                    SaveAction {},
+                    SaveAsAction {},
                     Kirigami.Action {
                         // FIXME: make export menu actually work with videos
                         enabled: root.subjectAvailable
                         icon.name: "document-share"
                         text: i18nc("@action", "Export")
-                        onTriggered: (source) => ExportMenu.popup(source && source.mapToGlobal ? source : actionBar)
+                        onTriggered: source => ExportMenu.popup(source instanceof QQC.ToolButton ? source : actionBar)
                     },
                     Kirigami.Action {
                         // Always on the bar, even with no hooks: its menu also opens the hook settings.
@@ -1170,9 +1239,7 @@ EmptyPage {
                         text: i18nc("@action", "Hooks")
                         onTriggered: (source) => HooksMenu.popup(source && source.mapToGlobal ? source : actionBar)
                     },
-                    OcrAction {
-                        enabled: root.subjectAvailable && SpectacleCore.ocrAvailable && SpectacleCore.ocrStatus !== 1
-                    }
+                    OcrAction { imageAvailable: root.subjectAvailable }
                 ]
             }
 
@@ -1196,11 +1263,8 @@ EmptyPage {
                 enabled: root.editorActive || root.subjectAvailable
                 onClicked: {
                     if (root.editorActive) {
-                        // Viewer mode cannot commit or cancel, so a transform in progress is
-                        // kept as the user sees it.
-                        const document = root.sessionDocument;
-                        if (document.transformActive)
-                            document.commitSelectionTransform();
+                        // A transform in progress stays live; Save commits it, and the
+                        // editor can still commit or cancel it on return.
                         SpectacleCore.historyVisible = true;
                     } else if (SpectacleCore.viewerSubjectIsHistory) {
                         // A previewed library file opens as a tab, or activates the tab that has it.
@@ -1263,8 +1327,8 @@ EmptyPage {
 
                     QQC.MenuItem {
                         icon.name: "help-contents"
-                        text: i18nc("@action:inmenu", "Spectacular Handbook")
-                        onTriggered: contextWindow.showHelp()
+                        text: i18nc("@action:inmenu", "Help")
+                        onTriggered: HelpMenu.popup(appMenuButton)
                     }
 
                     QQC.MenuItem {

@@ -8,7 +8,8 @@ import io.github.psychedelicshayna.spectacular
 Kirigami.Action {
     // We don't use this in video mode because you can't copy raw video to the
     // clipboard, or at least not elegantly.
-    enabled: !SpectacleCore.videoMode && (!SpectacleCore.historyVisible || SpectacleCore.history.currentAvailable)
+    // Otherwise it copies the viewer subject: a loaded history preview or the active tab.
+    enabled: !SpectacleCore.videoMode && SpectacleCore.viewerSubjectAvailable
     icon.name: "edit-copy"
     text: i18nc("@action", "Copy")
     onTriggered: contextWindow.copyImage()

@@ -19,8 +19,12 @@ Item {
     readonly property bool historySubject: SpectacleCore.viewerSubjectIsHistory
     // The tab provider renders on request, so every tab change or edit needs a new source.
     property int tabGeneration: 0
+    // What the view shows; zoom and scroll reset only when this changes.
+    property string subjectKey: ""
     readonly property Image image: historySubject ? historyImage : tabImage
-    readonly property size subjectSize: image.status === Image.Ready ? Qt.size(image.implicitWidth, image.implicitHeight) : Qt.size(0, 0)
+    // A reload keeps the last size, so the layout and zoom hold while the new pixels decode.
+    property size lastSize: Qt.size(0, 0)
+    readonly property size subjectSize: image.status === Image.Ready ? Qt.size(image.implicitWidth, image.implicitHeight) : lastSize
     readonly property bool viewportReady: flickable.width > 0 && flickable.height > 0 && subjectSize.width > 0 && subjectSize.height > 0
     // An image smaller than the view is shown at its own size, not blown up.
     readonly property real fitZoom: viewportReady ? Math.min(1, flickable.width / subjectSize.width, flickable.height / subjectSize.height) : 1
@@ -51,19 +55,32 @@ Item {
         zoomToPercent(currentZoom / 1.1);
     }
 
-    function restart() {
-        // A new generation reloads both images: the file may have been replaced in place.
+    function currentKey() {
+        if (historySubject)
+            return "history:" + SpectacleCore.viewerSubjectUrl.toString();
+        const session = SpectacleCore.currentSession;
+        return session ? "tab:" + session.sessionId : "";
+    }
+
+    function subjectChanged() {
+        const key = currentKey();
+        if (key === subjectKey)
+            return;
+        subjectKey = key;
+        lastSize = Qt.size(0, 0);
         ++tabGeneration;
         zoom = 0;
         flickable.contentX = 0;
         flickable.contentY = 0;
     }
 
+    Component.onCompleted: subjectChanged()
+
     Connections {
         target: SpectacleCore
 
         function onViewerSubjectChanged() {
-            root.restart();
+            root.subjectChanged();
         }
     }
 
@@ -72,6 +89,15 @@ Item {
 
         function onRevisionChanged() {
             ++root.tabGeneration;
+        }
+    }
+
+    Connections {
+        target: root.image
+
+        function onStatusChanged() {
+            if (root.image.status === Image.Ready)
+                root.lastSize = Qt.size(root.image.implicitWidth, root.image.implicitHeight);
         }
     }
 
@@ -111,11 +137,11 @@ Item {
 
                 anchors.fill: parent
                 visible: root.historySubject
-                // Through the exact-file provider: plain file loading may show an "@2x" sibling.
-                source: root.historySubject
-                    ? "image://historyfile/" + root.tabGeneration + "/" + encodeURIComponent(SpectacleCore.viewerSubjectUrl.toString())
-                    : ""
-                asynchronous: true
+                // The core decodes exactly the named file off the GUI thread and hands out each
+                // decoded revision under a new URL; Copy, Save and drag use the same revision.
+                // Empty while loading. Its provider serves the stored image only synchronously.
+                source: root.historySubject ? SpectacleCore.historyPreviewSource : ""
+                asynchronous: false
                 cache: false
                 smooth: true
                 mipmap: true
@@ -126,9 +152,13 @@ Item {
             property real stepAngle: 0
 
             target: null
+            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
             onWheel: (event) => {
                 if (event.modifiers & Qt.ControlModifier) {
-                    root.zoomToPercent(root.currentZoom * Math.pow(1.1, event.angleDelta.y / 120), Qt.point(event.x, event.y));
+                    // A notch zooms 10 %; a touchpad zooms in proportion to its scroll distance.
+                    const scrollStep = Math.max(1, Application.styleHints.wheelScrollLines) * Kirigami.Units.gridUnit;
+                    const steps = event.pixelDelta.y ? event.pixelDelta.y / scrollStep : event.angleDelta.y / 120;
+                    root.zoomToPercent(root.currentZoom * Math.pow(1.1, steps), Qt.point(event.x, event.y));
                     return;
                 }
                 // Down steps to the older image, up to the newer one.
@@ -174,7 +204,11 @@ Item {
     Kirigami.PlaceholderMessage {
         anchors.centerIn: parent
         width: Math.max(0, parent.width - Kirigami.Units.largeSpacing * 4)
+        // A history file the core could not decode has no preview source; one still loading
+        // keeps the previous picture's layout and shows nothing here.
         visible: root.image.status === Image.Error
+            || (root.historySubject && !SpectacleCore.historyPreviewLoading && !SpectacleCore.viewerSubjectAvailable
+                && SpectacleCore.historyPreviewSource.toString() === "")
         icon.name: "image-missing"
         text: i18nc("@info", "This image could not be opened")
         explanation: SpectacleCore.viewerSubjectUrl.toString() === "" ? "" : decodeURIComponent(SpectacleCore.viewerSubjectUrl.toString().replace(/^file:\/\//, ""))

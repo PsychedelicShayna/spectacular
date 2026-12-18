@@ -9,6 +9,7 @@
 
 #include "Config.h"
 #include "ExportHooks.h"
+#include "ExportManager.h"
 #include "Gui/ExportMenu.h"
 #include "InlineMessageModel.h"
 #include "SpectacleCore.h"
@@ -33,8 +34,9 @@ using namespace Qt::StringLiterals;
 
 namespace
 {
-// Only requested synchronously, on the GUI thread. Unlike a viewport grab,
-// the exported composition never contains selection or transform handles.
+// Only requested synchronously, on the GUI thread. Unlike a viewport grab, the composition
+// never contains selection or transform handles, and it is prepared exactly as Copy and
+// Save prepare it, so its size and 100 % zoom describe the exported pixels.
 class TabPreviewProvider final : public QQuickImageProvider
 {
 public:
@@ -45,8 +47,9 @@ public:
 
     QImage requestImage(const QString &, QSize *size, const QSize &) override
     {
-        const auto document = SpectacleCore::instance()->annotationDocument();
-        const QImage image = document ? document->renderToImage() : QImage();
+        // The current tab, never a pending capture that an open overlay is still editing.
+        const auto session = SpectacleCore::instance()->currentSession();
+        const QImage image = session ? ExportManager::exportedImage(session->renderImage()) : QImage();
         if (size) {
             *size = image.size();
         }
@@ -54,29 +57,28 @@ public:
     }
 };
 
-// Reads exactly the named file. Qt Quick's own file loading may substitute a sibling
-// "@2x" file on high-DPI screens, which would show a different image than Copy uses.
-class HistoryFileProvider final : public QQuickImageProvider
+// Reads exactly the named file. Given a file name, QImageReader retries "<name>.<suffix>"
+// siblings when the file cannot be opened, and Qt Quick's own loading may substitute an
+// "@2x" sibling; either would show or hand over an image other than the named one.
+QImage readExactFile(const QString &path, QString *error = nullptr)
 {
-public:
-    HistoryFileProvider()
-        : QQuickImageProvider(QQuickImageProvider::Image, QQmlImageProviderBase::ForceAsynchronousImageLoading)
-    {
-    }
-
-    // The id is "<generation>/<percent-encoded file URL>".
-    QImage requestImage(const QString &id, QSize *size, const QSize &) override
-    {
-        const QUrl url(QUrl::fromPercentEncoding(id.section(u'/', 1, -1).toUtf8()));
-        QImageReader reader(url.toLocalFile());
-        reader.setAutoTransform(true);
-        const QImage image = reader.read();
-        if (size) {
-            *size = image.size();
+    QFile file(path);
+    if (!QFileInfo(path).isFile() || !file.open(QIODevice::ReadOnly)) {
+        if (error) {
+            *error = file.errorString();
         }
-        return image;
+        return {};
     }
-};
+    // Given a QFile, Qt still takes its suffix as a hint and falls back to the content.
+    QImageReader reader(&file);
+    reader.setAutoTransform(true);
+    const QImage image = reader.read();
+    if (image.isNull() && error) {
+        *error = reader.errorString();
+    }
+    return image;
+}
+
 }
 
 ViewerWindow *ViewerWindow::s_viewerWindowInstance = nullptr;
@@ -88,10 +90,35 @@ ViewerWindow::ViewerWindow(Mode mode, QQmlEngine *engine, QWindow *parent)
     s_viewerWindowInstance = this;
 
     // Set up shortcuts. We won't need to access these again and the memory will be managed by Qt.
-    new QShortcut(QKeySequence::Save, this, this, &ViewerWindow::save);
-    new QShortcut(QKeySequence::SaveAs, this, this, &ViewerWindow::saveAs);
-    new QShortcut(QKeySequence::Copy, this, this, &ViewerWindow::copyImage);
-    new QShortcut(QKeySequence::Print, this, this, &ViewerWindow::showPrintDialog);
+    // Image exports need an image to act on: an empty viewer, or one showing a recording, ignores
+    // them instead of acting on a tab that is not on screen. Save As also saves a recording.
+    const auto whenImage = [this](void (ViewerWindow::*action)(), bool videoToo) {
+        return [this, action, videoToo] {
+            auto core = SpectacleCore::instance();
+            if (core->videoMode() ? videoToo : core->viewerSubjectAvailable()) {
+                (this->*action)();
+            }
+        };
+    };
+    new QShortcut(QKeySequence::Save, this, this, [this] {
+        auto core = SpectacleCore::instance();
+        if (!core->videoMode() && core->currentSession() && !(core->historyVisible() && core->viewerSubjectIsHistory())) {
+            save();
+        }
+    });
+    new QShortcut(QKeySequence::SaveAs, this, this, whenImage(&ViewerWindow::saveAs, true));
+    new QShortcut(QKeySequence::Copy, this, this, whenImage(&ViewerWindow::copyImage, false));
+    new QShortcut(QKeySequence::Print, this, this, whenImage(&ViewerWindow::showPrintDialog, false));
+    // Closing a tab and quitting share the core's one close path, which asks about unsaved work.
+    new QShortcut(QKeySequence::Close, this, this, [] {
+        auto core = SpectacleCore::instance();
+        if (auto session = core->currentSession(); session && !core->videoMode()) {
+            core->requestCloseSession(session->sessionId());
+        }
+    });
+    new QShortcut(QKeySequence::Quit, this, this, [] {
+        SpectacleCore::instance()->requestQuit();
+    });
 
     m_context->setContextObject(this); // Must be before QML is initialized
 
@@ -178,7 +205,6 @@ void ViewerWindow::setMode(ViewerWindow::Mode mode)
     } else if (mode == Viewer) {
         if (!engine()->imageProvider(u"tabpreview"_s)) {
             engine()->addImageProvider(u"tabpreview"_s, new TabPreviewProvider);
-            engine()->addImageProvider(u"historyfile"_s, new HistoryFileProvider);
         }
         setBackgroundColorRole(QPalette::Base);
         QVariantMap initialProperties = {// Set the parent in initialProperties to avoid having
@@ -231,18 +257,29 @@ void ViewerWindow::startDrag()
     auto core = SpectacleCore::instance();
     if (core->videoMode()) {
         if (hasCompletedVideo()) {
-            dragFile(core->currentVideo(), true);
+            dragFile(core->currentVideo(), DragKind::Video, true);
         }
         return;
     }
 
+    // The subject as shown: the active tab's composition, or the decoded revision of the
+    // previewed history file, which may differ from the file if it changed on disk since.
     const auto target = core->exportTarget();
     if (target.image.isNull()) {
         return;
     }
-    // An editor drag always exports the composition, even for an unchanged tab.
-    const bool useFile = core->historyVisible() && !target.dirty && target.saveUrl.isLocalFile() && QFileInfo(target.saveUrl.toLocalFile()).isFile();
-    dragFile(useFile ? target.saveUrl : ExportManager::instance()->tempSave(target), true);
+    // The subject's own file is handed over only while it still holds exactly the pixels
+    // shown; it may have been replaced on disk or saved lossily. Otherwise, and always
+    // from the editor, the composition is staged as a PNG that lives as long as the drag.
+    const QImage shown = ExportManager::exportedImage(target.image);
+    if (core->historyVisible() && !target.dirty && fileHoldsPixels(target.saveUrl, shown)) {
+        dragFile(target.saveUrl, DragKind::Image, true, shown);
+        return;
+    }
+    const auto lease = ExportManager::instance()->tempLease(target);
+    if (lease) {
+        dragFile(QUrl::fromLocalFile(lease->fileName()), DragKind::Image, true, shown);
+    }
 }
 
 void ViewerWindow::startHistoryDrag(const QUrl &url)
@@ -250,28 +287,41 @@ void ViewerWindow::startHistoryDrag(const QUrl &url)
     if (m_mode == Dialog || !url.isLocalFile() || !QFileInfo(url.toLocalFile()).isFile()) {
         return;
     }
-    dragFile(url, false);
+    dragFile(url, DragKind::Image, false);
 }
 
-void ViewerWindow::dragFile(const QUrl &url, bool shownImage)
+bool ViewerWindow::fileHoldsPixels(const QUrl &url, const QImage &pixels)
+{
+    if (!url.isLocalFile() || pixels.isNull()) {
+        return false;
+    }
+    const QImage file = readExactFile(url.toLocalFile());
+    if (file.size() != pixels.size()) {
+        return false;
+    }
+    return file.convertToFormat(QImage::Format_ARGB32_Premultiplied) == pixels.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+}
+
+void ViewerWindow::dragFile(const QUrl &url, DragKind kind, bool shownImage, const QImage &pixels)
 {
     if (!url.isValid()) {
         return;
     }
 
-    // Pixels come from the file being handed over, which the export already scaled and
-    // stripped of capture metadata, so both representations are the same image. A
+    // The image data is the pixels the file holds: a caller that already compared or wrote
+    // them passes them in; otherwise they are read from the file being handed over. A
     // recording may live at a remote URL; it is handed over without being read.
-    const bool video = SpectacleCore::instance()->videoMode();
-    QImage image;
-    if (!video) {
+    const bool video = kind == DragKind::Video;
+    QImage image = pixels;
+    if (!video && image.isNull()) {
         if (!url.isLocalFile()) {
             return;
         }
-        QImageReader reader(url.toLocalFile());
-        reader.setAutoTransform(true);
-        image = reader.read();
+        QString error;
+        image = readExactFile(url.toLocalFile(), &error);
         if (image.isNull()) {
+            InlineMessageModel::instance()->push(InlineMessageModel::Error,
+                                                 i18nc("@info", "Could not read %1 to drag it: %2", url.toLocalFile(), error));
             return;
         }
     }
@@ -321,6 +371,12 @@ bool ViewerWindow::event(QEvent *event)
     }
     if (event->type() == QEvent::Drop) {
         m_dropModifiers = static_cast<QDropEvent *>(event)->modifiers();
+    }
+    if (m_mode == Viewer && event->type() == QEvent::Close && !SpectacleCore::instance()->quitApproved()) {
+        // The window closes only once every tab is saved or discarded; the core closes it then.
+        event->ignore();
+        SpectacleCore::instance()->requestQuit();
+        return true;
     }
     // Save window state when the window closes
     if (m_mode == Viewer && (event->type() == QEvent::Hide || event->type() == QEvent::Close)) {

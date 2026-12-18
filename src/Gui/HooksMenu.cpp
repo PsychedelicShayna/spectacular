@@ -5,7 +5,6 @@
 #include "HooksMenu.h"
 #include "CaptureWindow.h"
 #include "ExportHooks.h"
-#include "Gui/InlineMessageModel.h"
 #include "SettingsDialog/SettingsDialog.h"
 #include "SpectacleCore.h"
 #include "WidgetWindowUtils.h"
@@ -24,9 +23,6 @@ HooksMenu::HooksMenu(QWidget *parent)
     setTitle(i18nc("@title:menu", "Hooks"));
     setIcon(QIcon::fromTheme(u"system-run"_s));
 
-    connect(ExportHookRunner::instance(), &ExportHookRunner::failed, this, [](const QString &message) {
-        InlineMessageModel::instance()->push(InlineMessageModel::Error, message);
-    });
     // Rebuilt on every opening so hooks edited in the settings appear without a restart.
     connect(this, &QMenu::aboutToShow, this, &HooksMenu::rebuildHooks);
     rebuildHooks();
@@ -57,26 +53,40 @@ void HooksMenu::rebuildHooks()
 {
     clear();
 
-    // Hooks run on an image; a recording on screen has none to give them.
-    const bool imageAvailable = !SpectacleCore::instance()->videoMode();
+    // Hooks run on an image: the overlay's region, or a viewer subject whose pixels are loaded.
+    auto core = SpectacleCore::instance();
+    const bool hasSubject = !core->videoMode() && (qobject_cast<CaptureWindow *>(getWidgetTransientParent(this)) || core->viewerSubjectAvailable());
     const auto hooks = ExportHookStore::enabledHooks();
     for (const auto &hook : hooks) {
         auto action = addAction(QIcon::fromTheme(hook.iconName.isEmpty() ? u"system-run"_s : hook.iconName), hook.name);
-        action->setEnabled(imageAvailable);
+        action->setEnabled(hasSubject);
         connect(action, &QAction::triggered, this, [this, hook] {
-            auto captureWindow = qobject_cast<CaptureWindow *>(getWidgetTransientParent(this));
-            if (captureWindow && !captureWindow->accept()) {
+            auto core = SpectacleCore::instance();
+            std::optional<ExportManager::ExportTarget> target;
+            if (qobject_cast<CaptureWindow *>(getWidgetTransientParent(this))) {
+                target = core->acceptOverlayForExport();
+            } else if (core->viewerSubjectAvailable()) {
+                target = core->exportTarget();
+            }
+            if (!target || target->image.isNull()) {
                 return;
             }
-            const auto target = SpectacleCore::instance()->exportTarget();
-            QUrl url = !target.dirty ? target.saveUrl : QUrl();
-            if (url.isEmpty() || !url.isLocalFile()) {
-                url = ExportManager::instance()->tempSave(target);
+            // A saved, unchanged file is handed over as it is; otherwise the hook reads a
+            // temporary copy that stays until the hook has finished.
+            std::shared_ptr<QFile> lease;
+            QString path = !target->dirty && target->saveUrl.isLocalFile() ? target->saveUrl.toLocalFile() : QString();
+            if (path.isEmpty()) {
+                lease = ExportManager::instance()->tempLease(*target);
+                if (!lease) {
+                    return;
+                }
+                path = lease->fileName();
             }
-            if (!url.isLocalFile()) {
-                return;
-            }
-            ExportHookRunner::instance()->run(hook, url.toLocalFile());
+            // A hook still running when its tab closes reports nothing about that tab.
+            auto isLive = [sessionId = target->sessionId] {
+                return !sessionId || SpectacleCore::instance()->documents()->sessionById(sessionId);
+            };
+            ExportHookRunner::instance()->run(hook, path, isLive, std::move(lease));
         });
     }
 

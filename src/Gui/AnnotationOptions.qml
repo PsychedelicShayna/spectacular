@@ -423,11 +423,9 @@ QtObject {
         }
     }
 
-    // Emitted by the session core before a document is saved, exported or closed. Builds whose
-    // core lacks the signal simply never call this.
+    // Emitted by the session core before a document is saved, exported or closed.
     readonly property Connections coreConnections: Connections {
         target: SpectacleCore
-        ignoreUnknownSignals: true
         function onPendingEditsFlushRequested() {
             root.flush();
         }

@@ -48,7 +48,6 @@ private:
     explicit ExportMenu(QWidget *parent = nullptr);
     ~ExportMenu();
 
-    Q_SLOT void onImageChanged();
     Q_SLOT void openScreenshotsFolder();
     Q_SLOT void buildOcrLanguageSubmenu();
     Q_SLOT void triggerExtraction(const QString &languageCode);
@@ -60,8 +59,9 @@ private:
     void loadPurposeMenu();
     void loadPurposeItems();
 
-    bool mUpdatedImageAvailable;
     std::unique_ptr<Purpose::Menu> mPurposeMenu;
+    // The copy being shared, kept until the destination has read it.
+    std::shared_ptr<QFile> mSharedFile;
 #endif
     QMenu *m_ocrLanguageMenu = nullptr;
 };
