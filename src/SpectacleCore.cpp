@@ -143,13 +143,21 @@ SpectacleCore::SpectacleCore(QObject *parent)
 
     // essential connections
     connect(SelectionEditor::instance(), &SelectionEditor::accepted, this, [this](const QRectF &rect, ExportManager::Actions actions) {
+        // A text extraction belongs to this acceptance only.
+        const auto ocrLanguage = std::exchange(m_pendingOcr, std::nullopt);
+        if (m_overlayGeneration != m_captureGeneration) {
+            // A replacement capture is already on its way; this overlay cannot stand in for it.
+            return;
+        }
         // Keep teardown out of the input handler, but never apply its rectangle to
-        // a replacement capture or consume that capture's output destination.
+        // another overlay or capture, or consume that capture's output destination.
         const auto generation = m_captureGeneration;
+        const auto overlay = m_overlayId;
         const QPointer<AnnotationDocument> pending = m_pendingDocument.get();
         const bool video = m_videoMode;
-        QMetaObject::invokeMethod(this, [this, rect, actions, generation, pending, video] {
-            if (generation != m_captureGeneration || video != m_videoMode || (!video && (!pending || pending != m_pendingDocument.get()))) {
+        QMetaObject::invokeMethod(this, [this, rect, actions, generation, overlay, pending, video, ocrLanguage] {
+            if (generation != m_captureGeneration || overlay != m_overlayId || video != m_videoMode
+                || (!video && (!pending || pending != m_pendingDocument.get()))) {
                 return;
             }
             m_returnToViewer = m_startMode == StartMode::Gui;
@@ -196,14 +204,13 @@ SpectacleCore::SpectacleCore(QObject *parent)
                 setHistoryVisible(false);
                 syncExportImage();
                 auto exportActions = actions & ExportManager::AnyAction ? actions : autoExportActions();
-                if (m_ocrExportInProgress) {
+                if (ocrLanguage) {
                     if (Settings::closeAfterOcr()) {
                         exportActions.setFlag(ExportManager::Action::Save, false);
                         exportActions.setFlag(ExportManager::Action::CopyPath, false);
                         m_quitAfterOcr = true;
                     }
                     exportActions.setFlag(ExportManager::Action::CopyImage, false);
-                    m_ocrExportInProgress = false;
                 }
                 const bool userAction = exportActions.testFlag(ExportManager::UserAction);
                 const bool terminalCopy = userAction && exportActions.testFlag(ExportManager::CopyImage) && !exportActions.testAnyFlags(ExportManager::AnySave);
@@ -214,6 +221,9 @@ SpectacleCore::SpectacleCore(QObject *parent)
                 const auto target = exportTarget();
                 ExportManager::instance()->scanQRCode(target);
                 ExportManager::instance()->exportImage(target, exportActions, outputUrl());
+                if (ocrLanguage) {
+                    performOcrExtraction(*ocrLanguage);
+                }
             }
         }, Qt::QueuedConnection);
     });
@@ -317,7 +327,9 @@ SpectacleCore::SpectacleCore(QObject *parent)
         }
         }
     };
-    connect(imagePlatform, &ImagePlatform::newScreenshotFailed, this, [onScreenshotOrRecordingFailed](const QString message) {
+    connect(imagePlatform, &ImagePlatform::newScreenshotFailed, this, [this, onScreenshotOrRecordingFailed](const QString message) {
+        // An overlay the failed replacement left on screen is the current capture again.
+        m_overlayGeneration = m_captureGeneration;
         auto uiMessage = i18nc("@info", "An error occurred while taking a screenshot.");
         onScreenshotOrRecordingFailed(message, uiMessage, &SpectacleCore::dbusScreenshotFailed);
     });
@@ -858,19 +870,12 @@ bool SpectacleCore::startOcrExtraction(const QString &languageCode)
         auto selectionEditor = SelectionEditor::instance();
         auto inlineMessages = InlineMessageModel::instance();
 
-        m_ocrExportInProgress = true;
+        m_pendingOcr = languageCode;
         if (!selectionEditor->acceptSelection(ExportManager::UserAction)) {
-            m_ocrExportInProgress = false;
+            m_pendingOcr.reset();
             inlineMessages->push(InlineMessageModel::Error, i18nc("@info", "Please select a region before extracting text"));
             return false;
         }
-
-        QMetaObject::invokeMethod(
-            this,
-            [this, languageCode]() {
-                performOcrExtraction(languageCode);
-            },
-            Qt::QueuedConnection);
         return true;
     }
 
@@ -1742,6 +1747,8 @@ void SpectacleCore::cancelScreenshot()
     }
 
     if (currentTime > 0) {
+        // Only a countdown was cancelled; an overlay left on screen is current again.
+        m_overlayGeneration = m_captureGeneration;
         SpectacleWindow::setTitleForAll(SpectacleWindow::Previous);
         if (auto viewer = ViewerWindow::instance()) {
             viewer->unminimize();
@@ -2036,6 +2043,8 @@ void SpectacleCore::initCaptureWindows(CaptureWindow::Mode mode)
         }
         m_captureWindows.emplace_back(CaptureWindow::makeUnique(mode, screen, engine, origin));
     }
+    ++m_overlayId;
+    m_overlayGeneration = m_captureGeneration;
 }
 
 void SpectacleCore::initViewerWindow(ViewerWindow::Mode mode)
@@ -2061,12 +2070,14 @@ void SpectacleCore::initViewerWindow(ViewerWindow::Mode mode)
 void SpectacleCore::deleteCaptureWindows()
 {
     m_captureWindows.clear();
+    ++m_overlayId;
 }
 
 void SpectacleCore::deleteWindows()
 {
     m_viewerWindow.reset();
     m_captureWindows.clear();
+    ++m_overlayId;
 }
 
 void SpectacleCore::unityLauncherUpdate(const QVariantMap &properties) const

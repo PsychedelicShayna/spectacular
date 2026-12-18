@@ -14,6 +14,8 @@
 #include <QTimer>
 #include <QVariantAnimation>
 
+#include <optional>
+
 #include "CaptureModeModel.h"
 #include "CommandLineOptions.h"
 #include "DocumentSession.h"
@@ -214,7 +216,8 @@ private:
     QPointF m_pendingOrigin;
     StartMode m_startMode = StartMode::Gui;
     bool m_returnToViewer = false;
-    bool m_ocrExportInProgress = false;
+    // The language of a text extraction waiting for the overlay's acceptance.
+    std::optional<QString> m_pendingOcr;
     bool m_historyVisible = false;
     bool m_quitAfterOcr = false;
     QUrl m_screenCaptureUrl;
@@ -225,6 +228,10 @@ private:
     std::unique_ptr<QVariantAnimation> m_delayAnimation;
     QTimer m_grabTimer;
     quint64 m_captureGeneration = 0;
+    // Changes whenever the set of capture windows is created or destroyed.
+    quint64 m_overlayId = 0;
+    // The capture request the current capture windows belong to.
+    quint64 m_overlayGeneration = 0;
     std::unique_ptr<QEventLoopLocker> m_eventLoopLocker;
 
     // Use ViewerWindow::instance() to get the viewer window.

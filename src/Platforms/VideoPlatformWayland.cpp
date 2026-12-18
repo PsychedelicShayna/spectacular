@@ -140,6 +140,9 @@ VideoPlatformWayland::~VideoPlatformWayland()
 
 void VideoPlatformWayland::initialize()
 {
+    if (m_recorder) {
+        return;
+    }
     m_recorder = std::make_unique<PipeWireRecord>();
     connect(m_recorder.get(), &PipeWireRecord::stateChanged, this, &VideoPlatformWayland::recorderStateChanged);
     connect(m_recorder.get(), &PipeWireRecord::errorFound, this, [this](const QString &error) {
@@ -182,7 +185,11 @@ void VideoPlatformWayland::startRecording(const QUrl &fileUrl, RecordingMode rec
         Q_EMIT recordingCanceled(u"Recording canceled: No recording mode"_s);
         return;
     }
-    if (!m_screencasting->isAvailable() || !m_recorder) {
+    if (!m_recorder) {
+        // A command-line request can arrive before the queued start-up call.
+        initialize();
+    }
+    if (!m_screencasting->isAvailable()) {
         Q_EMIT recordingFailed(i18nc("@info", "KWin Screencasting is not available."));
         return;
     }
