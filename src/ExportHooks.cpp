@@ -9,8 +9,13 @@
 #include <KConfigGroup>
 #include <KLocalizedString>
 
+#include <QCoreApplication>
+#include <QEventLoopLocker>
 #include <QProcess>
 #include <QUuid>
+
+#include <optional>
+#include <utility>
 
 using namespace Qt::StringLiterals;
 
@@ -24,6 +29,15 @@ QString hookGroup(const QString &id)
 {
     return u"ExportHook/" % id;
 }
+
+struct HookRun {
+    // Keep the named file and the application loop alive while the child can use the path.
+    std::shared_ptr<QFile> lease;
+    std::optional<QEventLoopLocker> loopLock{std::in_place};
+    QByteArray standardError;
+    QString name;
+    std::function<bool()> isLive;
+};
 }
 
 const QLatin1String ExportHook::filePlaceholder{"{file}"};
@@ -143,49 +157,55 @@ ExportHookRunner *ExportHookRunner::instance()
     return &self;
 }
 
-void ExportHookRunner::run(const ExportHook &hook, const QString &filePath)
+void ExportHookRunner::run(const ExportHook &hook, const QString &filePath, std::function<bool()> isLive, std::shared_ptr<QFile> lease)
 {
     if (!hook.isValid() || filePath.isEmpty()) {
         return;
     }
 
     auto process = new QProcess(this);
-    auto standardError = std::make_shared<QByteArray>();
+    auto run = std::make_shared<HookRun>();
+    run->lease = std::move(lease);
+    run->name = hook.name;
+    run->isLive = std::move(isLive);
     process->setProgram(hook.program);
     process->setArguments(ExportHook::resolveArguments(hook.arguments, filePath));
+    process->setStandardOutputFile(QProcess::nullDevice());
 
-    connect(process, &QProcess::readyReadStandardOutput, process, [process] {
-        // Keep the pipe drained so a chatty hook cannot block on a full buffer.
-        process->readAllStandardOutput();
+    // Explicit quit can override an application locker. Release it before the application is destroyed.
+    connect(QCoreApplication::instance(), &QCoreApplication::aboutToQuit, process, [run] {
+        run->loopLock.reset();
     });
-    connect(process, &QProcess::readyReadStandardError, process, [process, standardError] {
-        standardError->append(process->readAllStandardError());
-        const auto excess = standardError->size() - s_maxRetainedStandardError;
+    const auto drainStandardError = [process, run] {
+        auto &standardError = run->standardError;
+        standardError.append(process->readAllStandardError());
+        const auto excess = standardError.size() - s_maxRetainedStandardError;
         if (excess > 0) {
-            standardError->remove(0, excess);
+            standardError.remove(0, excess);
         }
-    });
-    connect(process, &QProcess::errorOccurred, this, [this, process, name = hook.name](QProcess::ProcessError error) {
+    };
+    connect(process, &QProcess::readyReadStandardError, process, drainStandardError);
+    connect(process, &QProcess::errorOccurred, this, [this, process, run](QProcess::ProcessError error) {
+        // A crash also emits errorOccurred, but finished is the terminal notification for it.
         if (error != QProcess::FailedToStart) {
             return;
         }
-        Q_EMIT failed(i18nc("@info", "Export hook “%1” could not start: %2", name, process->errorString()));
-    });
-    connect(process, &QProcess::finished, this, [this, process, standardError, name = hook.name](int exitCode, QProcess::ExitStatus status) {
-        if (status == QProcess::NormalExit && exitCode == 0) {
-            process->deleteLater();
-            return;
-        }
-        if (status == QProcess::NormalExit) {
-            const auto detail = QString::fromLocal8Bit(*standardError).trimmed();
-            Q_EMIT failed(i18nc("@info", "Export hook “%1” failed with exit code %2: %3", name, QString::number(exitCode), detail));
+        if (!run->isLive || run->isLive()) {
+            Q_EMIT failed(i18nc("@info", "Export hook “%1” could not start: %2", run->name, process->errorString()));
         }
         process->deleteLater();
     });
-    connect(process, &QProcess::errorOccurred, process, [process](QProcess::ProcessError error) {
-        if (error == QProcess::FailedToStart) {
-            process->deleteLater();
+    connect(process, &QProcess::finished, this, [this, process, run, drainStandardError](int exitCode, QProcess::ExitStatus status) {
+        if ((status == QProcess::CrashExit || exitCode != 0) && (!run->isLive || run->isLive())) {
+            drainStandardError();
+            const auto detail = QString::fromLocal8Bit(run->standardError).trimmed();
+            if (status == QProcess::CrashExit) {
+                Q_EMIT failed(i18nc("@info", "Export hook “%1” crashed: %2", run->name, detail));
+            } else {
+                Q_EMIT failed(i18nc("@info", "Export hook “%1” failed with exit code %2: %3", run->name, QString::number(exitCode), detail));
+            }
         }
+        process->deleteLater();
     });
 
     process->start();

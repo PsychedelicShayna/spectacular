@@ -11,8 +11,35 @@ Use the overflow menu for actions that no longer fit on the toolbar. Drag the
 grips beside history and between the editor panels to resize them. Scroll long
 messages to read the details without losing the canvas.
 
-History is read-only. Use **Save As** to write a copy, or open an image in
-the editor to change it.
+## Where captures go
+
+Every capture you accept, or save from the capture overlay, is written straight
+into your screenshot folder (the Save Location setting) using the filename
+template, and the history grid lists those files newest first. There is no
+hidden copy. Deleting a file removes its entry, but temporarily unavailable
+folders keep their entries. Copying from the overlay puts the image on the
+clipboard and writes nothing. Turn off **Save file to default folder** to keep
+new captures as unsaved tabs until you save them.
+
+Use **Save As** to make a separate copy of a history preview. After saving a
+tab under a new name, opening its original file shows the original again.
+
+`<#>` in the template continues from the highest number already in the folder,
+whatever date the earlier files carry, so a template such as
+`<#>_flamesnip_<yyyy>-<MM>-<dd>_<HH>-<mm>-<ss>` picks up an existing flamesnip
+numbering. History from older builds, which kept its own copies under
+`~/.local/share/spectacular/history/files`, is moved into the screenshot folder
+the first time this version starts.
+
+## Tabs and closing
+
+Each capture or opened image is a tab. Closing a tab with unsaved changes asks
+whether to **Save**, **Discard** or **Cancel**; closing the window or quitting
+with unsaved tabs asks once, with **Save All**, **Discard All** and **Cancel**.
+A save that is cancelled or fails keeps every tab open. Running
+`spectacular -r` while the window is open takes a new capture without closing
+any tab, and the first time the window opens it appears on the screen where the
+capture was taken.
 
 ## Get help
 You can get help in :

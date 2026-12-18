@@ -5,6 +5,8 @@
 
 #pragma once
 
+#include "ImageMetaData.h"
+
 #include <Kollage/AnnotationDocument>
 
 #include <QAbstractListModel>
@@ -15,11 +17,27 @@
 
 #include <memory>
 
+/**
+ * Screen geometry a capture came from. Opened files carry none: arbitrary text chunks from a file
+ * on disk must not turn into filename titles or export scaling.
+ */
+struct CaptureMetadata {
+    QString windowTitle;
+    /// Global logical position of the document's origin (the source image's top left).
+    QPointF origin;
+    ImageMetaData::SubGeometryList subGeometry;
+
+    static CaptureMetadata fromImage(const QImage &image);
+    /// Renders document with the metadata of the part of the capture its canvas now covers.
+    static QImage render(const AnnotationDocument &document, const CaptureMetadata &metadata);
+};
+
 class DocumentSession : public QObject
 {
     Q_OBJECT
     QML_ELEMENT
     QML_UNCREATABLE("Document sessions are owned by Spectacular")
+    Q_PROPERTY(quint64 sessionId READ sessionId CONSTANT FINAL)
     Q_PROPERTY(DocumentOrigin origin READ origin CONSTANT FINAL)
     Q_PROPERTY(AnnotationDocument *document READ document CONSTANT FINAL)
     Q_PROPERTY(QUrl sourceUrl READ sourceUrl CONSTANT FINAL)
@@ -38,7 +56,6 @@ public:
         Capture,
         OpenedFile,
         BlankCanvas,
-        HistoryFile,
     };
     Q_ENUM(DocumentOrigin)
 
@@ -51,10 +68,13 @@ public:
                              const QDateTime &timestamp = QDateTime::currentDateTime(),
                              QObject *parent = nullptr);
 
+    quint64 sessionId() const;
     DocumentOrigin origin() const;
     AnnotationDocument *document() const;
     QUrl sourceUrl() const;
     QUrl saveUrl() const;
+    // Save As transfers ownership to the new file; sourceUrl remains provenance only.
+    QUrl ownedUrl() const;
     QUrl suggestedSaveUrl() const;
     QUrl saveDialogUrl() const;
     QString historyId() const;
@@ -72,6 +92,9 @@ public:
     void setZoom(qreal zoom);
     void setViewportPosition(const QPointF &position);
     void markClean(quint64 revision);
+    void setCaptureMetadata(const CaptureMetadata &metadata);
+    /// The composed image to save, copy or share, carrying its capture metadata.
+    QImage renderImage() const;
 
 Q_SIGNALS:
     void saveUrlChanged();
@@ -84,6 +107,7 @@ Q_SIGNALS:
     void viewportPositionChanged();
 
 private:
+    const quint64 m_sessionId;
     DocumentOrigin m_origin;
     std::unique_ptr<AnnotationDocument> m_document;
     QUrl m_sourceUrl;
@@ -96,6 +120,7 @@ private:
     bool m_baseDirty = false;
     qreal m_zoom = 0;
     QPointF m_viewportPosition;
+    CaptureMetadata m_captureMetadata;
 };
 
 class DocumentSessionModel : public QAbstractListModel
@@ -123,6 +148,7 @@ public:
     QHash<int, QByteArray> roleNames() const override;
 
     DocumentSession *at(int index) const;
+    Q_INVOKABLE DocumentSession *sessionById(quint64 id) const;
     int indexOf(const DocumentSession *session) const;
     DocumentSession *findBySourceUrl(const QUrl &url) const;
     DocumentSession *findByOwnedUrl(const QUrl &url, const DocumentSession *except = nullptr) const;

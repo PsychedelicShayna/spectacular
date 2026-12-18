@@ -11,7 +11,10 @@
 #include <QPointer>
 #include <QQmlEngine>
 #include <QQuickItem>
+#include <QTimer>
 #include <QVariantAnimation>
+
+class QMessageBox;
 
 #include "CaptureModeModel.h"
 #include "CommandLineOptions.h"
@@ -30,6 +33,7 @@
 
 #include <array>
 #include <memory>
+#include <optional>
 
 class SpectacleCore : public QObject
 {
@@ -51,6 +55,9 @@ class SpectacleCore : public QObject
     Q_PROPERTY(AnnotationDocument *annotationDocument READ annotationDocument NOTIFY currentSessionChanged FINAL)
     Q_PROPERTY(HistoryModel *history READ history CONSTANT FINAL)
     Q_PROPERTY(bool historyVisible READ historyVisible WRITE setHistoryVisible NOTIFY historyVisibleChanged FINAL)
+    // The image viewer mode previews: a history file after its thumbnail was clicked, else the active tab.
+    Q_PROPERTY(QUrl viewerSubjectUrl READ viewerSubjectUrl NOTIFY viewerSubjectChanged FINAL)
+    Q_PROPERTY(bool viewerSubjectIsHistory READ viewerSubjectIsHistory NOTIFY viewerSubjectChanged FINAL)
     Q_PROPERTY(bool ocrAvailable READ ocrAvailable NOTIFY ocrStatusChanged FINAL)
     Q_PROPERTY(OcrManager::OcrStatus ocrStatus READ ocrStatus NOTIFY ocrStatusChanged FINAL)
 
@@ -76,7 +83,20 @@ public:
     HistoryModel *history() const;
     bool historyVisible() const;
     void setHistoryVisible(bool visible);
+    QUrl viewerSubjectUrl() const;
+    bool viewerSubjectIsHistory() const;
+    Q_INVOKABLE void previewHistory(int row);
+    Q_INVOKABLE void previewActiveTab();
+    Q_INVOKABLE void stepViewerSubject(int delta);
+    /// What Copy, Save, Export, Hooks and OCR act on: the viewer subject in viewer mode, else the active tab.
     ExportManager::ExportTarget exportTarget();
+    /// Whether there is anything for those actions to act on, without rendering it.
+    Q_INVOKABLE bool hasExportSubject() const;
+    /**
+     * Accepts the overlay selection and returns the tab it opened, so an export chosen in the
+     * overlay acts on that capture. Nothing when there was no selection or no tab was opened.
+     */
+    std::optional<ExportManager::ExportTarget> acceptOverlayForExport(ExportManager::Actions actions = {});
 
     QUrl screenCaptureUrl() const;
     void setScreenCaptureUrl(const QUrl &url);
@@ -86,7 +106,12 @@ public:
     QUrl outputUrl() const;
 
     int captureTimeRemaining() const;
-    Q_INVOKABLE void saveAndCloseSession(int index);
+    /// Closes one tab, asking first if it has unsaved changes.
+    Q_INVOKABLE void requestCloseSession(quint64 sessionId);
+    /// Closes the window and every tab, asking once if any has unsaved changes.
+    Q_INVOKABLE void requestQuit();
+    /// True once every tab was saved or discarded for a quit, so the window may close.
+    bool quitApproved() const;
     qreal captureProgress() const;
 
     QString recordedTime() const;
@@ -106,12 +131,9 @@ public:
     Q_INVOKABLE bool insertImage(const QUrl &url, const QPointF &center, const QSizeF &visibleViewport);
     Q_INVOKABLE bool pasteEmbedded(const QPointF &center, const QSizeF &visibleViewport);
     Q_INVOKABLE bool embedImageFile(const QUrl &url, const QPointF &center, const QSizeF &visibleViewport);
-    Q_INVOKABLE bool closeSession(int index, bool discard = false);
     Q_INVOKABLE bool openSelectedHistory();
 
     void initGuiNoScreenshot();
-
-    void syncExportImage();
 
     Q_INVOKABLE void startRecording(VideoPlatform::RecordingMode mode, bool withPointer = Settings::videoIncludePointer());
     Q_INVOKABLE void finishRecording();
@@ -150,7 +172,10 @@ public Q_SLOTS:
 
 Q_SIGNALS:
     void currentSessionChanged();
+    /// Panels commit edits they are still debouncing, before a document is saved or closed.
+    void pendingEditsFlushRequested();
     void historyVisibleChanged();
+    void viewerSubjectChanged();
     void screenCaptureUrlChanged();
     void captureTimeRemainingChanged();
     void captureProgressChanged();
@@ -184,12 +209,32 @@ private:
                                    const QUrl &saveUrl = {},
                                    const QString &historyId = {},
                                    const QString &title = {},
-                                   const QDateTime &timestamp = QDateTime::currentDateTime());
+                                   const QDateTime &timestamp = QDateTime::currentDateTime(),
+                                   const CaptureMetadata &metadata = {});
     void setCurrentSession(DocumentSession *session);
-    QString addCaptureToHistory(const QImage &image, const QString &title, const QDateTime &timestamp);
+    void updateWindowTitle();
+    void acceptCapture(std::unique_ptr<AnnotationDocument> document, const CaptureMetadata &metadata, ExportManager::Actions actions);
+    DocumentSession *openHistoryRecord(const QString &id);
+    const HistoryRecord *viewerHistoryRecord() const;
+    ExportManager::ExportTarget historyTarget(const HistoryRecord &record);
+    ExportManager::ExportTarget sessionTarget(DocumentSession *session);
     void updateSessionHistoryAfterSave(DocumentSession *session, const QUrl &url);
-    void setExportImage(const QImage &image);
-    void showViewerIfGuiMode(bool minimized = false);
+    void removeSession(DocumentSession *session);
+    void beginClose(const QList<quint64> &sessionIds, bool quit);
+    void saveNextForClose();
+    void abandonClose(const QString &reason = {});
+    void finishClose();
+    /// Ends a command-line or D-Bus request; open tabs keep the process running.
+    void requestAllDone();
+    /// Quits after Copy or Save when that is configured, unless other tabs hold unsaved work.
+    void quitAfterExport(quint64 exportedSession, quint64 exportedRevision);
+    /// Preserve the viewer's visibility across a chain of superseding capture requests.
+    void beginCaptureRequest();
+    /// Stops a pending delayed grab and closes an overlay that was never accepted.
+    void retireCapture();
+    void hideViewerForCapture();
+    void leaveVideoMode();
+    void showViewerIfGuiMode(bool minimized = false, std::optional<QPointF> anchor = std::nullopt);
     void doNotify(ScreenCapture type, const ExportManager::Actions &actions, const QUrl &saveUrl);
     ImagePlatform::GrabMode toGrabMode(CaptureModeModel::CaptureMode captureMode, bool transientOnly) const;
     CaptureModeModel::CaptureMode toCaptureMode(ImagePlatform::GrabMode grabMode) const;
@@ -202,24 +247,60 @@ private:
     void unityLauncherUpdate(const QVariantMap &properties) const;
     void setCurrentVideo(const QUrl &currentVideo);
     QUrl videoOutputUrl() const;
-    bool performOcrExtraction(const QString &languageCode);
+    bool performOcrExtraction(const QString &languageCode, const ExportManager::ExportTarget &target);
 
     static SpectacleCore *s_self;
-    QPointer<DocumentSession> m_pendingCloseSession;
+    // A close or quit the user is being asked about or that is saving: the tabs it closes, and
+    // for each unsaved one the revision the user was shown.
+    struct CloseRequest {
+        QList<quint64> sessionIds;
+        QHash<quint64, quint64> unsavedRevisions;
+        bool quit = false;
+        bool discard = false;
+    };
+    std::optional<CloseRequest> m_closeRequest;
+    QPointer<QMessageBox> m_closePrompt;
+    bool m_quitApproved = false;
+    // The tab and revision the last image export wrote, for "quit after save or copy".
+    std::pair<quint64, quint64> m_lastExported;
+    std::array<QMetaObject::Connection, 2> m_titleConnections;
     std::unique_ptr<DocumentSessionModel> m_documents;
     std::unique_ptr<HistoryStore> m_historyStore;
     QPointer<DocumentSession> m_currentSession;
     std::unique_ptr<AnnotationDocument> m_pendingDocument;
     StartMode m_startMode = StartMode::Gui;
     bool m_returnToViewer = false;
+    // A grab was requested from the platform and has not reported back yet.
+    bool m_grabInFlight = false;
+    // A recording was requested and has neither started nor failed yet.
+    bool m_recordingStarting = false;
+    // Bumped by every new or cancelled capture, so a countdown that already fired is ignored.
+    quint64 m_captureGeneration = 0;
+    QTimer m_grabTimer;
+    // The tab an OCR run reads, 0 for a history file, while it runs.
+    std::optional<std::pair<quint64, quint64>> m_ocrSubject;
+    // The tab the overlay acceptance being run by acceptOverlayForExport() opened.
+    quint64 m_acceptedSessionId = 0;
     bool m_ocrExportInProgress = false;
     bool m_historyVisible = false;
+    // Set only while a capture is exported straight from the overlay without opening a tab.
+    struct OverlayExport {
+        bool failed = false;
+        QString error;
+    };
+    OverlayExport *m_overlayExport = nullptr;
+    // Keeps a windowless process with open tabs running after an overlay Copy or Save.
+    std::unique_ptr<QEventLoopLocker> m_worksetLocker;
+    // Whether the editor had keyboard focus when the capture started, so an overlay Copy or Save can
+    // hand it back without taking focus from another application.
+    bool m_viewerHadFocus = false;
+    QString m_previewHistoryId;
+    CaptureMetadata m_pendingMetadata;
     bool m_quitAfterOcr = false;
     QUrl m_screenCaptureUrl;
     std::unique_ptr<ImagePlatform> m_imagePlatform;
     std::unique_ptr<VideoPlatform> m_videoPlatform;
     std::unique_ptr<QQmlEngine> m_engine;
-    std::unique_ptr<QTimer> m_annotationSyncTimer;
     std::unique_ptr<QVariantAnimation> m_delayAnimation;
     std::unique_ptr<QEventLoopLocker> m_eventLoopLocker;
 
@@ -234,7 +315,6 @@ private:
 
     std::array<bool, CommandLineOptions::TotalOptions> m_cliOptions = {};
 
-    QUrl m_editExistingUrl;
     QUrl m_outputUrl;
 
     ImagePlatform::GrabMode m_lastGrabMode = ImagePlatform::GrabMode::NoGrabModes;

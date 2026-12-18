@@ -22,7 +22,6 @@
 #include <KStandardShortcut>
 
 #include <QJsonArray>
-#include <QMimeDatabase>
 #include <QPrintDialog>
 #include <QPrinter>
 #include <QTimer>
@@ -34,10 +33,46 @@ using namespace Qt::StringLiterals;
 
 static ExportMenu *s_instance = nullptr;
 
+// What an export menu entry acts on: the capture the overlay is accepted into when the menu is
+// opened from the overlay, otherwise the current export subject. Nothing when there is none.
+static std::optional<ExportManager::ExportTarget> menuTarget(QWidget *menu)
+{
+    auto core = SpectacleCore::instance();
+    if (qobject_cast<CaptureWindow *>(getWidgetTransientParent(menu))) {
+        return core->acceptOverlayForExport();
+    }
+    if (core->videoMode() || !core->hasExportSubject()) {
+        return std::nullopt;
+    }
+    auto target = core->exportTarget();
+    if (target.image.isNull()) {
+        return std::nullopt;
+    }
+    return target;
+}
+
+// Opens the target in other applications: its own file when that is saved and unchanged,
+// otherwise a temporary copy that stays until the launch has finished.
+static void launchWith(KIO::ApplicationLauncherJob *job, const ExportManager::ExportTarget &target)
+{
+    std::shared_ptr<QFile> lease;
+    QUrl url = !target.dirty && target.saveUrl.isLocalFile() ? target.saveUrl : QUrl();
+    if (url.isEmpty()) {
+        lease = ExportManager::instance()->tempLease(target);
+        if (!lease) {
+            job->deleteLater();
+            return;
+        }
+        url = QUrl::fromLocalFile(lease->fileName());
+    }
+    QObject::connect(job, &KJob::finished, job, [lease] {});
+    job->setUrls({url});
+    job->start();
+}
+
 ExportMenu::ExportMenu(QWidget *parent)
     : SpectacleMenu(parent)
 #ifdef PURPOSE_FOUND
-    , mUpdatedImageAvailable(true)
     , mPurposeMenu(new Purpose::Menu)
 #endif
 {
@@ -50,7 +85,6 @@ ExportMenu::ExportMenu(QWidget *parent)
 
 #ifdef PURPOSE_FOUND
     loadPurposeMenu();
-    connect(ExportManager::instance(), &ExportManager::imageChanged, this, &ExportMenu::onImageChanged);
 #endif
 
     addSeparator();
@@ -78,15 +112,6 @@ ExportMenu *ExportMenu::instance()
     return s_instance;
 }
 
-void ExportMenu::onImageChanged()
-{
-#ifdef PURPOSE_FOUND
-    // mark cached image as stale
-    mUpdatedImageAvailable = true;
-    mPurposeMenu->clear();
-#endif
-}
-
 void ExportMenu::getKServiceItems()
 {
     // populate all locally installed applications and services
@@ -99,24 +124,15 @@ void ExportMenu::getKServiceItems()
         QAction *action = new QAction(QIcon::fromTheme(service->icon()), name, this);
 
         connect(action, &QAction::triggered, this, [this, service]() {
-            auto captureWindow = qobject_cast<CaptureWindow *>(getWidgetTransientParent(this));
-            if (captureWindow && !captureWindow->accept()) {
+            const auto target = menuTarget(this);
+            if (!target) {
                 return;
             }
-            auto core = SpectacleCore::instance();
-            const auto target = core->exportTarget();
-            QUrl filename = !target.dirty ? target.saveUrl : QUrl();
-            if (filename.isEmpty()) {
-                filename = ExportManager::instance()->tempSave(target);
-            }
-
             auto *job = new KIO::ApplicationLauncherJob(service);
             auto *delegate = new KNotificationJobUiDelegate;
             delegate->setAutoErrorHandlingEnabled(true);
             job->setUiDelegate(delegate);
-
-            job->setUrls({filename});
-            job->start();
+            launchWith(job, *target);
         });
         addAction(action);
     }
@@ -130,21 +146,13 @@ void ExportMenu::getKServiceItems()
     openWith->setShortcuts(KStandardShortcut::open());
 
     connect(openWith, &QAction::triggered, this, [this]() {
-        auto captureWindow = qobject_cast<CaptureWindow *>(getWidgetTransientParent(this));
-        if (captureWindow && !captureWindow->accept()) {
+        const auto target = menuTarget(this);
+        if (!target) {
             return;
         }
-        auto core = SpectacleCore::instance();
-        const auto target = core->exportTarget();
-        QUrl filename = !target.dirty ? target.saveUrl : QUrl();
-        if (filename.isEmpty()) {
-            filename = ExportManager::instance()->tempSave(target);
-        }
-
         auto job = new KIO::ApplicationLauncherJob;
         job->setUiDelegate(KIO::createDefaultJobUiDelegate(KJobUiDelegate::AutoHandlingEnabled, window()));
-        job->setUrls({filename});
-        job->start();
+        launchWith(job, *target);
     });
     addAction(openWith);
 }
@@ -161,6 +169,8 @@ void ExportMenu::loadPurposeMenu()
 
     // set up the callback signal
     connect(purposeMenu, &Purpose::Menu::finished, this, [this](const QJsonObject &output, int error, const QString &message) {
+        // The receiving plugin has read the shared copy.
+        mSharedFile.reset();
         if (error) {
             Q_EMIT imageShared(error, message);
         } else {
@@ -168,39 +178,27 @@ void ExportMenu::loadPurposeMenu()
         }
     });
 
-    // update available options based on the latest picture
     connect(purposeMenu, &QMenu::aboutToShow, this, [this]() {
         loadPurposeItems();
         setWidgetTransientParentToWidget(mPurposeMenu.get(), this);
     });
 
     connect(purposeMenu, &Purpose::Menu::aboutToShare, this, [this]() {
-        // Before starting the share operation, accept to avoid sharing unwanted portions of the screen
-        auto captureWindow = qobject_cast<CaptureWindow *>(getWidgetTransientParent(this));
-        if (captureWindow && !captureWindow->accept()) {
-            return;
-        }
-        const QString dataUri = ExportManager::instance()->tempSave(SpectacleCore::instance()->exportTarget()).toString();
-        auto mimeType = QMimeDatabase().mimeTypeForFile(dataUri).name();
-        QJsonObject inputData = {{u"mimeType"_s, mimeType}, {u"urls"_s, QJsonArray({dataUri})}};
-        mPurposeMenu->model()->setInputData(inputData);
+        // The image is fixed when sharing starts: accepted from the overlay so no unwanted part of
+        // the screen is shared, and copied so later edits do not change what is being shared.
+        mSharedFile.reset();
+        const auto target = menuTarget(this);
+        mSharedFile = target ? ExportManager::instance()->tempLease(*target) : nullptr;
+        const QJsonArray urls = mSharedFile ? QJsonArray{QUrl::fromLocalFile(mSharedFile->fileName()).toString()} : QJsonArray{};
+        mPurposeMenu->model()->setInputData({{u"mimeType"_s, u"image/png"_s}, {u"urls"_s, urls}});
         mPurposeMenu->model()->setPluginType(u"Export"_s);
     });
 }
 
 void ExportMenu::loadPurposeItems()
 {
-    if (!mUpdatedImageAvailable) {
-        return;
-    }
-
-    // updated image available, we lazily load it now
-    const QString dataUri = ExportManager::instance()->tempSave(SpectacleCore::instance()->exportTarget()).toString();
-    mUpdatedImageAvailable = false;
-
-    auto mimeType = QMimeDatabase().mimeTypeForFile(dataUri).name();
-    QJsonObject inputData = {{u"mimeType"_s, mimeType}, {u"urls"_s, QJsonArray({dataUri})}};
-    mPurposeMenu->model()->setInputData(inputData);
+    // Sharing always offers a PNG; which file is decided when a destination is picked.
+    mPurposeMenu->model()->setInputData({{u"mimeType"_s, u"image/png"_s}, {u"urls"_s, QJsonArray{}}});
     mPurposeMenu->model()->setPluginType(u"Export"_s);
     mPurposeMenu->reload();
 }
@@ -215,10 +213,10 @@ void ExportMenu::openScreenshotsFolder()
 
 void ExportMenu::openPrintDialog()
 {
-    if (auto captureWindow = qobject_cast<CaptureWindow *>(getWidgetTransientParent(this))) {
-        captureWindow->accept();
+    const auto target = menuTarget(this);
+    if (!target) {
+        return;
     }
-    const auto target = SpectacleCore::instance()->exportTarget();
     auto printer = new QPrinter(QPrinter::HighResolution);
     auto dialog = new QPrintDialog(printer);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
@@ -226,9 +224,11 @@ void ExportMenu::openPrintDialog()
     // properly set the transientparent chain
     setWidgetTransientParent(dialog, getWidgetTransientParent(this));
 
-    connect(dialog, &QDialog::finished, dialog, [target, printer](int result) {
-        if (result == QDialog::Accepted) {
-            ExportManager::instance()->doPrint(target, printer);
+    connect(dialog, &QDialog::finished, dialog, [target = *target, printer](int result) {
+        // The tab prints as it is when the dialog is accepted, and not at all once it is closed.
+        const auto current = target.refresh ? target.refresh() : target;
+        if (result == QDialog::Accepted && !current.image.isNull()) {
+            ExportManager::instance()->doPrint(current, printer);
         }
         delete printer;
     });

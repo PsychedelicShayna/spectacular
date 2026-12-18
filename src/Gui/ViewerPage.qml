@@ -56,24 +56,12 @@ EmptyPage {
         return Math.max(minimum, Math.min(value, maximum));
     }
 
-    function sessionIndex(session) {
-        for (let i = 0; i < tabRepeater.count; ++i) {
-            if (tabRepeater.itemAt(i)?.session === session)
-                return i;
-        }
-        return -1;
-    }
-
     function requestClose(session) {
         // A transform is a preview until committed, so it can be the only unsaved edit.
         if (session.document.transformActive)
             session.document.commitSelectionTransform();
-        if (session.dirty) {
-            closeDialog.session = session;
-            closeDialog.open();
-        } else {
-            SpectacleCore.closeSession(sessionIndex(session));
-        }
+        // The core asks about unsaved work and closes the tab.
+        SpectacleCore.requestCloseSession(session.sessionId);
     }
 
     function requestImageInsert(url, center) {
@@ -481,46 +469,6 @@ EmptyPage {
                 canvasSizeDialog.close();
             if (imageInsertProbe.originDocument !== null && imageInsertProbe.originDocument !== document)
                 root.cancelImageInsert();
-        }
-    }
-
-    QQC.Dialog {
-        id: closeDialog
-
-        property var session: null
-
-        title: i18nc("@title:window", "Save Changes?")
-        modal: true
-        anchors.centerIn: parent
-        width: Kirigami.Units.gridUnit * 20
-        onAboutToShow: width = root.messageDialogWidth
-        onClosed: session = null
-
-        contentItem: QQC.Label {
-            text: closeDialog.session
-                ? i18nc("@info %1 is a tab title", "%1 has unsaved changes.", closeDialog.session.title)
-                : ""
-            wrapMode: Text.Wrap
-        }
-
-        footer: QQC.DialogButtonBox {
-            standardButtons: QQC.DialogButtonBox.Save | QQC.DialogButtonBox.Discard | QQC.DialogButtonBox.Cancel
-            onClicked: (button) => {
-                const session = closeDialog.session;
-                const index = root.sessionIndex(session);
-                if (index >= 0 && button === standardButton(QQC.DialogButtonBox.Save)) {
-                    // saveAndCloseSession takes its export snapshot synchronously. Target
-                    // the tab, not the selected history file, then restore the user's mode.
-                    const wasViewing = SpectacleCore.historyVisible;
-                    SpectacleCore.historyVisible = false;
-                    SpectacleCore.saveAndCloseSession(index);
-                    if (wasViewing)
-                        SpectacleCore.historyVisible = true;
-                } else if (index >= 0 && button === standardButton(QQC.DialogButtonBox.Discard)) {
-                    SpectacleCore.closeSession(index, true);
-                }
-                closeDialog.close();
-            }
         }
     }
 

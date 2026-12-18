@@ -138,6 +138,28 @@ QQC.Pane {
         }
     }
 
+    // An edit still waiting for its delayed commit belongs to the document it was made in: it is
+    // committed there before that document is saved, exported or closed, or another tab shown.
+    function flushPendingCommit() {
+        if (!commitChangesTimer.running)
+            return;
+        commitChangesTimer.stop();
+        const item = commitChangesTimer.scheduledSelectedItem;
+        commitChangesTimer.scheduledDocument = null;
+        commitChangesTimer.scheduledSelectedItem = null;
+        if (item && item.hasSelection)
+            item.commitChanges();
+    }
+
+    onDocumentChanged: flushPendingCommit()
+
+    Connections {
+        target: SpectacleCore
+        function onPendingEditsFlushRequested() {
+            root.flushPendingCommit();
+        }
+    }
+
     Connections {
         target: root.document
         function onSelectedItemWrapperChanged() {

@@ -10,6 +10,7 @@
 #include "spectacle_debug.h"
 
 #include <KLocalizedString>
+#include <KMessageBox>
 
 #include <QCheckBox>
 #include <QSignalBlocker>
@@ -140,7 +141,11 @@ void OcrLanguageSelector::saveSettings()
         return;
     }
 
-    Settings::setOcrLanguages(selected);
+    // Only a selection Tesseract actually loads is saved; a failed one leaves the old engine working.
+    if (!m_ocrManager->setLanguagesByCode(selected)) {
+        setSelectedLanguages(Settings::ocrLanguages());
+        KMessageBox::error(this, i18nc("@info", "The selected text recognition languages could not be loaded. The previous selection is still in use."));
+    }
 }
 
 void OcrLanguageSelector::updateWidgets()
