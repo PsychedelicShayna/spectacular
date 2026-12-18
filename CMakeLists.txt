@@ -115,6 +115,7 @@ if (KF6Purpose_FOUND)
 endif()
 
 if(WITH_X11)
+    find_package(X11 REQUIRED)
     find_package(XCB REQUIRED COMPONENTS XFIXES IMAGE UTIL CURSOR RANDR)
 endif()
 

@@ -81,6 +81,7 @@ if(WITH_X11)
     target_sources(spectacular PRIVATE Platforms/ImagePlatformXcb.cpp Platforms/ImagePlatformXcb.h)
 
     target_link_libraries(spectacular PRIVATE
+        X11::X11 # XkbLookupKeySym for the active keyboard layout
         XCB::XFIXES
         XCB::IMAGE
         XCB::CURSOR

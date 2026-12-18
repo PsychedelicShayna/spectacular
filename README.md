@@ -5,6 +5,14 @@ can also be used in non-KDE X11 desktop environments.
 
 ![Screenshot of Spectacle](https://cdn.kde.org/screenshots/spectacle/spectacle.png)
 
+## Cancelling a capture
+
+On X11, press Escape or click the middle or right mouse button to cancel a
+capture waiting for a click. Other keys still go to the focused application.
+For a region capture, the controls follow the pointer between monitors. When
+you adjust a selection with the keyboard, the magnifier follows the edge you
+are changing.
+
 ## Get help
 You can get help in :
 * Forum: https://discuss.kde.org/tag/spectacle

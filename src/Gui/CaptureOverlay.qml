@@ -26,23 +26,19 @@ MouseArea {
     // This needs to be a mousearea in orcer for the proper mouse events to be correctly filtered
     id: root
     readonly property rect viewportRect: Geometry.mapFromPlatformRect(screenToFollow.geometry, screenToFollow.devicePixelRatio)
-    // The document's canvas starts at the desktop union's origin, which is negative when a
-    // monitor sits left of or above the primary one.
-    readonly property rect documentViewportRect: Qt.rect(viewportRect.x - SelectionEditor.screensRect.x,
-                                                         viewportRect.y - SelectionEditor.screensRect.y,
+    // The frozen image's origin can differ from the union of the visible screens.
+    readonly property rect documentViewportRect: Qt.rect(viewportRect.x - contextWindow.documentOrigin.x,
+                                                         viewportRect.y - contextWindow.documentOrigin.y,
                                                          viewportRect.width, viewportRect.height)
-    // Only the overlay under the pointer carries the editor, toolbars and magnifier; the
-    // others show the frozen desktop, dimming and the selection.
+    // Only the overlay under the pointer carries the editor and toolbars.
     readonly property bool interactive: contextWindow.interactive
-    // The magnifier and size label follow the pointer itself: during a drag that crosses
-    // monitors the pointer leaves the interactive screen, which keeps the editor until release.
-    readonly property bool pointerHere: {
-        const p = SelectionEditor.mousePosition
+    function containsGlobalPoint(p: point): bool {
         return p.x >= viewportRect.x && p.x < viewportRect.x + viewportRect.width
             && p.y >= viewportRect.y && p.y < viewportRect.y + viewportRect.height
     }
-    readonly property bool showsPointerFeedback: SelectionEditor.dragLocation !== SelectionEditor.None
-        ? pointerHere : interactive
+    // A drag keeps the editor on its starting screen, but feedback follows the pointer.
+    readonly property bool draggingHere: SelectionEditor.dragLocation !== SelectionEditor.None
+        && containsGlobalPoint(SelectionEditor.mousePosition)
     readonly property AnnotationDocument document: annotationsLoader.item?.document ?? null
     readonly property bool wholeCanvasScope: SelectionEditor.scope === SelectionEditor.AllScreens
     readonly property bool emptyRegion: SelectionEditor.scope === SelectionEditor.Region
@@ -322,11 +318,10 @@ MouseArea {
         QQC.Label {
             id: scopeLabel
             anchors.horizontalCenter: parent.horizontalCenter
-            // Sit below the annotations toolbar, and the options bar hanging under it, when it is
-            // docked at the top of this screen.
+            // The options bar can extend below the annotations toolbar's own bounds.
             readonly property real toolBarTop: atbLoader.y + screensRectItem.y
-            y: atbLoader.visible && toolBarTop < root.height / 4
-                ? toolBarTop + atbLoader.height + (atbLoader.item?.extentBelow ?? 0) + Kirigami.Units.smallSpacing
+            y: atbLoader.visible && atbLoader.item && toolBarTop < root.height / 4
+                ? toolBarTop + atbLoader.item.stackBottom + Kirigami.Units.smallSpacing
                 : Kirigami.Units.largeSpacing
             visible: root.interactive
             z: 3
@@ -357,16 +352,6 @@ MouseArea {
         x: -root.viewportRect.x
         y: -root.viewportRect.y
 
-
-        // Toolbars stay on the overlay under the pointer, inside its own screen.
-        function getScreenForEdge(unusedYEdge) {
-            return root.viewportRect
-        }
-
-        function getDominantScreenRect() {
-            return root.viewportRect
-        }
-
         function constrainToRect(proposedX, itemWidth, boundaryRect, padding) {
             const minX = boundaryRect.x + padding;
             const maxX = boundaryRect.x + boundaryRect.width - itemWidth - padding;
@@ -377,51 +362,41 @@ MouseArea {
         // Magnifier
         Loader {
             id: magnifierLoader
+            readonly property bool requested: !SpectacleCore.videoMode
+                && Settings.showMagnifier !== Settings.ShowMagnifierNever
+                && SelectionEditor.showMagnifier
+                && (root.document?.tool.isNoTool ?? false)
+            readonly property bool keyboardAdjustment: SelectionEditor.dragLocation === SelectionEditor.None
+                && SelectionEditor.magnifierLocation !== SelectionEditor.FollowMouse
+            readonly property bool pointerFeedback: SelectionEditor.dragLocation === SelectionEditor.None
+                ? root.interactive : root.draggingHere
             readonly property point targetPoint: {
-                // Without this guard every hover sample re-evaluates the lens geometry even
-                // while it is hidden, and its sourceRect change schedules a fullscreen frame.
-                if (!active || !SelectionEditor.showMagnifier) {
+                // Keyboard ownership depends on this point, so never bind it to Loader.active.
+                // Keep hidden lenses off the hover path.
+                if (!requested || (!keyboardAdjustment && !pointerFeedback)) {
                     return Qt.point(0, 0)
                 }
-                if (SelectionEditor.magnifierLocation === SelectionEditor.FollowMouse) {
+                const location = SelectionEditor.magnifierLocation
+                if (location === SelectionEditor.FollowMouse) {
                     return SelectionEditor.mousePosition
-                } else {
-                    let x = -width
-                    let y = -height
-                    if (SelectionEditor.magnifierLocation === SelectionEditor.TopLeft
-                        || SelectionEditor.magnifierLocation === SelectionEditor.Left
-                        || SelectionEditor.magnifierLocation === SelectionEditor.BottomLeft) {
-                        x = SelectionEditor.selection.left
-                    } else if (SelectionEditor.magnifierLocation === SelectionEditor.TopRight
-                        || SelectionEditor.magnifierLocation === SelectionEditor.Right
-                        || SelectionEditor.magnifierLocation === SelectionEditor.BottomRight) {
-                        x = SelectionEditor.selection.right
-                    } else if (SelectionEditor.magnifierLocation === SelectionEditor.Top
-                        || SelectionEditor.magnifierLocation === SelectionEditor.Bottom) {
-                        if (SelectionEditor.dragLocation !== SelectionEditor.None) {
-                            x = SelectionEditor.mousePosition.x
-                        } else {
-                            x = SelectionEditor.selection.horizontalCenter
-                        }
-                    }
-                    if (SelectionEditor.magnifierLocation === SelectionEditor.TopLeft
-                        || SelectionEditor.magnifierLocation === SelectionEditor.Top
-                        || SelectionEditor.magnifierLocation === SelectionEditor.TopRight) {
-                        y = SelectionEditor.selection.top
-                    } else if (SelectionEditor.magnifierLocation === SelectionEditor.BottomLeft
-                        || SelectionEditor.magnifierLocation === SelectionEditor.Bottom
-                        || SelectionEditor.magnifierLocation === SelectionEditor.BottomRight) {
-                        y = SelectionEditor.selection.bottom
-                    } else if (SelectionEditor.magnifierLocation === SelectionEditor.Left
-                        || SelectionEditor.magnifierLocation === SelectionEditor.Right) {
-                        if (SelectionEditor.dragLocation !== SelectionEditor.None) {
-                            y = SelectionEditor.mousePosition.y
-                        } else {
-                            y = SelectionEditor.selection.verticalCenter
-                        }
-                    }
-                    return Qt.point(x, y)
                 }
+                const selection = SelectionEditor.selection
+                let x = keyboardAdjustment ? selection.horizontalCenter : SelectionEditor.mousePosition.x
+                let y = keyboardAdjustment ? selection.verticalCenter : SelectionEditor.mousePosition.y
+                // QRectF right and bottom are exclusive. Sample the last selected pixel,
+                // not the first pixel of the next screen or a point beyond the desktop.
+                const inset = keyboardAdjustment ? 1 / SelectionEditor.devicePixelRatio : 0
+                if (location === SelectionEditor.TopLeft || location === SelectionEditor.Left || location === SelectionEditor.BottomLeft) {
+                    x = selection.left
+                } else if (location === SelectionEditor.TopRight || location === SelectionEditor.Right || location === SelectionEditor.BottomRight) {
+                    x = Math.max(selection.left, selection.right - inset)
+                }
+                if (location === SelectionEditor.TopLeft || location === SelectionEditor.Top || location === SelectionEditor.TopRight) {
+                    y = selection.top
+                } else if (location === SelectionEditor.BottomLeft || location === SelectionEditor.Bottom || location === SelectionEditor.BottomRight) {
+                    y = Math.max(selection.top, selection.bottom - inset)
+                }
+                return Qt.point(x, y)
             }
             readonly property rect rect: {
                 let margin = Kirigami.Units.gridUnit
@@ -454,7 +429,6 @@ MouseArea {
                         y = targetPoint.y - height / 2
                     }
                 }
-                // Kept on this screen: the screen that shows the lens is the one the pointer is on.
                 return Geometry.rectBounded(dprRound(x), dprRound(y), width, height, root.viewportRect)
             }
             x: rect.x
@@ -464,25 +438,22 @@ MouseArea {
                 && SelectionEditor.showMagnifier
                 && SelectionEditor.magnifierLocation !== SelectionEditor.None
                 && Geometry.rectIntersects(rect, root.viewportRect)
-            active: root.showsPointerFeedback
-                && !SpectacleCore.videoMode
-                && Settings.showMagnifier !== Settings.ShowMagnifierNever
-                && SelectionEditor.showMagnifier
-                && annotationsLoader.item !== null
-                && (root.document?.tool.isNoTool ?? false)
+            active: requested && (keyboardAdjustment ? root.containsGlobalPoint(targetPoint) : pointerFeedback)
             sourceComponent: Magnifier {
                 viewport: annotationsLoader.item
-                targetPoint: magnifierLoader.targetPoint
+                targetPoint: Qt.point(magnifierLoader.targetPoint.x - root.viewportRect.x,
+                                      magnifierLoader.targetPoint.y - root.viewportRect.y)
             }
         }
 
         AnimatedLoader {
             id: sizeLabelLoader
             z: 100
-            state: SelectionEditor.dragLocation && Geometry.rectIntersects(root.viewportRect, SelectionEditor.selection.rect)
+            state: root.draggingHere && Geometry.rectIntersects(root.viewportRect, SelectionEditor.selection.rect)
                 && Geometry.rectContains(root.viewportRect, x, y, width, height)
                 ? "active" : "inactive"
-            active: root.showsPointerFeedback && (SelectionEditor.dragLocation || visible)
+            // On release, let the last label fade even before editor ownership catches up.
+            active: SelectionEditor.dragLocation !== SelectionEditor.None ? root.draggingHere : visible
             height: {
                 let h = dprRound(implicitHeight)
                 return h + h % 2
@@ -491,10 +462,10 @@ MouseArea {
             // The label follows the pointer only during a drag and keeps its place while it
             // fades out, so plain hover never re-evaluates it.
             Binding on x {
-                when: SelectionEditor.dragLocation !== SelectionEditor.None
+                when: root.draggingHere
                 restoreMode: Binding.RestoreNone
                 value: {
-                    if (SelectionEditor.dragLocation === SelectionEditor.None) {
+                    if (!root.draggingHere) {
                         return 0 // unused while the Binding is off
                     }
                     let x = SelectionEditor.mousePosition.x + Kirigami.Units.gridUnit
@@ -505,10 +476,10 @@ MouseArea {
                 }
             }
             Binding on y {
-                when: SelectionEditor.dragLocation !== SelectionEditor.None
+                when: root.draggingHere
                 restoreMode: Binding.RestoreNone
                 value: {
-                    if (SelectionEditor.dragLocation === SelectionEditor.None) {
+                    if (!root.draggingHere) {
                         return 0 // unused while the Binding is off
                     }
                     let y = SelectionEditor.mousePosition.y - sizeLabelLoader.height / 2
@@ -539,13 +510,13 @@ MouseArea {
                         mainToolBar.z = 0
                         mainToolBar.rememberPosition = false
                     }
-                    if (ftbLoader.item?.rememberPosition) {
+                    if (ftbLoader.rememberPosition) {
                         ftbLoader.z = 0
-                        ftbLoader.item.rememberPosition = false
+                        ftbLoader.rememberPosition = false
                     }
-                    if (atbLoader.item?.rememberPosition) {
+                    if (atbLoader.rememberPosition) {
                         atbLoader.z = 0
-                        atbLoader.item.rememberPosition = false
+                        atbLoader.rememberPosition = false
                     }
                 }
             }
@@ -731,19 +702,15 @@ MouseArea {
         Loader {
             id: atbLoader
             readonly property rect rect: Qt.rect(x, y, width, height)
+            // Keep dragged positions on their screen across editor handovers.
+            property bool rememberPosition: false
             visible: root.interactive && annotationsLoader.visible
             active: visible
             z: 2
             sourceComponent: FloatingToolBar {
                 id: annotationsToolBar
-                property bool rememberPosition: false
-                // How far the options bar reaches below this toolbar.
-                readonly property real extentBelow: otbLoader.visible && otbLoader.y > 0
-                    ? Math.max(0, otbLoader.y + otbLoader.height - height) : 0
-
-                readonly property rect bounds: root.layoutUsesCanvas
-                    ? screensRectItem.getDominantScreenRect()
-                    : screensRectItem.getScreenForEdge(SelectionEditor.selection.top)
+                readonly property real stackBottom: otbLoader.visible ? Math.max(height, otbLoader.y + otbLoader.height) : height
+                readonly property rect bounds: root.viewportRect
 
                 readonly property int valignment: {
                     const spaceAbove = SelectionEditor.handlesRect.top - bounds.top
@@ -805,7 +772,7 @@ MouseArea {
                             annotationsToolBar.leftPadding
                         );
                     }
-                    when: screensRectItem.allowToolbars && !annotationsToolBar.rememberPosition
+                    when: screensRectItem.allowToolbars && !atbLoader.rememberPosition
                     restoreMode: Binding.RestoreNone
                 }
                 Binding {
@@ -829,7 +796,7 @@ MouseArea {
                         
                         return Math.max(minY, Math.min(dprRound(v), maxY));
                     }
-                    when: screensRectItem.allowToolbars && !annotationsToolBar.rememberPosition
+                    when: screensRectItem.allowToolbars && !atbLoader.rememberPosition
                     restoreMode: Binding.RestoreNone
                 }
 
@@ -871,9 +838,7 @@ MouseArea {
                         mainToolBar.z = mainToolBar.z > ftbLoader.z ? 1 : 0
                         atbLoader.z = 2
                         ftbLoader.z = mainToolBar.z < ftbLoader.z ? 1 : 0
-                        if (!annotationsToolBar.rememberPosition) {
-                            annotationsToolBar.rememberPosition = true
-                        }
+                        atbLoader.rememberPosition = true
                     }
                 }
 
@@ -939,18 +904,16 @@ MouseArea {
         Loader {
             id: ftbLoader
             readonly property rect rect: Qt.rect(x, y, width, height)
+            property bool rememberPosition: false
             // With All Screens the main toolbar already carries these actions; showing both stacks them.
             visible: root.interactive && !SpectacleCore.videoPlatform.isRecording && !SelectionEditor.selection.empty
                 && !root.wholeCanvasScope
             active: visible
             sourceComponent: FloatingToolBar {
                 id: toolBar
-                property bool rememberPosition: false
                 property alias dragging: dragHandler.active
 
-                readonly property rect bounds: SelectionEditor.selection.empty 
-                    ? screensRectItem.getDominantScreenRect()
-                    : screensRectItem.getScreenForEdge(SelectionEditor.selection.bottom)
+                readonly property rect bounds: root.viewportRect
 
                 readonly property int valignment: {
                     const spaceBelow = bounds.bottom - SelectionEditor.handlesRect.bottom
@@ -975,7 +938,7 @@ MouseArea {
                             toolBar.leftPadding
                         );
                     }
-                    when: screensRectItem.allowToolbars && !toolBar.rememberPosition
+                    when: screensRectItem.allowToolbars && !ftbLoader.rememberPosition
                     restoreMode: Binding.RestoreNone
                 }
                 Binding {
@@ -999,7 +962,7 @@ MouseArea {
                         const maxY = toolBar.bounds.bottom - toolBar.height - toolBar.bottomPadding;
                         return Math.max(minY, Math.min(dprRound(v), maxY));
                     }
-                    when: screensRectItem.allowToolbars && !toolBar.rememberPosition
+                    when: screensRectItem.allowToolbars && !ftbLoader.rememberPosition
                     restoreMode: Binding.RestoreNone
                 }
                 visible: opacity > 0
@@ -1036,9 +999,7 @@ MouseArea {
                         mainToolBar.z = mainToolBar.z > atbLoader.z ? 1 : 0
                         atbLoader.z = mainToolBar.z < atbLoader.z ? 1 : 0
                         ftbLoader.z = 2
-                        if (!toolBar.rememberPosition) {
-                            toolBar.rememberPosition = true
-                        }
+                        ftbLoader.rememberPosition = true
                     }
                 }
             }

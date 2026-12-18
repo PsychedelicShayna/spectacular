@@ -31,6 +31,10 @@
 #include <QtMath>
 #include <private/qtx11extras_p.h>
 
+#include <X11/XKBlib.h>
+#include <X11/keysym.h>
+
+#include <KKeyServer>
 #include <KWindowInfo>
 #include <KWindowSystem>
 #include <KX11Extras>
@@ -38,6 +42,7 @@
 using namespace Qt::StringLiterals;
 
 #include <memory>
+#include <utility>
 
 /* -- XCB Image Smart Pointer ------------------------------------------------------------------ */
 
@@ -78,16 +83,6 @@ public:
         m_includeShadow = includeShadow;
     }
 
-    void setGeneration(quint64 generation)
-    {
-        m_generation = generation;
-    }
-
-    void setEscapeKeycodes(QList<xcb_keycode_t> keycodes)
-    {
-        m_escapeKeycodes = std::move(keycodes);
-    }
-
     bool nativeEventFilter(const QByteArray &eventType, void *message, qintptr * /*result*/) override
     {
         if (eventType != "xcb_generic_event_t") {
@@ -96,40 +91,59 @@ public:
         auto firstEvent = static_cast<xcb_generic_event_t *>(message);
         switch (firstEvent->response_type & ~0x80) {
         case XCB_KEY_PRESS: {
-            const auto keycode = static_cast<xcb_key_press_event_t *>(message)->detail;
-            if (m_escapeKeycodes.contains(keycode)) {
-                m_platformPtr->cancelGrab();
-                Q_EMIT m_platformPtr->newScreenshotCanceled();
+            const auto key = static_cast<xcb_key_press_event_t *>(message);
+            if (key->event != QX11Info::appRootWindow() || !m_platformPtr->m_escapeKeycodes.contains(key->detail)) {
+                return false;
             }
+            // A passive grab reports grab modifiers, which can omit the active XKB group.
+            // Query the lookup state while the keyboard is frozen and replay non-Escape keys.
+            auto display = QX11Info::display();
+            XkbStateRec state;
+            KeySym symbol;
+            unsigned int consumed;
+            if (XkbGetState(display, XkbUseCoreKbd, &state) != Success
+                || !XkbLookupKeySym(display, key->detail, XkbStateFieldFromRec(&state), &consumed, &symbol) || symbol != XK_Escape) {
+                auto connection = QX11Info::connection();
+                xcb_allow_events(connection, XCB_ALLOW_REPLAY_KEYBOARD, key->time);
+                xcb_flush(connection);
+                return true;
+            }
+            // End the synchronous grab now, before dispatching any queued non-Escape keys.
+            xcb_ungrab_keyboard(QX11Info::connection(), key->time);
+            m_platformPtr->cancelGrab();
+            Q_EMIT m_platformPtr->newScreenshotCanceled();
             return true;
         }
         case XCB_BUTTON_RELEASE: {
-            const xcb_button_t button = static_cast<xcb_button_release_event_t *>(message)->detail;
-            const auto generation = m_generation;
+            const auto release = static_cast<xcb_button_release_event_t *>(message);
+            if (release->event != QX11Info::appRootWindow()) {
+                return false;
+            }
             auto platform = m_platformPtr;
+            if (release->detail == XCB_BUTTON_INDEX_2 || release->detail == XCB_BUTTON_INDEX_3) {
+                platform->cancelGrab();
+                Q_EMIT platform->newScreenshotCanceled();
+                return true;
+            }
+            if (release->detail != XCB_BUTTON_INDEX_1) {
+                // Wheel and extra buttons only thaw the pointer. Keep listening for Escape
+                // even when the next key press is already in this batch of native events.
+                auto connection = QX11Info::connection();
+                xcb_allow_events(connection, XCB_ALLOW_SYNC_POINTER, XCB_TIME_CURRENT_TIME);
+                xcb_flush(connection);
+                return true;
+            }
+            const auto generation = platform->m_onClickGeneration;
             const auto grabMode = m_grabMode;
             const bool includePointer = m_includePointer;
             const bool includeDecorations = m_includeDecorations;
             const bool includeShadow = m_includeShadow;
-            // Release the grabs first; queued work only runs if no cancel or newer arm intervened.
-            m_platformPtr->releaseOnClickGrab();
-            if (button == XCB_BUTTON_INDEX_1) {
-                QTimer::singleShot(0, platform, [=] {
-                    if (platform->m_onClickGeneration == generation) {
-                        platform->doGrabNow(grabMode, includePointer, includeDecorations, includeShadow);
-                    }
-                });
-            } else if (button == XCB_BUTTON_INDEX_2 || button == XCB_BUTTON_INDEX_3) {
-                // Middle and right click cancel the shutter.
-                Q_EMIT platform->newScreenshotCanceled();
-            } else {
-                // Wheel and extra buttons re-arm the shutter.
-                QTimer::singleShot(0, platform, [=] {
-                    if (platform->m_onClickGeneration == generation) {
-                        platform->doGrabOnClick(grabMode, includePointer, includeDecorations, includeShadow);
-                    }
-                });
-            }
+            platform->releaseOnClickGrab();
+            QTimer::singleShot(0, platform, [=] {
+                if (platform->m_onClickGeneration == generation) {
+                    platform->doGrabNow(grabMode, includePointer, includeDecorations, includeShadow);
+                }
+            });
             return true;
         }
         default:
@@ -143,8 +157,6 @@ private:
     bool m_includePointer{true};
     bool m_includeDecorations{true};
     bool m_includeShadow{true};
-    quint64 m_generation = 0;
-    QList<xcb_keycode_t> m_escapeKeycodes;
 };
 
 /* -- General Plumbing ------------------------------------------------------------------------- */
@@ -251,9 +263,11 @@ xcb_window_t ImagePlatformXcb::getWindowUnderCursor()
     if (!pointerReply) {
         return XCB_WINDOW_NONE;
     }
-    // Over the bare desktop, or without a window manager to set WM_STATE, the root is the target.
-    if (pointerReply->child == XCB_WINDOW_NONE || !atomReply || atomReply->atom == XCB_ATOM_NONE) {
-        return QX11Info::appRootWindow();
+    if (pointerReply->child == XCB_WINDOW_NONE) {
+        return appWin;
+    }
+    if (!atomReply || atomReply->atom == XCB_ATOM_NONE) {
+        return XCB_WINDOW_NONE;
     }
 
     // now start testing
@@ -267,8 +281,11 @@ xcb_window_t ImagePlatformXcb::getWindowUnderCursor()
         // the window. if yes, return the window - we have found it
         auto propCookie = xcb_get_property_unchecked(xcbConn, 0, appWin, atomReply->atom, XCB_ATOM_ANY, 0, 0);
         XcbReplyPtr<xcb_get_property_reply_t> propReply(xcb_get_property_reply(xcbConn, propCookie, nullptr));
-        // A window destroyed during the walk has no reply; skip it.
+        // Losing a descendant need not end the search, but never return a vanished target.
         if (!propReply) {
+            if (appWin == pointerReply->child) {
+                return XCB_WINDOW_NONE;
+            }
             continue;
         }
         if (propReply->type != XCB_ATOM_NONE) {
@@ -280,6 +297,9 @@ xcb_window_t ImagePlatformXcb::getWindowUnderCursor()
         auto treeCookie = xcb_query_tree_unchecked(xcbConn, appWin);
         XcbReplyPtr<xcb_query_tree_reply_t> treeReply(xcb_query_tree_reply(xcbConn, treeCookie, nullptr));
         if (!treeReply) {
+            if (appWin == pointerReply->child) {
+                return XCB_WINDOW_NONE;
+            }
             continue;
         }
         auto windowChildren = xcb_query_tree_children(treeReply.get());
@@ -298,6 +318,11 @@ xcb_window_t ImagePlatformXcb::getTransientWindowParent(xcb_window_t childWindow
 {
     NET::Properties netProp = includeDecorations ? NET::WMFrameExtents : NET::WMGeometry;
     KWindowInfo windowInfo(childWindow, netProp, NET::WM2TransientFor);
+    // A popup can be unmanaged, but it must still exist to contribute a rectangle.
+    if (!windowInfo.valid(true)) {
+        windowRectOut = {};
+        return XCB_WINDOW_NONE;
+    }
 
     // add the current window to the image
     if (includeDecorations) {
@@ -385,14 +410,19 @@ QImage ImagePlatformXcb::addDropShadow(QImage &image)
 {
     // Create a new image that is 20px wider and 20px taller than the original image
     QImage shadowImage(image.size() + QSize(40, 40), QImage::Format_ARGB32);
+    if (shadowImage.isNull()) {
+        return {};
+    }
     shadowImage.fill(Qt::transparent);
 
     // Create a painter for the shadow image
     QPainter shadowPainter(&shadowImage);
 
-    // Create a pixmap item for the original image
-    auto pixmapItem = new QGraphicsPixmapItem;
-    pixmapItem->setPixmap(QPixmap::fromImage(image));
+    const auto pixmap = QPixmap::fromImage(image);
+    if (pixmap.isNull()) {
+        return {};
+    }
+    auto pixmapItem = new QGraphicsPixmapItem(pixmap);
 
     // Create a drop shadow effect for the pixmap item
     auto shadowEffect = new QGraphicsDropShadowEffect;
@@ -498,8 +528,7 @@ QImage ImagePlatformXcb::blendCursorImage(QImage &image, const QRect rect)
 
 QImage ImagePlatformXcb::postProcessImage(QImage &image, QRect rect, bool blendPointer)
 {
-    if (!(blendPointer)) {
-        // note: this may be a null image if an error occurred.
+    if (!blendPointer || image.isNull()) {
         return image;
     }
     return blendCursorImage(image, rect);
@@ -537,6 +566,9 @@ QImage ImagePlatformXcb::getToplevelImage(QRect rect, bool blendPointer)
             screenRegion += screenRect;
         }
         rect = (screenRegion & rect).boundingRect();
+    }
+    if (rect.isEmpty()) {
+        return {};
     }
 
     auto image = getImageFromDrawable(rootWindow, rect);
@@ -664,7 +696,7 @@ void ImagePlatformXcb::grabApplicationWindow(xcb_window_t window, bool includePo
     // crop the root image accordingly.
 
     KWindowInfo windowInfo(window, NET::WMFrameExtents);
-    if (windowInfo.valid()) {
+    if (windowInfo.valid() && windowInfo.frameGeometry().isValid()) {
         auto frameImage = getToplevelImage(windowInfo.frameGeometry(), includePointer);
         if (!frameImage.isNull()) {
             image = frameImage;
@@ -695,13 +727,22 @@ void ImagePlatformXcb::grabTransientWithParent(bool includePointer, bool include
         return;
     }
 
-    // grab the image early
-    auto image = getToplevelImage(QRect(), false);
-    if (image.isNull()) {
+    // Window geometries, the clip and the cursor all use native root pixels. Apply the
+    // device pixel ratio only after painting the finished image.
+    const auto desktop = getToplevelImage(QRect(), false);
+    if (desktop.isNull()) {
         Q_EMIT newScreenshotFailed();
         return;
     }
-    image.setDevicePixelRatio(qGuiApp->devicePixelRatio());
+
+    // A withdrawn popup may still have geometry even after its pixels have disappeared.
+    auto connection = QX11Info::connection();
+    const auto cookie = xcb_get_window_attributes(connection, window);
+    XcbReplyPtr<xcb_get_window_attributes_reply_t> attributes(xcb_get_window_attributes_reply(connection, cookie, nullptr));
+    if (!attributes || attributes->map_state != XCB_MAP_STATE_VIEWABLE) {
+        Q_EMIT newScreenshotFailed();
+        return;
+    }
 
     // now that we know we have a transient window, let's
     // find other possible transient windows and the app window itself.
@@ -714,6 +755,13 @@ void ImagePlatformXcb::grabTransientWithParent(bool includePointer, bool include
         auto winId = parentWindow;
         QRect winRect;
         parentWindow = getTransientWindowParent(winId, winRect, includeDecorations);
+        if (winId == window && (winRect == desktopRect || !winRect.intersects(desktop.rect()))) {
+            Q_EMIT newScreenshotFailed();
+            return;
+        }
+        if (winRect.isEmpty()) {
+            break;
+        }
         transientWindows << winId;
 
         // Don't include the 1x1 pixel sized desktop window in the top left corner that is present
@@ -723,8 +771,8 @@ void ImagePlatformXcb::grabTransientWithParent(bool includePointer, bool include
             clipRegion += winRect;
         }
 
-        // Continue walking only if this is a transient window (having a parent)
-    } while (parentWindow != XCB_WINDOW_NONE && !transientWindows.contains(parentWindow));
+        // WM_TRANSIENT_FOR can name the root for a group modal, not a fullscreen parent.
+    } while (parentWindow != XCB_WINDOW_NONE && parentWindow != QX11Info::appRootWindow() && !transientWindows.contains(parentWindow));
 
     // All parents are known now, find other transient children.
     // Assume that the lowest window is behind everything else, then if a new
@@ -743,26 +791,39 @@ void ImagePlatformXcb::grabTransientWithParent(bool includePointer, bool include
         }
     }
 
-    // we can probably go ahead and generate the image now
-    QImage clippedImage(image.size(), QImage::Format_ARGB32);
-    clippedImage.fill(Qt::transparent);
-
-    QPainter painter(&clippedImage);
+    clipRegion &= desktop.rect();
+    if (clipRegion.isEmpty()) {
+        Q_EMIT newScreenshotFailed();
+        return;
+    }
+    const auto bounds = clipRegion.boundingRect();
+    QImage image(bounds.size(), QImage::Format_ARGB32);
+    if (image.isNull()) {
+        Q_EMIT newScreenshotFailed();
+        return;
+    }
+    image.fill(Qt::transparent);
+    QPainter painter(&image);
+    painter.translate(-bounds.topLeft());
     painter.setClipRegion(clipRegion);
-    painter.drawImage(0, 0, image);
+    painter.drawImage(0, 0, desktop);
     painter.end();
-    image = clippedImage.copy(clipRegion.boundingRect());
 
     // add a drop shadow if requested
     if (includeShadow) {
         image = addDropShadow(image);
+        if (image.isNull()) {
+            Q_EMIT newScreenshotFailed();
+            return;
+        }
     }
 
     if (includePointer) {
-        auto topLeft = clipRegion.boundingRect().topLeft() - QPoint(20, 20);
-        image = blendCursorImage(image, QRect(topLeft, QSize(image.width(), image.height())));
+        const auto inset = (image.width() - bounds.width()) / 2;
+        image = blendCursorImage(image, QRect(bounds.topLeft() - QPoint(inset, inset), image.size()));
     }
 
+    image.setDevicePixelRatio(qGuiApp->devicePixelRatio());
     Q_EMIT newScreenshotTaken(image);
 }
 
@@ -798,8 +859,11 @@ void ImagePlatformXcb::doGrabOnClick(GrabMode grabMode, bool includePointer, boo
 {
     auto connection = QX11Info::connection();
     const auto root = QX11Info::appRootWindow();
-    releaseOnClickGrab();
-    const auto generation = ++m_onClickGeneration;
+
+    if (!QX11Info::display()) {
+        Q_EMIT newScreenshotFailed();
+        return;
+    }
 
     // get the cursor image
     xcb_cursor_t xcbCursor = XCB_CURSOR_NONE;
@@ -842,20 +906,36 @@ void ImagePlatformXcb::doGrabOnClick(GrabMode grabMode, bool includePointer, boo
     }
     m_onClickGrabbed = true;
 
-    // Escape cancels the armed shutter even though no Spectacle window has focus. Without a
-    // keyboard grab or a known Escape keycode, right and middle click still cancel.
-    auto grabKeyboardCookie = xcb_grab_keyboard_unchecked(connection, 0, root, XCB_TIME_CURRENT_TIME, XCB_GRAB_MODE_ASYNC, XCB_GRAB_MODE_ASYNC);
-    XcbReplyPtr<xcb_grab_keyboard_reply_t> grabKeyboardReply(xcb_grab_keyboard_reply(connection, grabKeyboardCookie, nullptr));
-    m_keyboardGrabbed = grabKeyboardReply && grabKeyboardReply->status == XCB_GRAB_STATUS_SUCCESS;
-    const auto escape = m_keyboardGrabbed ? escapeKeycodes() : QList<xcb_keycode_t>{};
-    if (m_keyboardGrabbed && escape.isEmpty()) {
-        xcb_ungrab_keyboard(connection, XCB_TIME_CURRENT_TIME);
-        m_keyboardGrabbed = false;
+    // A passive root grab works regardless of focus, without taking keys from the target
+    // application. Only a matching press freezes the keyboard, until we ungrab or replay it.
+    const auto grabKey = [connection, root](xcb_keycode_t keycode, uint16_t modifiers) {
+        const auto cookie = xcb_grab_key_checked(connection, 0, root, modifiers, keycode, XCB_GRAB_MODE_ASYNC, XCB_GRAB_MODE_SYNC);
+        XcbReplyPtr<xcb_generic_error_t> error(xcb_request_check(connection, cookie));
+        return !error;
+    };
+    for (const auto keycode : escapeKeycodes()) {
+        if (!grabKey(keycode, XCB_MOD_MASK_ANY)) {
+            // One WM binding (e.g. Ctrl+Escape) defeats AnyModifier. Try plain Escape
+            // independently, including combinations of the keyboard's lock modifiers.
+            if (!grabKey(keycode, 0)) {
+                continue;
+            }
+            const auto locks = KKeyServer::modXLock() | KKeyServer::modXNumLock() | KKeyServer::modXScrollLock();
+            for (unsigned int mask = 1; mask <= locks; ++mask) {
+                if ((mask & ~locks) == 0) {
+                    grabKey(keycode, mask);
+                }
+            }
+        }
+        m_escapeKeycodes.append(keycode);
+    }
+    if (m_escapeKeycodes.isEmpty()) {
+        releaseOnClickGrab();
+        Q_EMIT newScreenshotFailed();
+        return;
     }
 
     m_nativeEventFilter->setCaptureOptions(grabMode, includePointer, includeDecorations, includeShadow);
-    m_nativeEventFilter->setGeneration(generation);
-    m_nativeEventFilter->setEscapeKeycodes(escape);
     xcb_allow_events(connection, XCB_ALLOW_SYNC_POINTER, XCB_TIME_CURRENT_TIME);
     qApp->installNativeEventFilter(m_nativeEventFilter.get());
     m_filterInstalled = true;
@@ -864,7 +944,6 @@ void ImagePlatformXcb::doGrabOnClick(GrabMode grabMode, bool includePointer, boo
 
 QList<xcb_keycode_t> ImagePlatformXcb::escapeKeycodes()
 {
-    static constexpr xcb_keysym_t escapeKeysym = 0xff1b; // XK_Escape
     QList<xcb_keycode_t> keycodes;
     auto connection = QX11Info::connection();
     const auto setup = xcb_get_setup(connection);
@@ -877,7 +956,7 @@ QList<xcb_keycode_t> ImagePlatformXcb::escapeKeycodes()
     const auto keysyms = xcb_get_keyboard_mapping_keysyms(reply.get());
     const int length = xcb_get_keyboard_mapping_keysyms_length(reply.get());
     for (int i = 0; i < length; ++i) {
-        if (keysyms[i] == escapeKeysym) {
+        if (keysyms[i] == XK_Escape) {
             const auto keycode = static_cast<xcb_keycode_t>(setup->min_keycode + i / reply->keysyms_per_keycode);
             if (!keycodes.contains(keycode)) {
                 keycodes.append(keycode);
@@ -889,12 +968,13 @@ QList<xcb_keycode_t> ImagePlatformXcb::escapeKeycodes()
 
 void ImagePlatformXcb::releaseOnClickGrab()
 {
-    if (!m_filterInstalled && !m_onClickGrabbed && !m_keyboardGrabbed) {
+    if (!m_onClickGrabbed) {
         return;
     }
     // Past aboutToQuit the X connection may already be gone; the server drops grabs with it.
     if (!qApp || QCoreApplication::closingDown()) {
-        m_filterInstalled = m_onClickGrabbed = m_keyboardGrabbed = false;
+        m_filterInstalled = m_onClickGrabbed = false;
+        m_escapeKeycodes.clear();
         return;
     }
     auto connection = QX11Info::connection();
@@ -902,22 +982,27 @@ void ImagePlatformXcb::releaseOnClickGrab()
         qApp->removeNativeEventFilter(m_nativeEventFilter.get());
         m_filterInstalled = false;
     }
-    if (m_onClickGrabbed) {
-        xcb_ungrab_pointer(connection, XCB_TIME_CURRENT_TIME);
-        m_onClickGrabbed = false;
-    }
-    if (m_keyboardGrabbed) {
-        xcb_ungrab_keyboard(connection, XCB_TIME_CURRENT_TIME);
-        m_keyboardGrabbed = false;
+    xcb_ungrab_pointer(connection, XCB_TIME_CURRENT_TIME);
+    m_onClickGrabbed = false;
+    if (!m_escapeKeycodes.isEmpty()) {
+        const auto root = QX11Info::appRootWindow();
+        for (const auto keycode : std::as_const(m_escapeKeycodes)) {
+            xcb_ungrab_key(connection, keycode, root, XCB_MOD_MASK_ANY);
+        }
+        m_escapeKeycodes.clear();
+        // A pointer release or external cancel may precede delivery of a matching key.
+        // Replay such a pending press, without dropping an unrelated application grab.
+        xcb_allow_events(connection, XCB_ALLOW_REPLAY_KEYBOARD, XCB_TIME_CURRENT_TIME);
     }
     xcb_flush(connection);
 }
 
-void ImagePlatformXcb::cancelGrab()
+bool ImagePlatformXcb::cancelGrab()
 {
-    // Invalidates any capture or re-arm already queued by a release.
+    // Any capture queued by a left release checks this generation before running.
     ++m_onClickGeneration;
     releaseOnClickGrab();
+    return true;
 }
 
 #include "moc_ImagePlatformXcb.cpp"

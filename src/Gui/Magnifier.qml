@@ -21,10 +21,8 @@ ShaderEffectSource {
     sourceItem: viewport
     // We need a size that multiplies by the factor to an odd size to keep the graphics crisp.
     // The position needs an additional offset equal to half the size minus half a logical pixel.
-    // targetPoint is global; the viewport rect is relative to the desktop union's origin.
-    sourceRect: Qt.rect((targetPoint.x - SelectionEditor.screensRect.x - viewport.viewportRect.x) - 33,
-                        (targetPoint.y - SelectionEditor.screensRect.y - viewport.viewportRect.y) - 33,
-                        67, 67)
+    // targetPoint is local to the source viewport, independent of the image's desktop origin.
+    sourceRect: Qt.rect(targetPoint.x - 33, targetPoint.y - 33, 67, 67)
     smooth: false
 
     Item {
