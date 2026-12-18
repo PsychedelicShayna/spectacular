@@ -1842,8 +1842,9 @@ void SpectacleCore::acceptCapture(std::unique_ptr<AnnotationDocument> document,
         m_returnToViewer = true;
     }
 
-    if (exportActions.testFlag(ExportManager::SaveAs)) {
-        // The dialog can be cancelled or the write refused. Keep the dirty capture accessible;
+    if (exportActions.testFlag(ExportManager::SaveAs) || !placementImage.isNull()) {
+        // The dialog can be cancelled or the write refused, and a placed image still needs
+        // its Enter or Escape. Keep the dirty capture accessible in either case;
         // imageExported applies quit-after-save only once the file has actually been written.
         m_startMode = StartMode::Gui;
         m_returnToViewer = true;
