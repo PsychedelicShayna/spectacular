@@ -39,6 +39,7 @@
           pkgs.ninja
           pkgs.pkg-config
           kde.extra-cmake-modules
+          kde.kdoctools
           kde.wrapQtAppsHook
         ];
         buildInputs = [
@@ -46,6 +47,8 @@
           kde.qtbase
           kde.qtdeclarative
           kde.qtmultimedia
+          # WebP and TIFF images, which Open and Insert Image offer.
+          kde.qtimageformats
           kde.qtwayland
           kde.kconfig
           kde.kcoreaddons
@@ -66,6 +69,7 @@
           kde.plasma-wayland-protocols
           kde.prison
           kde.purpose
+          pkgs.libx11
           pkgs.libxcb
           pkgs.libxcb-cursor
           pkgs.libxcb-image
@@ -77,7 +81,7 @@
         meta = {
           description = "Screenshot and annotation tool (fork of KDE Spectacle)";
           homepage = "https://github.com/PsychedelicShayna/spectacular";
-          license = pkgs.lib.licenses.lgpl2Plus;
+          license = pkgs.lib.licenses.gpl2Plus;
           mainProgram = "spectacular";
           platforms = [ system ];
         };
