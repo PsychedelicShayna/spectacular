@@ -17,9 +17,11 @@ class QPrinter;
 #include <QPointer>
 #include <QUrl>
 #include <functional>
+#include <system_error>
 class DocumentSession;
 
 class QTemporaryDir;
+class QTemporaryFile;
 
 class ExportManager : public QObject
 {
@@ -76,6 +78,10 @@ public:
     /// Apply capture scaling and strip private image text before sharing pixels.
     static QImage exportedImage(const QImage &image);
 
+    /// Publish a flushed, auto-removing sibling without replacing an existing destination.
+    /// On collision the staged file remains available for another attempt.
+    static std::error_code publishNewFile(QTemporaryFile &staged, const QString &destination);
+
     /**
      * Returns a formatted filename using a template string.
      */
@@ -86,7 +92,7 @@ public:
     /**
      * The URL to use for an automatically named and saved file.
      */
-    QUrl getAutosaveFilename() const;
+    QUrl getAutosaveFilename(const ExportTarget &target) const;
 
     /**
      * The URL to record a video with before it is exported.
@@ -175,8 +181,8 @@ private:
     QString autoIncrementFilename(const QString &baseName, const QString &extension, FileNameAlreadyUsedCheck isFileNameUsed) const;
     QString imageFileSuffix(const QUrl &url) const;
     bool writeImage(QIODevice *device, const QByteArray &suffix, QByteArrayView encodedImage = {});
-    bool save(const QUrl &url, QByteArrayView encodedImage = {});
-    bool localSave(const QUrl &url, const QString &suffix, QByteArrayView encodedImage);
+    bool save(QUrl &url, QByteArrayView encodedImage, const ExportTarget *automaticTarget);
+    bool localSave(QUrl &url, const QString &suffix, QByteArrayView encodedImage, const ExportTarget *automaticTarget);
     bool remoteSave(const QUrl &url, const QString &suffix, QByteArrayView encodedImage);
     bool isTempFileAlreadyUsed(const QUrl &url) const;
 

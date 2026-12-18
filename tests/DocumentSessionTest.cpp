@@ -101,6 +101,25 @@ private Q_SLOTS:
 
         QCOMPARE(session.suggestedSaveUrl(), suggested);
         QVERIFY(session.saveUrl().isEmpty());
+        QVERIFY(session.saveDestination().isEmpty());
+    }
+
+    void explicitOutputStaysWithUnsavedCapture()
+    {
+        DocumentSession capture(DocumentSession::DocumentOrigin::Capture, makeDocument());
+        const auto requested = QUrl::fromLocalFile(QStringLiteral("/requested/capture.png"));
+        const auto fallback = QUrl::fromLocalFile(QStringLiteral("/default"));
+        capture.setRequestedOutput(requested);
+        QCOMPARE(capture.saveDestination(), requested);
+        QCOMPARE(capture.saveDialogUrl(), requested);
+        QVERIFY(capture.ownedUrl().isEmpty());
+        QVERIFY(capture.dirty());
+        QCOMPARE(DocumentSessionModel::suggestedDirectoryForNewSession(&capture, fallback), fallback);
+
+        const auto written = QUrl::fromLocalFile(QStringLiteral("/other/renamed.png"));
+        capture.setSaveUrl(written);
+        QCOMPARE(capture.saveDestination(), written);
+        QCOMPARE(capture.ownedUrl(), written);
     }
 
     void saveAsPrefersWrittenThenSuggestedPath()

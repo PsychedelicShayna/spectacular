@@ -35,6 +35,10 @@ struct HistoryRecord {
     Origin origin = Origin::Capture;
     QDateTime timestamp;
     QString title;
+    // Filesystem and directory identity observed while this URL was present.
+    QString volume;
+
+    bool isAvailable() const;
 
     bool operator==(const HistoryRecord &) const = default;
 };
@@ -74,6 +78,7 @@ public:
 
     const HistoryRecord *recordAt(int row) const;
     int rowOf(const QString &id) const;
+    void watchPreview(const QString &id);
     /// Rebuilds the rows; replaceRecords, when given, swaps the store's records in between.
     void refresh(const std::function<void()> &replaceRecords = {});
 
@@ -106,6 +111,9 @@ private:
     HistoryStore *const m_store;
     QList<int> m_rows;
     QHash<QString, int> m_revisions;
+    QString m_previewId;
+    QFileSystemWatcher m_previewWatcher;
+    QTimer m_previewTimer;
     int m_currentIndex = -1;
 };
 
@@ -163,6 +171,9 @@ private:
     std::unique_ptr<HistoryModel> m_model;
     QFileSystemWatcher m_watcher;
     QTimer m_directoryTimer;
+    QTimer m_mountTimer;
+    QHash<QString, QString> m_directoryVolumes;
+    size_t m_indexStamp = 0;
     QSet<QString> m_changedDirectories;
     QSet<QString> m_unavailable;
     QString m_initializationError;

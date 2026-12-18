@@ -4,6 +4,7 @@
  */
 
 #include "HistoryStore.h"
+#include "ImageMetaData.h"
 #include "settings.h"
 
 #include <QCoreApplication>
@@ -11,16 +12,20 @@
 #include <QDir>
 #include <QFile>
 #include <QImage>
+#include <QImageWriter>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLockFile>
+#include <QSaveFile>
 #include <QSignalSpy>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QUuid>
 
+#include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <unistd.h>
 
 using namespace Qt::StringLiterals;
@@ -73,16 +78,53 @@ private:
         return path;
     }
 
+    static QByteArray migrationJournal(const QString &id, const QString &target, const QString &source)
+    {
+        const auto dir = QFile::encodeName(QFileInfo(target).absolutePath());
+        struct stat file, parent;
+        struct statvfs volume;
+        if (::stat(QFile::encodeName(target).constData(), &file) || ::stat(dir.constData(), &parent) || ::statvfs(dir.constData(), &volume)) {
+            return {};
+        }
+        const auto sourceDir = QFile::encodeName(QFileInfo(source).absolutePath());
+        struct stat original, sourceParent;
+        struct statvfs sourceVolume;
+        if (::stat(QFile::encodeName(source).constData(), &original) || ::stat(sourceDir.constData(), &sourceParent)
+            || ::statvfs(sourceDir.constData(), &sourceVolume)) {
+            return {};
+        }
+        const QJsonObject intent{{u"url"_s, QUrl::fromLocalFile(target).toString(QUrl::FullyEncoded)},
+                                 {u"volume"_s, QString::number(volume.f_fsid, 16) + u':' + QString::number(parent.st_ino, 16)},
+                                 {u"sourceInode"_s, QString::number(original.st_ino, 16)},
+                                 {u"sourceVolume"_s, QString::number(sourceVolume.f_fsid, 16) + u':' + QString::number(sourceParent.st_ino, 16)},
+                                 {u"inode"_s, QString::number(file.st_ino, 16)}};
+        return QJsonDocument(QJsonObject{{id, intent}}).toJson();
+    }
+
+    static bool writeLegacyAutoSave(const QString &path, const QString &source)
+    {
+        QImage image(source);
+        ImageMetaData::setLogicalXY(image, 0, 0);
+        QImageWriter writer(path, "PNG");
+        writer.setQuality(90);
+        writer.setCompression(50);
+        return writer.write(image);
+    }
+
 private Q_SLOTS:
     void init();
     void filesPersistNewestFirstWithoutDuplicates();
     void nonCaptureOriginsAreFilteredWithoutDeletion();
     void captureWrittenOverIndexedFileReplacesItsEntry();
     void rewritingAnImageInvalidatesOnlyItsThumbnail();
+    void previewFollowsAtomicAndInPlaceRewrites();
     void concurrentStoresMutateTheLatestIndex();
     void indexLockGuardsWrites();
     void unknownIndexChangesAreNotOverwritten();
     void unavailableDirectorySurvivesUntilReconnected();
+    void emptyMountPointDoesNotProveDeletion();
+    void mismatchedFilesystemRetainsRows();
+    void unknownVolumeIsLearnedOnlyFromAnExistingFile();
     void watcherPrunesFilesKnownOnlyToAnotherWriter();
     void missingFilesArePrunedOnLoad();
     void externalDeletionIsPrunedWhileRunning();
@@ -94,6 +136,7 @@ private Q_SLOTS:
     void migrationReusesOnlyAnUnambiguousExactCapture();
     void migrationDoesNotMergeSameSecondCaptures();
     void interruptedCopyReusesItsPlannedDestination();
+    void interruptedCopyDoesNotClaimAReplacement();
     void interruptedCleanupRetriesWithoutRecopying();
     void inaccessibleLegacyDirectorySurvivesPruning();
     void offlineLegacyDirectoryRetainsMigrationOwnership();
@@ -534,12 +577,141 @@ void HistoryStoreTest::migratesManagedVersion1FilesIntoTheLibrary()
     QCOMPARE(reloaded.findById(olderId)->url, migratedOlder->url);
 }
 
+void HistoryStoreTest::previewFollowsAtomicAndInPlaceRewrites()
+{
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const auto path = writeImage(root.filePath(u"preview.png"_s), Qt::cyan);
+    HistoryStore store(root.path());
+    const auto record = store.addFile(HistoryRecord::Origin::Capture, QUrl::fromLocalFile(path), {});
+    QVERIFY(record);
+    auto *model = store.model();
+    model->watchPreview(record->id);
+    const auto revision = [model] {
+        return model->index(0).data(HistoryModel::RevisionRole).toInt();
+    };
+    const auto first = revision();
+    QSaveFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    QImage replacement(6, 4, QImage::Format_ARGB32_Premultiplied);
+    replacement.fill(Qt::red);
+    QVERIFY(replacement.save(&file, "PNG"));
+    QVERIFY(file.commit());
+    QTRY_VERIFY(revision() > first);
+    const auto second = revision();
+    QVERIFY(!writeImage(path, Qt::yellow).isEmpty());
+    QTRY_VERIFY(revision() > second);
+    QCOMPARE(model->recordAt(0)->id, record->id);
+}
+
+void HistoryStoreTest::emptyMountPointDoesNotProveDeletion()
+{
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const QString library = root.filePath(u"mount"_s);
+    const QString offline = root.filePath(u"unmounted"_s);
+    const auto path = writeImage(QDir(library).filePath(u"shot.png"_s), Qt::green);
+    Settings::setImageSaveLocation(QUrl::fromLocalFile(library));
+    QString id;
+    {
+        HistoryStore store(root.path());
+        auto saved = store.addFile(HistoryRecord::Origin::Capture, QUrl::fromLocalFile(path), {});
+        QVERIFY(saved);
+        id = saved->id;
+        QVERIFY(!saved->volume.isEmpty());
+    }
+    // Like an unmount, expose an accessible empty directory at the same path.
+    QVERIFY(QDir().rename(library, offline));
+    QVERIFY(QDir().mkpath(library));
+    {
+        HistoryStore store(root.path());
+        QVERIFY(store.findById(id));
+        QVERIFY(!store.model()->currentAvailable());
+        store.pruneMissing();
+        QVERIFY(store.findById(id));
+        // A different file of the same name on the exposed directory is not ours.
+        QVERIFY(!writeImage(path, Qt::blue).isEmpty());
+        QVERIFY(!store.model()->currentAvailable());
+        QVERIFY(!store.moveToTrash(id));
+        QVERIFY(QFile::remove(path));
+        QCOMPARE(readIndex(root.path()).value(u"entries"_s).toArray().size(), 1);
+    }
+    QVERIFY(QDir().rmdir(library));
+    QVERIFY(QDir().rename(offline, library));
+    HistoryStore restored(root.path());
+    QVERIFY(restored.model()->currentAvailable());
+    QCOMPARE(restored.records().first().id, id);
+    QVERIFY(QFile::remove(path));
+    QTRY_COMPARE(restored.model()->rowCount(), 0);
+}
+
+void HistoryStoreTest::unknownVolumeIsLearnedOnlyFromAnExistingFile()
+{
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const auto path = writeImage(root.filePath(u"library/old.png"_s), Qt::red);
+    {
+        HistoryStore store(root.path());
+        QVERIFY(store.addFile(HistoryRecord::Origin::Capture, QUrl::fromLocalFile(path), {}));
+    }
+    auto index = readIndex(root.path());
+    auto old = index.value(u"entries"_s).toArray().first().toObject();
+    old.remove(u"volume"_s);
+    index.insert(u"entries"_s, QJsonArray{old});
+    QFile file(root.filePath(u"history/index.json"_s));
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    const auto json = QJsonDocument(index).toJson();
+    QCOMPARE(file.write(json), json.size());
+    file.close();
+    QVERIFY(QFile::remove(path));
+    HistoryStore reloaded(root.path());
+    QCOMPARE(reloaded.records().size(), 1);
+    QVERIFY(reloaded.records().first().volume.isEmpty());
+    QVERIFY(!writeImage(path, Qt::red).isEmpty());
+    QTRY_VERIFY(!reloaded.records().first().volume.isEmpty());
+    QVERIFY(QFile::remove(path));
+    QTRY_COMPARE(reloaded.model()->rowCount(), 0);
+}
+
+void HistoryStoreTest::mismatchedFilesystemRetainsRows()
+{
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const auto path = writeImage(root.filePath(u"mount/image.png"_s), Qt::blue);
+    {
+        HistoryStore store(root.path());
+        QVERIFY(store.addFile(HistoryRecord::Origin::Capture, QUrl::fromLocalFile(path), {}));
+    }
+    // Model the mount-root inode (often 2) being the same on both filesystems.
+    // Only the persisted filesystem ID differs from the now-visible directory.
+    auto index = readIndex(root.path());
+    auto entry = index.value(u"entries"_s).toArray().first().toObject();
+    auto volume = entry.value(u"volume"_s).toString();
+    QVERIFY(volume.contains(u':'));
+    volume[0] = volume.at(0) == u'1' ? u'2' : u'1';
+    entry.insert(u"volume"_s, volume);
+    index.insert(u"entries"_s, QJsonArray{entry});
+    QFile file(root.filePath(u"history/index.json"_s));
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    const auto json = QJsonDocument(index).toJson();
+    QCOMPARE(file.write(json), json.size());
+    file.close();
+    QVERIFY(QFile::remove(path));
+    HistoryStore reloaded(root.path());
+    QCOMPARE(reloaded.records().size(), 1);
+    QCOMPARE(reloaded.records().first().volume, volume);
+    QVERIFY(!reloaded.model()->currentAvailable());
+    QCOMPARE(readIndex(root.path()), index);
+}
+
 void HistoryStoreTest::migrationReusesOnlyAnUnambiguousExactCapture()
 {
-    // Distinct captures may have identical PNG bytes. A name from a different
-    // instant is not evidence of an auto-save, nor are matching pixels alone.
+    // v1's plain hidden PNG and auto-save have different bytes. Reject other
+    // timestamps and files with the same pixels but no v1 position metadata.
     const qint64 captured = QDateTime::fromString(u"2026-08-03T10:00:00.000Z"_s, Qt::ISODateWithMs).toSecsSinceEpoch();
-    for (const bool hasMatchingSave : {true, false}) {
+    enum class Fixture { LegacySave, OtherMetadata, OtherPixels, Ambiguous };
+    for (const auto fixture : {Fixture::LegacySave, Fixture::OtherMetadata, Fixture::OtherPixels, Fixture::Ambiguous}) {
+        const bool hasMatchingSave = fixture == Fixture::LegacySave;
         QTemporaryDir root;
         QVERIFY(root.isValid());
         const QString id = QUuid::createUuid().toString(QUuid::WithoutBraces);
@@ -550,10 +722,16 @@ void HistoryStoreTest::migrationReusesOnlyAnUnambiguousExactCapture()
         Settings::setImageFilenameTemplate(u"<#>_shot_<UnixTime>"_s);
         QVERIFY(QDir().mkpath(library.path()));
         const QString other = library.filePath(u"7_shot_%1.png"_s.arg(captured - 1));
-        QVERIFY(QFile::copy(source, other));
+        QVERIFY(writeLegacyAutoSave(other, source));
         const QString candidate = library.filePath(u"8_shot_%1.png"_s.arg(captured));
-        if (hasMatchingSave) {
-            QVERIFY(QFile::copy(source, candidate));
+        if (fixture == Fixture::OtherPixels) {
+            const auto otherSource = writeImage(root.filePath(u"blue.png"_s), Qt::blue);
+            QVERIFY(writeLegacyAutoSave(candidate, otherSource));
+        } else if (fixture != Fixture::OtherMetadata) {
+            QVERIFY(writeLegacyAutoSave(candidate, source));
+            if (fixture == Fixture::Ambiguous) {
+                QVERIFY(writeLegacyAutoSave(library.filePath(u"8_shot_%1-1.png"_s.arg(captured)), source));
+            }
         } else {
             QImage samePixels(source);
             samePixels.setText(u"Comment"_s, u"A different file"_s);
@@ -561,16 +739,17 @@ void HistoryStoreTest::migrationReusesOnlyAnUnambiguousExactCapture()
         }
         const auto candidateHash = hashOf(candidate);
         const auto sourceHash = hashOf(source);
+        QVERIFY(candidateHash != sourceHash);
         HistoryStore store(root.path());
         QVERIFY(store.initializationError().isEmpty());
         QVERIFY(!QFileInfo::exists(source));
         const auto record = store.findById(id);
         QVERIFY(record);
         QCOMPARE(record->url.toLocalFile(), hasMatchingSave ? candidate : library.filePath(u"9_shot_%1.png"_s.arg(captured)));
-        QCOMPARE(hashOf(record->url.toLocalFile()), sourceHash);
-        QCOMPARE(hashOf(other), sourceHash);
+        QCOMPARE(hashOf(record->url.toLocalFile()), hasMatchingSave ? candidateHash : sourceHash);
+        QVERIFY(QFileInfo::exists(other));
         QCOMPARE(hashOf(candidate), candidateHash);
-        QCOMPARE(library.entryList(QDir::Files).size(), hasMatchingSave ? 2 : 3);
+        QCOMPARE(library.entryList(QDir::Files).size(), hasMatchingSave ? 2 : (fixture == Fixture::Ambiguous ? 4 : 3));
     }
 }
 
@@ -603,7 +782,7 @@ void HistoryStoreTest::migrationDoesNotMergeSameSecondCaptures()
     QVERIFY(QDir().mkpath(library.path()));
     const auto time = QDateTime::fromString(u"2026-08-03T10:00:00.000Z"_s, Qt::ISODateWithMs);
     const QString candidate = library.filePath(u"shot_%1.png"_s.arg(time.toSecsSinceEpoch()));
-    QVERIFY(QFile::copy(source, candidate));
+    QVERIFY(writeLegacyAutoSave(candidate, source));
     HistoryStore store(root.path());
     QCOMPARE(store.records().size(), 2);
     QCOMPARE(store.records().first().id, otherId);
@@ -627,14 +806,77 @@ void HistoryStoreTest::interruptedCopyReusesItsPlannedDestination()
     QVERIFY(QFile::copy(source, target));
     QFile pending(root.filePath(u"history/migration.json"_s));
     QVERIFY(pending.open(QIODevice::WriteOnly));
-    const auto journal = QJsonDocument(QJsonObject{{id, QUrl::fromLocalFile(target).toString(QUrl::FullyEncoded)}}).toJson();
+    const auto journal = migrationJournal(id, target, source);
+    QVERIFY(!journal.isEmpty());
     QCOMPARE(pending.write(journal), journal.size());
     pending.close();
+    // The first retry cannot see its source; the second cannot inspect the
+    // prepared destination. Neither may drop the destination or delete the source.
+    const auto files = root.filePath(u"history/files"_s);
+    const auto offline = root.filePath(u"offline"_s);
+    QVERIFY(QDir().rename(files, offline));
+    {
+        HistoryStore retry(root.path());
+        QVERIFY(retry.findById(id));
+        QCOMPARE(retry.findById(id)->url, QUrl::fromLocalFile(source));
+        QCOMPARE(readIndex(root.path()).value(u"version"_s).toInt(), 2);
+        QVERIFY(pending.open(QIODevice::ReadOnly));
+        QCOMPARE(QJsonDocument::fromJson(pending.readAll()), QJsonDocument::fromJson(journal));
+        pending.close();
+    }
+    QVERIFY(QDir().rename(offline, files));
+    QVERIFY(QDir().rename(library.path(), offline));
+    {
+        HistoryStore retry(root.path());
+        QVERIFY(retry.findById(id));
+        QCOMPARE(retry.findById(id)->url, QUrl::fromLocalFile(source));
+        QVERIFY(QFileInfo::exists(source));
+        QVERIFY(!library.exists());
+    }
+    // A bare mount point is accessible but is not the prepared volume.
+    QVERIFY(QDir().mkpath(library.path()));
+    {
+        HistoryStore retry(root.path());
+        QVERIFY(retry.findById(id));
+        QCOMPARE(retry.findById(id)->url, QUrl::fromLocalFile(source));
+        QVERIFY(library.entryList(QDir::Files).isEmpty());
+    }
+    QVERIFY(QDir().rmdir(library.path()));
+    QVERIFY(QDir().rename(offline, library.path()));
     HistoryStore store(root.path());
     QCOMPARE(store.findById(id)->url, QUrl::fromLocalFile(target));
     QVERIFY(!QFileInfo::exists(source));
     QVERIFY(!pending.exists());
     QCOMPARE(library.entryList(QDir::Files).size(), 1);
+}
+
+void HistoryStoreTest::interruptedCopyDoesNotClaimAReplacement()
+{
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const auto id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    const auto source = writeLegacyCapture(root, id, Qt::red);
+    const QDir library(root.filePath(u"Pictures"_s));
+    Settings::setImageSaveLocation(QUrl::fromLocalFile(library.path()));
+    Settings::setImageFilenameTemplate(u"<#>_shot"_s);
+    QVERIFY(QDir().mkpath(library.path()));
+    const auto target = library.filePath(u"1_shot.png"_s);
+    QVERIFY(QFile::copy(source, target));
+    const auto journal = migrationJournal(id, target, source);
+    QVERIFY(!journal.isEmpty());
+    QFile pending(root.filePath(u"history/migration.json"_s));
+    QVERIFY(pending.open(QIODevice::WriteOnly));
+    QCOMPARE(pending.write(journal), journal.size());
+    pending.close();
+    // Preserve the old inode while a peer publishes an independently owned,
+    // byte-identical PNG at the previously planned path.
+    QVERIFY(QFile::rename(target, root.filePath(u"original.png"_s)));
+    QVERIFY(QFile::copy(source, target));
+    HistoryStore store(root.path());
+    QVERIFY(store.findById(id));
+    QCOMPARE(store.findById(id)->url, QUrl::fromLocalFile(library.filePath(u"2_shot.png"_s)));
+    QVERIFY(QFileInfo::exists(target));
+    QCOMPARE(library.entryList(QDir::Files).size(), 2);
 }
 
 void HistoryStoreTest::interruptedCleanupRetriesWithoutRecopying()
@@ -660,7 +902,8 @@ void HistoryStoreTest::interruptedCleanupRetriesWithoutRecopying()
     const QString stray = writeImage(root.filePath(u"history/files/unrelated.png"_s), Qt::blue);
     QFile pending(root.filePath(u"history/migration.json"_s));
     QVERIFY(pending.open(QIODevice::WriteOnly));
-    const auto journal = QJsonDocument(QJsonObject{{id, committed.toString(QUrl::FullyEncoded)}}).toJson();
+    const auto journal = migrationJournal(id, committed.toLocalFile(), source);
+    QVERIFY(!journal.isEmpty());
     QCOMPARE(pending.write(journal), journal.size());
     pending.close();
     HistoryStore reloaded(root.path());
@@ -754,10 +997,20 @@ void HistoryStoreTest::failedMigrationKeepsVersion1Untouched()
     const auto version1 = index.readAll();
     index.close();
 
-    // The index cannot be replaced: the migration must leave everything as it was.
-    QVERIFY(QFile::setPermissions(historyDir, QFile::ReadOwner | QFile::ExeOwner));
+    // Only the existing index is read-only. QSaveFile refuses to replace it,
+    // but the lock, migration journal and destination copy must all succeed.
+    QVERIFY(index.setPermissions(QFile::ReadOwner));
     HistoryStore store(root.path());
-    QFile::setPermissions(historyDir, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+    QVERIFY(index.setPermissions(QFile::ReadOwner | QFile::WriteOwner));
+    QFile journal(QDir(historyDir).filePath(u"migration.json"_s));
+    QVERIFY(journal.open(QIODevice::ReadOnly));
+    const auto intent = QJsonDocument::fromJson(journal.readAll()).object().value(id).toObject();
+    const auto prepared = QUrl(intent.value(u"url"_s).toString());
+    QVERIFY(!intent.value(u"inode"_s).toString().isEmpty());
+    QVERIFY(!intent.value(u"volume"_s).toString().isEmpty());
+    QVERIFY(prepared.isLocalFile());
+    QCOMPARE(QFileInfo(prepared.toLocalFile()).absolutePath(), library);
+    QVERIFY(!QFileInfo::exists(prepared.toLocalFile()));
 
     QVERIFY(!store.initializationError().isEmpty());
     QCOMPARE(store.records().constFirst().url, QUrl::fromLocalFile(source));

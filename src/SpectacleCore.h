@@ -54,6 +54,8 @@ class SpectacleCore : public QObject
     // The image viewer mode previews: a history file after its thumbnail was clicked, else the active tab.
     Q_PROPERTY(QUrl viewerSubjectUrl READ viewerSubjectUrl NOTIFY viewerSubjectChanged FINAL)
     Q_PROPERTY(bool viewerSubjectIsHistory READ viewerSubjectIsHistory NOTIFY viewerSubjectChanged FINAL)
+    Q_PROPERTY(bool viewerSubjectAvailable READ viewerSubjectAvailable NOTIFY viewerSubjectChanged FINAL)
+    Q_PROPERTY(QUrl historyPreviewSource READ historyPreviewSource NOTIFY viewerSubjectChanged FINAL)
     Q_PROPERTY(bool ocrAvailable READ ocrAvailable NOTIFY ocrStatusChanged FINAL)
     Q_PROPERTY(OcrManager::OcrStatus ocrStatus READ ocrStatus NOTIFY ocrStatusChanged FINAL)
 
@@ -81,6 +83,8 @@ public:
     void setHistoryVisible(bool visible);
     QUrl viewerSubjectUrl() const;
     bool viewerSubjectIsHistory() const;
+    bool viewerSubjectAvailable() const;
+    QUrl historyPreviewSource() const;
     Q_INVOKABLE void previewHistory(int row);
     Q_INVOKABLE void previewActiveTab();
     Q_INVOKABLE void stepViewerSubject(int delta);
@@ -200,6 +204,7 @@ private:
     void acceptCapture(std::unique_ptr<AnnotationDocument> document, const CaptureMetadata &metadata, ExportManager::Actions actions);
     DocumentSession *openHistoryRecord(const QString &id);
     const HistoryRecord *viewerHistoryRecord() const;
+    void updateHistoryPreview();
     ExportManager::ExportTarget historyTarget(const HistoryRecord &record);
     ExportManager::ExportTarget sessionTarget(DocumentSession *session);
     void updateSessionHistoryAfterSave(DocumentSession *session, const QUrl &url);
@@ -233,6 +238,7 @@ private:
     struct OverlayExport {
         bool failed = false;
         QString error;
+        QString indexError;
     };
     OverlayExport *m_overlayExport = nullptr;
     // Keeps a windowless process with open tabs running after an overlay Copy or Save.
@@ -241,6 +247,10 @@ private:
     // hand it back without taking focus from another application.
     bool m_viewerHadFocus = false;
     QString m_previewHistoryId;
+    QImage m_historyPreview;
+    QUrl m_historyPreviewUrl;
+    int m_historyFileRevision = -1;
+    quint64 m_historyPreviewRevision = 0;
     CaptureMetadata m_pendingMetadata;
     bool m_quitAfterOcr = false;
     QUrl m_screenCaptureUrl;
