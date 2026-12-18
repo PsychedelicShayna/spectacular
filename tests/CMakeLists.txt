@@ -39,6 +39,13 @@ ecm_add_test(
     LINK_LIBRARIES Qt::Test
 )
 
+ecm_add_test(
+    KWinImageTest.cpp
+    ../src/Platforms/KWinImage.cpp
+    TEST_NAME "kwin_image_test"
+    LINK_LIBRARIES Qt::Test Qt::Gui
+)
+
 set(HISTORY_STORE_TEST_SRCS
     HistoryStoreTest.cpp
     ../src/HistoryStore.cpp

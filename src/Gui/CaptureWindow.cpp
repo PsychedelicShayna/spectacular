@@ -166,7 +166,7 @@ bool CaptureWindow::isInteractive() const
 
 void CaptureWindow::setInteractiveWindow(CaptureWindow *window)
 {
-    if (s_interactiveWindow == window) {
+    if (s_interactiveWindow == window || !s_captureWindowInstances.contains(window)) {
         return;
     }
     auto previous = s_interactiveWindow;
@@ -211,9 +211,12 @@ bool CaptureWindow::isEditingText()
 void CaptureWindow::claimInteraction()
 {
     if (!isInteractive() && isEditingText()) {
-        // Finish IME composition and let the editor commit on focus loss before its
-        // Loader is deactivated by the handover.
+        // The outgoing TextTool's debounce timer dies with its loader. Flush the IME
+        // first, then commit the edit to the undo stack before changing focus.
         QGuiApplication::inputMethod()->commit();
+        if (auto document = SpectacleCore::instance()->annotationDocument()) {
+            document->selectedItemWrapper()->commitChanges();
+        }
         if (s_interactiveWindow) {
             s_interactiveWindow->contentItem()->forceActiveFocus();
         }
