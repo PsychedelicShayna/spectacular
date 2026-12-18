@@ -10,6 +10,7 @@
 #include "Config.h"
 #include "ExportHooks.h"
 #include "ExportManager.h"
+#include "Gui/ExportHandover.h"
 #include "Gui/ExportMenu.h"
 #include "InlineMessageModel.h"
 #include "SpectacleCore.h"
@@ -25,7 +26,6 @@
 #include <QDropEvent>
 #include <QFile>
 #include <QFileInfo>
-#include <QImageReader>
 #include <QMimeData>
 #include <QQuickImageProvider>
 #include <QShortcut>
@@ -56,29 +56,6 @@ public:
         return image;
     }
 };
-
-// Reads exactly the named file. Given a file name, QImageReader retries "<name>.<suffix>"
-// siblings when the file cannot be opened, and Qt Quick's own loading may substitute an
-// "@2x" sibling; either would show or hand over an image other than the named one.
-QImage readExactFile(const QString &path, QString *error = nullptr)
-{
-    QFile file(path);
-    if (!QFileInfo(path).isFile() || !file.open(QIODevice::ReadOnly)) {
-        if (error) {
-            *error = file.errorString();
-        }
-        return {};
-    }
-    // Given a QFile, Qt still takes its suffix as a hint and falls back to the content.
-    QImageReader reader(&file);
-    reader.setAutoTransform(true);
-    const QImage image = reader.read();
-    if (image.isNull() && error) {
-        *error = reader.errorString();
-    }
-    return image;
-}
-
 }
 
 ViewerWindow *ViewerWindow::s_viewerWindowInstance = nullptr;
@@ -269,16 +246,11 @@ void ViewerWindow::startDrag()
         return;
     }
     // The subject's own file is handed over only while it still holds exactly the pixels
-    // shown; it may have been replaced on disk or saved lossily. Otherwise, and always
-    // from the editor, the composition is staged as a PNG that lives as long as the drag.
-    const QImage shown = ExportManager::exportedImage(target.image);
-    if (core->historyVisible() && !target.dirty && fileHoldsPixels(target.saveUrl, shown)) {
-        dragFile(target.saveUrl, DragKind::Image, true, shown);
-        return;
-    }
-    const auto lease = ExportManager::instance()->tempLease(target);
-    if (lease) {
-        dragFile(QUrl::fromLocalFile(lease->fileName()), DragKind::Image, true, shown);
+    // shown. Otherwise, and always from the editor, the composition is staged as a PNG that
+    // lives as long as the drag.
+    const auto file = ExportHandover::stage(target, core->historyVisible());
+    if (!file.url.isEmpty()) {
+        dragFile(file.url, DragKind::Image, true, file.pixels);
     }
 }
 
@@ -288,18 +260,6 @@ void ViewerWindow::startHistoryDrag(const QUrl &url)
         return;
     }
     dragFile(url, DragKind::Image, false);
-}
-
-bool ViewerWindow::fileHoldsPixels(const QUrl &url, const QImage &pixels)
-{
-    if (!url.isLocalFile() || pixels.isNull()) {
-        return false;
-    }
-    const QImage file = readExactFile(url.toLocalFile());
-    if (file.size() != pixels.size()) {
-        return false;
-    }
-    return file.convertToFormat(QImage::Format_ARGB32_Premultiplied) == pixels.convertToFormat(QImage::Format_ARGB32_Premultiplied);
 }
 
 void ViewerWindow::dragFile(const QUrl &url, DragKind kind, bool shownImage, const QImage &pixels)
@@ -318,7 +278,7 @@ void ViewerWindow::dragFile(const QUrl &url, DragKind kind, bool shownImage, con
             return;
         }
         QString error;
-        image = readExactFile(url.toLocalFile(), &error);
+        image = ExportHandover::readExactFile(url.toLocalFile(), &error);
         if (image.isNull()) {
             InlineMessageModel::instance()->push(InlineMessageModel::Error,
                                                  i18nc("@info", "Could not read %1 to drag it: %2", url.toLocalFile(), error));

@@ -4,6 +4,7 @@
 
 #include "HooksMenu.h"
 #include "CaptureWindow.h"
+#include "ExportHandover.h"
 #include "ExportHooks.h"
 #include "SettingsDialog/SettingsDialog.h"
 #include "SpectacleCore.h"
@@ -71,22 +72,17 @@ void HooksMenu::rebuildHooks()
             if (!target || target->image.isNull()) {
                 return;
             }
-            // A saved, unchanged file is handed over as it is; otherwise the hook reads a
+            // The subject's own file only while it still holds the exported pixels; otherwise a
             // temporary copy that stays until the hook has finished.
-            std::shared_ptr<QFile> lease;
-            QString path = !target->dirty && target->saveUrl.isLocalFile() ? target->saveUrl.toLocalFile() : QString();
-            if (path.isEmpty()) {
-                lease = ExportManager::instance()->tempLease(*target);
-                if (!lease) {
-                    return;
-                }
-                path = lease->fileName();
+            auto file = ExportHandover::stage(*target, true);
+            if (file.url.isEmpty()) {
+                return;
             }
             // A hook still running when its tab closes reports nothing about that tab.
             auto isLive = [sessionId = target->sessionId] {
                 return !sessionId || SpectacleCore::instance()->documents()->sessionById(sessionId);
             };
-            ExportHookRunner::instance()->run(hook, path, isLive, std::move(lease));
+            ExportHookRunner::instance()->run(hook, file.url.toLocalFile(), isLive, std::move(file.lease));
         });
     }
 

@@ -6,6 +6,7 @@
 
 #include "ExportMenu.h"
 #include "CaptureWindow.h"
+#include "ExportHandover.h"
 #include "OcrManager.h"
 #include "SpectacleCore.h"
 #include "WidgetWindowUtils.h"
@@ -51,22 +52,17 @@ static std::optional<ExportManager::ExportTarget> menuTarget(QWidget *menu)
     return target;
 }
 
-// Opens the target in other applications: its own file when that is saved and unchanged,
-// otherwise a temporary copy that stays until the launch has finished.
-static void launchWith(KIO::ApplicationLauncherJob *job, const ExportManager::ExportTarget &target)
+// Opens the target in other applications: with reuseOwnFile, its own file while that still
+// holds the exported pixels, otherwise a temporary copy that stays until the launch has finished.
+static void launchWith(KIO::ApplicationLauncherJob *job, const ExportManager::ExportTarget &target, bool reuseOwnFile)
 {
-    std::shared_ptr<QFile> lease;
-    QUrl url = !target.dirty && target.saveUrl.isLocalFile() ? target.saveUrl : QUrl();
-    if (url.isEmpty()) {
-        lease = ExportManager::instance()->tempLease(target);
-        if (!lease) {
-            job->deleteLater();
-            return;
-        }
-        url = QUrl::fromLocalFile(lease->fileName());
+    const auto file = ExportHandover::stage(target, reuseOwnFile);
+    if (file.url.isEmpty()) {
+        job->deleteLater();
+        return;
     }
-    QObject::connect(job, &KJob::finished, job, [lease] {});
-    job->setUrls({url});
+    QObject::connect(job, &KJob::finished, job, [lease = file.lease] {});
+    job->setUrls({file.url});
     job->start();
 }
 
@@ -132,7 +128,7 @@ void ExportMenu::getKServiceItems()
             auto *delegate = new KNotificationJobUiDelegate;
             delegate->setAutoErrorHandlingEnabled(true);
             job->setUiDelegate(delegate);
-            launchWith(job, *target);
+            launchWith(job, *target, true);
         });
         addAction(action);
     }
@@ -152,7 +148,8 @@ void ExportMenu::getKServiceItems()
         }
         auto job = new KIO::ApplicationLauncherJob;
         job->setUiDelegate(KIO::createDefaultJobUiDelegate(KJobUiDelegate::AutoHandlingEnabled, window()));
-        launchWith(job, *target);
+        // The chooser can stay open indefinitely; a staged copy cannot be replaced meanwhile.
+        launchWith(job, *target, false);
     });
     addAction(openWith);
 }
