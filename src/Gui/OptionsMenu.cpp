@@ -9,6 +9,7 @@
 #include "Gui/SettingsDialog/SettingsDialog.h"
 #include "SpectacleCore.h"
 #include "WidgetWindowUtils.h"
+#include "Gui/CaptureWindow.h"
 #include "HelpMenu.h"
 #include "settings.h"
 
@@ -202,7 +203,8 @@ void OptionsMenu::showPreferencesDialog()
     // properly set the transientparent chain
     setWidgetTransientParent(dialog, getWidgetTransientParent(this));
 
-    // HACK: how to make it appear on top of the fullscreen window? dialog->setWindowFlags(Qt::Popup); is an ugly way
+    // Open capture overlays would cover the dialog; they step aside until it closes.
+    CaptureWindow::suspendForDialog(dialog);
 
     dialog->show();
 }

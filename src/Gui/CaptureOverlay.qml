@@ -131,8 +131,9 @@ MouseArea {
             document: SpectacleCore.annotationDocument
             viewportRect: root.documentViewportRect
             captureMode: true
-            // Its shortcuts would otherwise act behind the rasterize question.
-            enabled: !root.rasterizePrompt
+            // Its shortcuts would otherwise act behind the rasterize question, or on keys typed
+            // into one of our dialogs or menus. Text being edited keeps the editor enabled.
+            enabled: !root.rasterizePrompt && !(contextWindow.keyboardElsewhere && !root.editingText)
         }
     }
     Component {
@@ -1049,7 +1050,7 @@ MouseArea {
     // as "Ctrl+Shift+<" for some reason unless we use a QML Shortcut.
     Shortcut {
         sequences: [StandardKey.Preferences]
-        enabled: !root.rasterizePrompt
+        enabled: !root.rasterizePrompt && !contextWindow.keyboardElsewhere
         onActivated: contextWindow.showPreferencesDialog()
     }
 
@@ -1058,7 +1059,7 @@ MouseArea {
     Shortcut {
         sequences: [StandardKey.Cancel]
         enabled: root.interactive && root.focusInOverlay && !root.editingText && !root.rasterizePrompt
-            && !(root.document?.transformActive ?? false)
+            && !contextWindow.keyboardElsewhere && !(root.document?.transformActive ?? false)
         onActivated: contextWindow.cancel()
     }
 
