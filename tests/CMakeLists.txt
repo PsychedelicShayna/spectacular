@@ -46,6 +46,13 @@ ecm_add_test(
     LINK_LIBRARIES Qt::Test Qt::Gui
 )
 
+ecm_add_test(
+    AnnotationToolsTest.cpp
+    TEST_NAME "annotation_tools_test"
+    LINK_LIBRARIES Qt::Test Qt::Qml Qt::Quick KF6::I18n KF6::I18nQml Kollage
+)
+target_compile_definitions(annotation_tools_test PRIVATE ANNOTATION_TOOLS_QML="${PROJECT_SOURCE_DIR}/src/Gui/AnnotationTools.qml")
+
 set(HISTORY_STORE_TEST_SRCS
     HistoryStoreTest.cpp
     ../src/HistoryStore.cpp
