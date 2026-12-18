@@ -8,23 +8,56 @@
 #include "ViewerWindow.h"
 
 #include "Config.h"
+#include "ExportHooks.h"
+#include "ExportManager.h"
+#include "Gui/ExportHandover.h"
 #include "Gui/ExportMenu.h"
 #include "InlineMessageModel.h"
 #include "SpectacleCore.h"
 
 #include <KSharedConfig>
 #include <KUrlMimeData>
+#include <QScreen>
 #include <KWindowConfig>
 #include <Kirigami/Platform/Units>
 
 #include <QApplication>
 #include <QClipboard>
 #include <QDrag>
+#include <QDropEvent>
 #include <QFile>
+#include <QFileInfo>
 #include <QMimeData>
+#include <QQuickImageProvider>
 #include <QShortcut>
 
 using namespace Qt::StringLiterals;
+
+namespace
+{
+// Only requested synchronously, on the GUI thread. Unlike a viewport grab, the composition
+// never contains selection or transform handles, and it is prepared exactly as Copy and
+// Save prepare it, so its size and 100 % zoom describe the exported pixels.
+class TabPreviewProvider final : public QQuickImageProvider
+{
+public:
+    TabPreviewProvider()
+        : QQuickImageProvider(QQuickImageProvider::Image)
+    {
+    }
+
+    QImage requestImage(const QString &, QSize *size, const QSize &) override
+    {
+        // The current tab, never a pending capture that an open overlay is still editing.
+        const auto session = SpectacleCore::instance()->currentSession();
+        const QImage image = session ? ExportManager::exportedImage(session->renderImage()) : QImage();
+        if (size) {
+            *size = image.size();
+        }
+        return image;
+    }
+};
+}
 
 ViewerWindow *ViewerWindow::s_viewerWindowInstance = nullptr;
 
@@ -33,13 +66,37 @@ ViewerWindow::ViewerWindow(Mode mode, QQmlEngine *engine, QWindow *parent)
     , m_mode(mode)
 {
     s_viewerWindowInstance = this;
-    s_isAnnotating = false;
 
     // Set up shortcuts. We won't need to access these again and the memory will be managed by Qt.
-    new QShortcut(QKeySequence::Save, this, this, &ViewerWindow::save);
-    new QShortcut(QKeySequence::SaveAs, this, this, &ViewerWindow::saveAs);
-    new QShortcut(QKeySequence::Copy, this, this, &ViewerWindow::copyImage);
-    new QShortcut(QKeySequence::Print, this, this, &ViewerWindow::showPrintDialog);
+    // Image exports need an image to act on: an empty viewer, or one showing a recording, ignores
+    // them instead of acting on a tab that is not on screen. Save As also saves a recording.
+    const auto whenImage = [this](void (ViewerWindow::*action)(), bool videoToo) {
+        return [this, action, videoToo] {
+            auto core = SpectacleCore::instance();
+            if (core->videoMode() ? videoToo : core->viewerSubjectAvailable()) {
+                (this->*action)();
+            }
+        };
+    };
+    new QShortcut(QKeySequence::Save, this, this, [this] {
+        auto core = SpectacleCore::instance();
+        if (!core->videoMode() && core->currentSession() && !(core->historyVisible() && core->viewerSubjectIsHistory())) {
+            save();
+        }
+    });
+    new QShortcut(QKeySequence::SaveAs, this, this, whenImage(&ViewerWindow::saveAs, true));
+    new QShortcut(QKeySequence::Copy, this, this, whenImage(&ViewerWindow::copyImage, false));
+    new QShortcut(QKeySequence::Print, this, this, whenImage(&ViewerWindow::showPrintDialog, false));
+    // Closing a tab and quitting share the core's one close path, which asks about unsaved work.
+    new QShortcut(QKeySequence::Close, this, this, [] {
+        auto core = SpectacleCore::instance();
+        if (auto session = core->currentSession(); session && !core->videoMode()) {
+            core->requestCloseSession(session->sessionId());
+        }
+    });
+    new QShortcut(QKeySequence::Quit, this, this, [] {
+        SpectacleCore::instance()->requestQuit();
+    });
 
     m_context->setContextObject(this); // Must be before QML is initialized
 
@@ -69,13 +126,17 @@ ViewerWindow::ViewerWindow(Mode mode, QQmlEngine *engine, QWindow *parent)
     // Restore window state from config (only for Viewer mode - the screenshot viewer window)
     if (mode == Viewer) {
         KConfigGroup configGroup(KSharedConfig::openConfig(), u"ViewerWindow"_s);
+        const QSize unsized = size();
         KWindowConfig::restoreWindowSize(this, configGroup);
+        if (size() == unsized && screen()) {
+            // Nothing saved yet: open at a workable size, not at the minimum.
+            resize((screen()->availableGeometry().size() * 2 / 3).expandedTo(minimumSize()));
+        }
     }
 }
 
 ViewerWindow::~ViewerWindow()
 {
-    InlineMessageModel::instance()->clear();
     if (s_viewerWindowInstance == this) {
         s_viewerWindowInstance = nullptr;
     }
@@ -84,7 +145,12 @@ ViewerWindow::~ViewerWindow()
 ViewerWindow::UniquePointer ViewerWindow::makeUnique(Mode mode, QQmlEngine *engine, QWindow *parent)
 {
     return UniquePointer(new ViewerWindow(mode, engine, parent), [](ViewerWindow *window) {
-        s_viewerWindowInstance = nullptr;
+        // Messages belong to the viewer that is current. A viewer that has already been
+        // replaced must not wipe feedback its successor has posted in the meantime.
+        if (s_viewerWindowInstance == window) {
+            s_viewerWindowInstance = nullptr;
+            InlineMessageModel::instance()->clear();
+        }
         deleter(window);
     });
 }
@@ -120,6 +186,9 @@ void ViewerWindow::setMode(ViewerWindow::Mode mode)
             setMaximumHeight(implicitHeight);
         });
     } else if (mode == Viewer) {
+        if (!engine()->imageProvider(u"tabpreview"_s)) {
+            engine()->addImageProvider(u"tabpreview"_s, new TabPreviewProvider);
+        }
         setBackgroundColorRole(QPalette::Base);
         QVariantMap initialProperties = {// Set the parent in initialProperties to avoid having
                                          // the parent and window be null in Component.onCompleted
@@ -168,50 +237,112 @@ void ViewerWindow::startDrag()
         return;
     }
 
-    SpectacleCore::instance()->syncExportImage();
-    auto exportManager = ExportManager::instance();
-    const auto &image = exportManager->image();
-
-    const QUrl tempFile = SpectacleCore::instance()->videoMode() ? SpectacleCore::instance()->currentVideo() : exportManager->tempSave();
-    if (!tempFile.isValid()) {
+    auto core = SpectacleCore::instance();
+    if (core->videoMode()) {
+        if (hasCompletedVideo()) {
+            dragFile(core->currentVideo(), DragKind::Video, true);
+        }
         return;
     }
 
+    // The subject as shown: the active tab's composition, or the decoded revision of the
+    // previewed history file, which may differ from the file if it changed on disk since.
+    const auto target = core->exportTarget();
+    if (target.image.isNull()) {
+        return;
+    }
+    // The subject's own file is handed over only while it still holds exactly the pixels
+    // shown. Otherwise, and always from the editor, the composition is staged as a PNG that
+    // lives as long as the drag.
+    const auto file = ExportHandover::stage(target, core->historyVisible());
+    if (!file.url.isEmpty()) {
+        dragFile(file.url, DragKind::Image, true, file.pixels);
+    }
+}
+
+void ViewerWindow::startHistoryDrag(const QUrl &url)
+{
+    if (m_mode == Dialog || !url.isLocalFile() || !QFileInfo(url.toLocalFile()).isFile()) {
+        return;
+    }
+    dragFile(url, DragKind::Image, false);
+}
+
+void ViewerWindow::dragFile(const QUrl &url, DragKind kind, bool shownImage, const QImage &pixels)
+{
+    if (!url.isValid()) {
+        return;
+    }
+
+    // The image data is the pixels the file holds: a caller that already compared or wrote
+    // them passes them in; otherwise they are read from the file being handed over. A
+    // recording may live at a remote URL; it is handed over without being read.
+    const bool video = kind == DragKind::Video;
+    QImage image = pixels;
+    if (!video && image.isNull()) {
+        if (!url.isLocalFile()) {
+            return;
+        }
+        QString error;
+        image = ExportHandover::readExactFile(url.toLocalFile(), &error);
+        if (image.isNull()) {
+            InlineMessageModel::instance()->push(InlineMessageModel::Error,
+                                                 i18nc("@info", "Could not read %1 to drag it: %2", url.toLocalFile(), error));
+            return;
+        }
+    }
+
     auto mimeData = new QMimeData;
-    mimeData->setUrls(QList<QUrl>{tempFile});
-    // "application/x-kde-suggestedfilename" is handled by KIO/PasteJob.
-    // It is only used when QMimeData::formats() is empty or when the user is
-    // prompted to set a filename for the content after drag & drop or paste.
-    // When QMimeData::formats() is empty, a dialog for picking the data format
-    // is supposed to appear.
-    // It's likely that users will never see the data format dialog with Spectacle.
-    mimeData->setData(u"application/x-kde-suggestedfilename"_s, QFile::encodeName(tempFile.fileName()));
+    mimeData->setUrls({url});
+    if (!video) {
+        mimeData->setImageData(image);
+    }
+    mimeData->setData(u"application/x-kde-suggestedfilename"_s, QFile::encodeName(url.fileName()));
+    // The canvas refuses its own image back: an aborted drag must not paste it into itself.
+    if (shownImage) {
+        mimeData->setData(u"application/x-spectacular-shown-image"_s, QByteArrayLiteral("1"));
+    }
     KUrlMimeData::exportUrlsToPortal(mimeData);
 
     auto dragHandler = new QDrag(this);
     dragHandler->setMimeData(mimeData);
 
-    if (SpectacleCore::instance()->videoMode()) {
+    if (video) {
         auto units = engine()->singletonInstance<Kirigami::Platform::Units *>("org.kde.kirigami.platform", "Units");
         auto iconSize = units->iconSizes()->large();
         dragHandler->setPixmap(QIcon::fromTheme(u"video-x-generic"_s).pixmap(iconSize, iconSize));
     } else {
-        QSize size = image.size();
-        QPixmap pixmap = QPixmap::fromImage(image);
-        // TODO: use the composed pixmap with annotations instead
-        if (size.width() > 256 || size.height() > 256) {
-            dragHandler->setPixmap(pixmap.scaled(256, 256, Qt::KeepAspectRatio, Qt::SmoothTransformation));
-        } else {
-            dragHandler->setPixmap(pixmap);
-        }
+        const auto preview = image.width() > 256 || image.height() > 256 ? image.scaled(256, 256, Qt::KeepAspectRatio, Qt::SmoothTransformation) : image;
+        dragHandler->setPixmap(QPixmap::fromImage(preview));
     }
     dragHandler->exec(Qt::CopyAction);
+}
+
+QVariantList ViewerWindow::historyHooks() const
+{
+    // Read on every opening, so hooks edited in the settings appear at once.
+    QVariantList result;
+    const auto hooks = ExportHookStore::enabledHooks();
+    result.reserve(hooks.size());
+    for (const auto &hook : hooks) {
+        result.append(QVariantMap{{u"id"_s, hook.id}, {u"name"_s, hook.name}, {u"icon"_s, hook.iconName}});
+    }
+    return result;
 }
 
 bool ViewerWindow::event(QEvent *event)
 {
     if (event->type() == QEvent::ApplicationPaletteChange) {
         updateColor();
+    }
+    if (event->type() == QEvent::Drop) {
+        m_dropModifiers = static_cast<QDropEvent *>(event)->modifiers();
+    }
+    if (m_mode == Viewer && event->type() == QEvent::Close && !SpectacleCore::instance()->quitApproved()) {
+        // The window closes only once every tab is saved or discarded; the core closes it then.
+        event->ignore();
+        SpectacleCore::instance()->requestQuit();
+        return true;
     }
     // Save window state when the window closes
     if (m_mode == Viewer && (event->type() == QEvent::Hide || event->type() == QEvent::Close)) {

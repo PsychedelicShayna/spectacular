@@ -92,12 +92,12 @@ set_package_properties(KPipeWire PROPERTIES DESCRIPTION
     TYPE REQUIRED
 )
 
-ecm_find_qmlmodule(org.kde.kquickimageeditor)
-find_package(KQuickImageEditor COMPONENTS)
-set_package_properties(KQuickImageEditor PROPERTIES
+ecm_find_qmlmodule(org.kollage)
+find_package(Kollage COMPONENTS)
+set_package_properties(Kollage PROPERTIES
     TYPE REQUIRED
     DESCRIPTION "Simple image editor for QtQuick applications"
-    URL "https://invent.kde.org/libraries/kquickimageeditor/"
+    URL "https://github.com/PsychedelicShayna/kollage"
     PURPOSE "Add image editing capability to the screenshots"
 )
 
@@ -115,6 +115,7 @@ if (KF6Purpose_FOUND)
 endif()
 
 if(WITH_X11)
+    find_package(X11 REQUIRED)
     find_package(XCB REQUIRED COMPONENTS XFIXES IMAGE UTIL CURSOR RANDR)
 endif()
 
@@ -128,7 +129,6 @@ add_subdirectory(src)
 add_subdirectory(dbus)
 add_subdirectory(desktop)
 add_subdirectory(icons)
-add_subdirectory(kconf_update)
 add_subdirectory(tests)
 
 if (KF6DocTools_FOUND)
@@ -137,7 +137,7 @@ if (KF6DocTools_FOUND)
 endif()
 ki18n_install(po)
 
-ecm_qt_install_logging_categories(EXPORT SPECTACLE FILE spectacle.categories DESTINATION ${KDE_INSTALL_LOGGINGCATEGORIESDIR})
+ecm_qt_install_logging_categories(EXPORT SPECTACLE FILE spectacular.categories DESTINATION ${KDE_INSTALL_LOGGINGCATEGORIESDIR})
 
 # summaries
 

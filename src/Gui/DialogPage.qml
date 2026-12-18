@@ -8,7 +8,7 @@ import QtQuick.Window
 import QtQuick.Controls as QQC
 import QtQuick.Templates as T
 import org.kde.kirigami as Kirigami
-import org.kde.spectacle.private
+import io.github.psychedelicshayna.spectacular
 
 /**
  * This page is shown when a user does not want to take a screenshot when Spectacle is started.

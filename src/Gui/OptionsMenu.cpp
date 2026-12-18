@@ -193,18 +193,7 @@ OptionsMenu *OptionsMenu::instance()
 
 void OptionsMenu::showPreferencesDialog()
 {
-    KConfigDialog *dialog = KConfigDialog::exists(u"settings"_s);
-    if (!dialog) {
-        dialog = new SettingsDialog;
-        dialog->setAttribute(Qt::WA_DeleteOnClose);
-    }
-
-    // properly set the transientparent chain
-    setWidgetTransientParent(dialog, getWidgetTransientParent(this));
-
-    // HACK: how to make it appear on top of the fullscreen window? dialog->setWindowFlags(Qt::Popup); is an ugly way
-
-    dialog->show();
+    SettingsDialog::openPage(SettingsDialog::Page::General, getWidgetTransientParent(this));
 }
 
 void OptionsMenu::delayActionLayoutUpdate()

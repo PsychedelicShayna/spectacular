@@ -5,7 +5,7 @@
 import QtQuick
 import QtQuick.Templates as T
 import org.kde.kirigami as Kirigami
-import org.kde.spectacle.private
+import io.github.psychedelicshayna.spectacular
 
 FloatingBackground {
     id: root

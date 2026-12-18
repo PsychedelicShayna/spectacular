@@ -5,7 +5,7 @@
 import QtQuick
 import QtQuick.Controls as QQC
 import QtQuick.Templates as T
-import org.kde.spectacle.private
+import io.github.psychedelicshayna.spectacular
 
 /**
  * Meant to mimic the behavior of SmartSpinBox, a custom Qt Widget spinbox created for Spectacle.

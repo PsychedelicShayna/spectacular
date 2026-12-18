@@ -5,7 +5,6 @@
 #pragma once
 
 #include "ExportManager.h"
-#include "ImageMetaData.h"
 
 #include <KLocalizedString>
 
@@ -31,11 +30,8 @@ inline void updateFilenamePreview(QLabel *label, const QString &templateFilename
         exportManager->updateTimestamp();
         timestamp = exportManager->timestamp();
     }
-    // If there is no window title, we need to change it to have a placeholder.
-    auto title = ImageMetaData::windowTitle(exportManager->image());
-    if (title.isEmpty()) {
-        title = QGuiApplication::applicationDisplayName();
-    }
+    // The preview stands in the application name for a window title.
+    const auto title = QGuiApplication::applicationDisplayName();
     const auto filename = exportManager->formattedFilename(templateFilename, timestamp, title, saveLocation);
     label->setText(xi18nc("@info", "<filename>%1</filename>", filename));
 

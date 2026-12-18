@@ -5,12 +5,11 @@
 import QtQuick
 import QtQuick.Controls as QQC
 import org.kde.kirigami as Kirigami
-import org.kde.spectacle.private
+import io.github.psychedelicshayna.spectacular
 
 Grid {
     id: root
     property int displayMode: QQC.AbstractButton.TextBesideIcon
-    property int focusPolicy: Qt.StrongFocus
     readonly property bool mirrored: effectiveLayoutDirection === Qt.RightToLeft
     property bool animationsEnabled: false
 

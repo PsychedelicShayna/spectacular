@@ -3,22 +3,55 @@
  */
 
 import QtQuick
+import QtQml
 import QtQuick.Controls as QQC
 import org.kde.kirigami as Kirigami
-import org.kde.spectacle.private
+import io.github.psychedelicshayna.spectacular
 
 ListView {
     id: root
     model: InlineMessageModel
-    interactive: false
-    visible: height > 0
+    // DialogPage also uses this list and sizes its window from the implicit height.
+    property real maximumHeight: Kirigami.Units.gridUnit * 10
+    interactive: contentHeight > height
+    boundsBehavior: Flickable.StopAtBounds
+    clip: true
+    visible: count > 0
     height: implicitHeight
-    implicitHeight: contentHeight
+    implicitHeight: Math.min(maximumHeight, Math.max(0, contentHeight))
     contentWidth: width
-    Behavior on height {
-        NumberAnimation {
-            duration: Kirigami.Units.longDuration
-            easing.type: Easing.OutCubic
+    QQC.ScrollBar.vertical: QQC.ScrollBar {
+        id: messageScrollBar
+        interactive: true
+        palette.mid: Kirigami.Theme.disabledTextColor
+        policy: root.interactive ? QQC.ScrollBar.AlwaysOn : QQC.ScrollBar.AlwaysOff
+    }
+
+    // ListView recycles offscreen rows. Expiration belongs to the message,
+    // not to the visual delegate that happens to be displaying it.
+    Instantiator {
+        model: InlineMessageModel
+        delegate: Timer {
+            required property int index
+            required property int type
+            running: type === InlineMessageModel.Copied || type === InlineMessageModel.Shared
+            interval: 10000
+            onTriggered: {
+                if (index >= 0)
+                    InlineMessageModel.pop(index);
+            }
+        }
+    }
+
+    // New feedback goes at the end of the model. Reveal its first line, not the
+    // bottom of potentially many pages of stderr.
+    Connections {
+        target: InlineMessageModel
+        function onRowsInserted() {
+            Qt.callLater(() => {
+                if (root.count > 0)
+                    root.positionViewAtIndex(root.count - 1, ListView.Beginning);
+            });
         }
     }
     add: Transition {
@@ -70,87 +103,91 @@ ListView {
             easing.type: Easing.OutCubic
         }
     }
-    delegate: Kirigami.InlineMessage {
+    delegate: QQC.Control {
         id: delegate
         required property int index
         required property var model
-        implicitHeight: implicitContentHeight + topPadding + bottomPadding
         z: -index // stack newer items under older items so there's no ugly visual overlap
-        type: {
-            const type = model.type
-            if (type === InlineMessageModel.Error) {
-                return Kirigami.MessageType.Error
-            } else if (type === InlineMessageModel.Warning) {
-                return Kirigami.MessageType.Warning
-            }
-            return Kirigami.MessageType.Information
-        }
-        text: model.text
-        visible: true
-        position: Kirigami.InlineMessage.Position.Header
+        readonly property bool error: model.type === InlineMessageModel.Error
+        readonly property bool warning: model.type === InlineMessageModel.Warning
+        Accessible.role: Accessible.AlertMessage
+        Accessible.name: model.text
         width: root.width
-        actions: {
-            const data = model.data
-            const dataString = data !== null && data !== undefined && data.toString !== undefined ? data.toString() : ""
-            let actions = []
-            if (dataString !== "") {
-                try {
-                    let url = new URL(data)
-                    if (url.protocol === "file:") {
-                        actions.push(openFolderActionComponent.createObject(this, {"url": url}))
-                    }
-                } catch (error) { }
-                actions.push(copyActionComponent.createObject(this, {"data": data}))
+        padding: Kirigami.Units.smallSpacing
+        leftPadding: statusIcon.width + padding * 2
+        implicitHeight: Math.max(body.implicitHeight, closeButton.implicitHeight, statusIcon.height) + topPadding + bottomPadding
+        rightPadding: closeButton.implicitWidth + Kirigami.Units.smallSpacing * 2
+            + (root.interactive ? messageScrollBar.implicitWidth : 0)
+        background: Rectangle {
+            color: Kirigami.Theme.backgroundColor
+            Rectangle {
+                anchors.fill: parent
+                color: delegate.error ? Kirigami.Theme.negativeTextColor
+                    : delegate.warning ? Kirigami.Theme.neutralTextColor : Kirigami.Theme.activeTextColor
+                opacity: 0.2
             }
-            // Not using showCloseButton because it toggles visible on this item.
-            // This makes it not work as well with animations from the list view.
-            actions.push(closeActionComponent.createObject(this, {"index": index}))
-            return actions
         }
-        onLinkActivated: (link) => Qt.openUrlExternally(link)
-        Timer {
-            running: switch (delegate.model.type) {
-            case InlineMessageModel.Copied:
-            case InlineMessageModel.Shared:
-                return true
-            default:
-                return false
-            }
-            interval: 10000
-            onTriggered: InlineMessageModel.pop(delegate.index)
+        Kirigami.Icon {
+            id: statusIcon
+            parent: delegate
+            anchors.left: parent.left
+            anchors.leftMargin: delegate.padding
+            y: closeButton.y + (closeButton.height - height) / 2
+            width: Kirigami.Units.iconSizes.smallMedium
+            height: width
+            source: delegate.error ? "dialog-error" : delegate.warning ? "dialog-warning" : "dialog-information"
         }
-    }
-
-    Component {
-        id: openFolderActionComponent
-        Kirigami.Action {
-            required property url url
-            icon.name: "document-open-folder"
-            text: i18nc("@action:button", "Open Containing Folder")
-            onTriggered: InlineMessageModel.openContainingFolder(url)
-        }
-    }
-    Component {
-        id: copyActionComponent
-        Kirigami.Action {
-            required property var data
-            displayHint: Kirigami.DisplayHint.IconOnly
-            icon.name: "edit-copy"
-            text: i18nc("@action:button", "Copy to Clipboard")
-            onTriggered: InlineMessageModel.copyToClipboard(data)
-        }
-    }
-    Component {
-        id: closeActionComponent
-        Kirigami.Action {
-            id: kirigamiAction
-            required property int index
+        // Kirigami.InlineMessage puts actions below multiline text and only wraps
+        // between words. Long paths and stderr need wrapping and a pinned close button.
+        QQC.ToolButton {
+            id: closeButton
+            parent: delegate
+            anchors.right: parent.right
+            anchors.rightMargin: delegate.rightPadding - implicitWidth - Kirigami.Units.smallSpacing
+            y: Math.max(0, Math.min(parent.height - height, root.contentY - delegate.y + Kirigami.Units.smallSpacing))
+            display: QQC.AbstractButton.IconOnly
             icon.name: "dialog-close"
             text: i18nc("@action:button close inline notification", "Close")
-            onTriggered: InlineMessageModel.pop(index)
-            displayComponent: QQC.ToolButton {
-                display: QQC.AbstractButton.IconOnly
-                action: kirigamiAction
+            onClicked: delegate.close()
+        }
+        // Declared rather than created on demand: this binding re-runs while a replaced
+        // window's delegates are being torn down, where creating objects is not possible.
+        readonly property var messageData: model.data
+        readonly property string dataString: messageData !== null && messageData !== undefined && messageData.toString !== undefined
+            ? messageData.toString() : ""
+        readonly property bool isFileUrl: dataString.startsWith("file:")
+        // A removed delegate stays alive for its exit transition with index -1, and
+        // pop(-1) would remove whichever message is newest.
+        function close() {
+            if (index >= 0)
+                InlineMessageModel.pop(index)
+        }
+        contentItem: Column {
+            id: body
+            spacing: Kirigami.Units.smallSpacing
+            Kirigami.SelectableLabel {
+                width: parent.width
+                text: delegate.model.text
+                wrapMode: Text.Wrap
+                onLinkActivated: link => Qt.openUrlExternally(link)
+            }
+            Kirigami.ActionToolBar {
+                width: parent.width
+                visible: delegate.dataString !== ""
+                actions: [
+                    Kirigami.Action {
+                        visible: delegate.isFileUrl
+                        icon.name: "document-open-folder"
+                        text: i18nc("@action:button", "Open Containing Folder")
+                        onTriggered: InlineMessageModel.openContainingFolder(delegate.messageData)
+                    },
+                    Kirigami.Action {
+                        displayHint: Kirigami.DisplayHint.IconOnly
+                        icon.name: "edit-copy"
+                        text: i18nc("@action:button", "Copy to Clipboard")
+                        onTriggered: InlineMessageModel.copyToClipboard(delegate.messageData)
+                    }
+                ]
             }
         }
     }

@@ -6,8 +6,8 @@
 
 #pragma once
 
-#include <QQuickView>
 #include <QQmlContext>
+#include <QQuickView>
 
 class SpectacleWindowPrivate;
 
@@ -18,7 +18,6 @@ class SpectacleWindowPrivate;
 class SpectacleWindow : public QQuickView
 {
     Q_OBJECT
-    Q_PROPERTY(bool annotating READ isAnnotating WRITE setAnnotating NOTIFY annotatingChanged FINAL)
     Q_PROPERTY(qreal logicalX READ logicalX NOTIFY logicalXChanged)
     Q_PROPERTY(qreal logicalY READ logicalY NOTIFY logicalYChanged)
     // TODO: Remove after Qt 6.11, which makes the same property available in QQuickWindow
@@ -37,9 +36,6 @@ public:
     qreal logicalX() const;
     qreal logicalY() const;
 
-    bool isAnnotating() const;
-    void setAnnotating(bool annotating);
-
     /**
      * Makes the window visible and removes the WindowMinimized flag from the WindowStates flags.
      */
@@ -54,11 +50,24 @@ public:
     static void setVisibilityForAll(QWindow::Visibility visibility);
 
     /**
+     * Set the visibility of the capture overlay windows only, leaving any viewer window alone.
+     * Used by the capture flow so the viewer can stay put while an overlay is up.
+     */
+    static void setVisibilityForCaptureWindows(QWindow::Visibility visibility);
+
+    /**
      * For all SpectacleWindows created in SpectacleCore, set the title based on the chosen preset.
      * The `fileName` parameter is used for the Saved and Modified presets.
      * This will not work until the windows are fully initialized in SpectacleCore.
      */
     static void setTitleForAll(TitlePreset preset, const QString &fileName = {});
+
+    /**
+     * Set the title of capture overlay windows only, leaving any viewer window alone.
+     * The `fileName` parameter is used for the Saved and Modified presets.
+     * This does not affect the viewer's previous-title restoration bookkeeping.
+     */
+    static void setTitleForCaptureWindows(TitlePreset preset, const QString &fileName = {});
 
     /**
      * Close all SpectacleWindows.
@@ -81,6 +90,12 @@ public:
      */
     Q_INVOKABLE QString baseFileName(const QUrl &url) const;
 
+    /**
+     * Whether video mode shows a recording that has finished and been written,
+     * rather than one still being selected, recorded or rendered.
+     */
+    static bool hasCompletedVideo();
+
 public Q_SLOTS:
     virtual void save();
     virtual void saveAs();
@@ -89,11 +104,11 @@ public Q_SLOTS:
 
     void showPrintDialog();
     void showPreferencesDialog();
+    void showShortcutsSettings();
+    void showAboutDialog();
     void showFontDialog();
-    void showColorDialog(int option);
 
 Q_SIGNALS:
-    void annotatingChanged();
     void logicalXChanged();
     void logicalYChanged();
     void devicePixelRatioChanged();
@@ -116,13 +131,15 @@ protected:
     void keyReleaseEvent(QKeyEvent *event) override;
     bool event(QEvent *) override;
 
+private:
+    static void setTitleForWindows(const QList<SpectacleWindow *> &windows, TitlePreset preset, const QString &fileName, bool updateBookkeeping);
+
+protected:
     static QList<SpectacleWindow *> s_spectacleWindowInstances;
     static bool s_synchronizingVisibility;
     static bool s_synchronizingTitle;
     static TitlePreset s_lastTitlePreset;
     static QString s_previousTitle;
-    static bool s_synchronizingAnnotating;
-    static bool s_isAnnotating;
 
     const std::unique_ptr<QQmlContext> m_context;
     std::unique_ptr<QQmlComponent> m_component;

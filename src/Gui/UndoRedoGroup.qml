@@ -5,13 +5,12 @@
 import QtQuick
 import QtQuick.Controls as QQC
 import org.kde.kirigami as Kirigami
-import org.kde.spectacle.private
-import org.kde.kquickimageeditor
+import io.github.psychedelicshayna.spectacular
+import org.kollage
 
 Grid {
     id: root
-    property int focusPolicy: Qt.StrongFocus
-    property real buttonHeight: undoButton.implicitHeight
+    property int buttonFocusPolicy: Qt.StrongFocus
     property bool animationsEnabled: true
     spacing: Kirigami.Units.mediumSpacing
     columns: flow === Grid.LeftToRight ? visibleChildren.length : 1
@@ -25,8 +24,7 @@ Grid {
     TtToolButton {
         id: undoButton
         enabled: SpectacleCore.annotationDocument.undoStackDepth > 0
-        height: root.buttonHeight
-        focusPolicy: root.focusPolicy
+        focusPolicy: root.buttonFocusPolicy
         display: QQC.ToolButton.IconOnly
         text: i18n("Undo")
         icon.name: "edit-undo"
@@ -36,8 +34,7 @@ Grid {
 
     TtToolButton {
         enabled: SpectacleCore.annotationDocument.redoStackDepth > 0
-        height: root.buttonHeight
-        focusPolicy: root.focusPolicy
+        focusPolicy: root.buttonFocusPolicy
         display: QQC.ToolButton.IconOnly
         text: i18n("Redo")
         icon.name: "edit-redo"

@@ -9,28 +9,107 @@
 #include "SpectacleWindow.h"
 
 #include "ExportManager.h"
-#include "SpectacleCore.h"
 #include "Geometry.h"
+#include "Gui/CaptureWindow.h"
 #include "Gui/ExportMenu.h"
 #include "Gui/HelpMenu.h"
-#include "Gui/OptionsMenu.h"
+#include "Gui/SettingsDialog/SettingsDialog.h"
 #include "Gui/WidgetWindowUtils.h"
+#include "SpectacleCore.h"
 
 #include <QApplication>
-#include <QColorDialog>
 #include <QFontDialog>
-#include <utility>
+#include <QPointer>
 
 using namespace Qt::StringLiterals;
 using G = Geometry;
+
+namespace
+{
+// The overlay edits a pending capture even when the viewer behind it is read-only.
+AnnotationDocument *editableDocument(SpectacleWindow *window)
+{
+    auto core = SpectacleCore::instance();
+    if (!window->isVisible() || core->videoMode()) {
+        return nullptr;
+    }
+    auto document = core->annotationDocument();
+    if (qobject_cast<CaptureWindow *>(window)) {
+        return document;
+    }
+    auto session = core->currentSession();
+    if (window != ViewerWindow::instance() || core->historyVisible() || !session || session->document() != document) {
+        return nullptr;
+    }
+    return document;
+}
+
+enum class EditTarget { Canvas, ToolOrSelection };
+
+template<typename Dialog, typename Value, typename Apply>
+void bindEditDialog(SpectacleWindow *window, AnnotationDocument *document, Dialog *dialog, void (Dialog::*selected)(const Value &), EditTarget target, Apply apply)
+{
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    setWidgetTransientParent(dialog, window);
+    if (window->flags().testFlag(Qt::WindowStaysOnTopHint)) {
+        dialog->setWindowFlag(Qt::WindowStaysOnTopHint);
+    }
+
+    // Consume the connection before applying the choice: committing a property can
+    // itself rebind the selected item, which must not reject an accepted dialog.
+    const auto result = QObject::connect(dialog, selected, window, [window, origin = QPointer(document), apply](const Value &value) {
+        if (origin && origin == editableDocument(window)) {
+            apply(value);
+        }
+    }, Qt::SingleShotConnection);
+    const auto retire = [dialog, result] {
+        if (QObject::disconnect(result)) {
+            dialog->reject();
+        }
+    };
+
+    auto core = SpectacleCore::instance();
+    QObject::connect(window, &QObject::destroyed, dialog, &QDialog::reject);
+    QObject::connect(window, &QWindow::visibleChanged, dialog, retire);
+    QObject::connect(document, &QObject::destroyed, dialog, retire);
+    QObject::connect(core, &SpectacleCore::currentSessionChanged, dialog, [core, document, retire] {
+        if (core->annotationDocument() != document) {
+            retire();
+        }
+    });
+    QObject::connect(core, &SpectacleCore::videoModeChanged, dialog, retire);
+    if (window == ViewerWindow::instance()) {
+        QObject::connect(core, &SpectacleCore::historyVisibleChanged, dialog, retire);
+    }
+    if (target == EditTarget::ToolOrSelection) {
+        QObject::connect(document->tool(), &AnnotationTool::typeChanged, dialog, retire);
+        QObject::connect(document, &AnnotationDocument::selectionChanged, dialog, retire);
+        QObject::connect(document->selectedItemWrapper(), &SelectedItemWrapper::selectedItemChanged, dialog, retire);
+    }
+}
+
+// Font edits target the selected object when the user is editing it, and the tool's
+// defaults otherwise.
+bool prepareSelectionEdit(AnnotationDocument *document)
+{
+    auto tool = document->tool();
+    auto wrapper = document->selectedItemWrapper();
+    const bool selection = tool->type() == AnnotationTool::SelectTool
+        || (tool->type() == AnnotationTool::TextTool && wrapper->options().testFlag(AnnotationTool::TextOption));
+    // Flush a pending text/property edit before installing the rebind guard.
+    // Otherwise its debounce timer can dismiss the newly opened dialog.
+    if (selection && !document->transformActive()) {
+        wrapper->commitChanges();
+    }
+    return selection;
+}
+}
 
 QList<SpectacleWindow *> SpectacleWindow::s_spectacleWindowInstances = {};
 bool SpectacleWindow::s_synchronizingVisibility = false;
 bool SpectacleWindow::s_synchronizingTitle = false;
 SpectacleWindow::TitlePreset SpectacleWindow::s_lastTitlePreset = Default;
 QString SpectacleWindow::s_previousTitle = QGuiApplication::applicationDisplayName();
-bool SpectacleWindow::s_synchronizingAnnotating = false;
-bool SpectacleWindow::s_isAnnotating = false;
 
 SpectacleWindow::SpectacleWindow(QQmlEngine *engine, QWindow *parent)
     : QQuickView(engine, parent)
@@ -39,7 +118,7 @@ SpectacleWindow::SpectacleWindow(QQmlEngine *engine, QWindow *parent)
     s_spectacleWindowInstances.append(this);
 
     connect(engine, &QQmlEngine::quit, QCoreApplication::instance(), &QCoreApplication::quit, Qt::QueuedConnection);
-    connect(this, &QQuickView::statusChanged, this, [](QQuickView::Status status){
+    connect(this, &QQuickView::statusChanged, this, [](QQuickView::Status status) {
         if (status == QQuickView::Error) {
             QCoreApplication::quit();
         }
@@ -69,24 +148,6 @@ qreal SpectacleWindow::logicalY() const
     return G::mapFromPlatformValue(y(), devicePixelRatio());
 }
 
-bool SpectacleWindow::isAnnotating() const
-{
-    return s_isAnnotating;
-}
-
-void SpectacleWindow::setAnnotating(bool annotating)
-{
-    if (s_synchronizingAnnotating || s_isAnnotating == annotating) {
-        return;
-    }
-    s_synchronizingAnnotating = true;
-    s_isAnnotating = annotating;
-    for (auto window : std::as_const(s_spectacleWindowInstances)) {
-        Q_EMIT window->annotatingChanged();
-    }
-    s_synchronizingAnnotating = false;
-}
-
 void SpectacleWindow::unminimize()
 {
     setVisible(true);
@@ -110,9 +171,42 @@ void SpectacleWindow::setVisibilityForAll(QWindow::Visibility visibility)
     s_synchronizingVisibility = false;
 }
 
+void SpectacleWindow::setVisibilityForCaptureWindows(QWindow::Visibility visibility)
+{
+    const auto captureWindows = CaptureWindow::instances();
+    if (s_synchronizingVisibility || captureWindows.isEmpty()) {
+        return;
+    }
+    // Overlays hidden for one of our dialogs come back only when it closes.
+    if (visibility != QWindow::Hidden && CaptureWindow::isSuspendedForDialog()) {
+        return;
+    }
+    s_synchronizingVisibility = true;
+    for (auto window : captureWindows) {
+        window->setVisibility(visibility);
+    }
+    s_synchronizingVisibility = false;
+}
+
 void SpectacleWindow::setTitleForAll(TitlePreset preset, const QString &fileName)
 {
-    if (s_synchronizingTitle || s_spectacleWindowInstances.isEmpty()) {
+    setTitleForWindows(s_spectacleWindowInstances, preset, fileName, true);
+}
+
+void SpectacleWindow::setTitleForCaptureWindows(TitlePreset preset, const QString &fileName)
+{
+    const auto captureWindows = CaptureWindow::instances();
+    QList<SpectacleWindow *> windows;
+    windows.reserve(captureWindows.size());
+    for (auto window : captureWindows) {
+        windows.append(window);
+    }
+    setTitleForWindows(windows, preset, fileName, false);
+}
+
+void SpectacleWindow::setTitleForWindows(const QList<SpectacleWindow *> &windows, TitlePreset preset, const QString &fileName, bool updateBookkeeping)
+{
+    if (s_synchronizingTitle || windows.isEmpty()) {
         return;
     }
     s_synchronizingTitle = true;
@@ -120,12 +214,14 @@ void SpectacleWindow::setTitleForAll(TitlePreset preset, const QString &fileName
     QString newTitle = titlePresetString(preset, fileName);
 
     if (!newTitle.isEmpty()) {
-        if (s_lastTitlePreset != TitlePreset::Timer) {
-            s_previousTitle = s_spectacleWindowInstances.constFirst()->title();
+        if (updateBookkeeping) {
+            if (s_lastTitlePreset != TitlePreset::Timer) {
+                s_previousTitle = windows.constFirst()->title();
+            }
+            s_lastTitlePreset = preset;
         }
-        s_lastTitlePreset = preset;
 
-        for (auto window : std::as_const(s_spectacleWindowInstances)) {
+        for (auto window : windows) {
             window->setTitle(newTitle);
         }
     }
@@ -169,8 +265,7 @@ QString SpectacleWindow::baseFileName(const QUrl &url) const
 QString SpectacleWindow::titlePresetString(TitlePreset preset, const QString &fileName)
 {
     if (preset == TitlePreset::Timer) {
-        return i18ncp("@title:window", "%1 second", "%1 seconds",
-                      qCeil(SpectacleCore::instance()->captureTimeRemaining() / 1000.0));
+        return i18ncp("@title:window", "%1 second", "%1 seconds", qCeil(SpectacleCore::instance()->captureTimeRemaining() / 1000.0));
     } else if (preset == TitlePreset::Unsaved) {
         return i18nc("@title:window Unsaved Screenshot", "Unsaved") + u"*"_s;
     } else if (preset == TitlePreset::Saved && !fileName.isEmpty()) {
@@ -199,128 +294,147 @@ void SpectacleWindow::setSource(const QUrl &source, const QVariantMap &initialPr
 
     m_component.reset(new QQmlComponent(engine(), source, this));
     auto *component = m_component.get();
-    QObject *object = nullptr;
+
+    // Content is published once, when the component reaches a terminal state. The
+    // asynchronous path owns copies of its inputs because the caller's are gone by then.
+    auto publish = [this, component, source, initialProperties]() {
+        QObject *object = nullptr;
+        if (component->isReady()) {
+            object = initialProperties.isEmpty() ? component->create(m_context.get())
+                                                 : component->createWithInitialProperties(initialProperties, m_context.get());
+        }
+        setContent(source, component, object);
+    };
 
     if (component->isLoading()) {
-        connect(component, &QQmlComponent::statusChanged,
-                this, [this, component, &source, &initialProperties]() {
-            disconnect(component, &QQmlComponent::statusChanged, this, nullptr);
-            QObject *object = nullptr;
-            if (component->isReady()) {
-                if (!initialProperties.isEmpty()) {
-                    object = component->createWithInitialProperties(initialProperties,
-                                                                    m_context.get());
-                } else {
-                    object = component->create(m_context.get());
-                }
+        connect(component, &QQmlComponent::statusChanged, this, [this, component, publish](QQmlComponent::Status status) {
+            if (status == QQmlComponent::Loading || component != m_component.get()) {
+                return;
             }
-            setContent(source, component, object);
+            disconnect(component, &QQmlComponent::statusChanged, this, nullptr);
+            publish();
         });
-    } else if (component->isReady()) {
-        if (!initialProperties.isEmpty()) {
-            object = component->createWithInitialProperties(initialProperties, m_context.get());
-        } else {
-            object = component->create(m_context.get());
-        }
+        return;
     }
+    publish();
+}
 
-    setContent(source, component, object);
+bool SpectacleWindow::hasCompletedVideo()
+{
+    auto core = SpectacleCore::instance();
+    const auto state = core->videoPlatform()->recordingState();
+    return core->videoMode() && !core->currentVideo().isEmpty() && state != VideoPlatform::RecordingState::Recording
+        && state != VideoPlatform::RecordingState::Rendering;
 }
 
 void SpectacleWindow::save()
 {
-    SpectacleCore::instance()->syncExportImage();
-    ExportManager::instance()->exportImage(ExportManager::Save | ExportManager::UserAction,
-                                           SpectacleCore::instance()->outputUrl());
+    auto core = SpectacleCore::instance();
+    // A previewed history file is already on disk and unedited; Save would only re-encode it
+    // in place. Save As asks for an explicit destination instead. A tab shown in viewer mode
+    // saves to its own file as in the editor; the save target commits a live transform first.
+    if (core->videoMode() || (core->historyVisible() && core->viewerSubjectIsHistory())) {
+        return;
+    }
+    const auto target = core->exportTarget(ExportManager::Save);
+    if (!target.image.isNull()) {
+        ExportManager::instance()->exportImage(target, ExportManager::Save | ExportManager::UserAction, target.saveUrl);
+    }
 }
 
 void SpectacleWindow::saveAs()
 {
-    if (SpectacleCore::instance()->videoMode()) {
-        ExportManager::instance()->exportVideo(ExportManager::SaveAs | ExportManager::UserAction,
-                                               SpectacleCore::instance()->currentVideo());
+    auto core = SpectacleCore::instance();
+    if (core->videoMode()) {
+        if (hasCompletedVideo()) {
+            ExportManager::instance()->exportVideo(ExportManager::SaveAs | ExportManager::UserAction, core->currentVideo());
+        }
         return;
     }
-    SpectacleCore::instance()->syncExportImage();
-    ExportManager::instance()->exportImage(ExportManager::SaveAs | ExportManager::UserAction);
+    if (!core->viewerSubjectAvailable()) {
+        return;
+    }
+    const auto target = core->exportTarget(ExportManager::SaveAs);
+    if (!target.image.isNull()) {
+        ExportManager::instance()->exportImage(target, ExportManager::SaveAs | ExportManager::UserAction);
+    }
 }
 
 void SpectacleWindow::copyImage()
 {
-    SpectacleCore::instance()->syncExportImage();
-    ExportManager::instance()->exportImage(ExportManager::CopyImage | ExportManager::UserAction);
+    auto core = SpectacleCore::instance();
+    if (core->videoMode() || !core->viewerSubjectAvailable()) {
+        return;
+    }
+    ExportManager::instance()->exportImage(core->exportTarget(), ExportManager::CopyImage | ExportManager::UserAction);
 }
 
 void SpectacleWindow::copyLocation()
 {
-    if (SpectacleCore::instance()->videoMode()) {
-        ExportManager::instance()->exportVideo(ExportManager::CopyPath | ExportManager::UserAction,
-                                               SpectacleCore::instance()->currentVideo());
+    auto core = SpectacleCore::instance();
+    if (core->videoMode()) {
+        if (hasCompletedVideo()) {
+            ExportManager::instance()->exportVideo(ExportManager::CopyPath | ExportManager::UserAction, core->currentVideo());
+        }
         return;
     }
-    SpectacleCore::instance()->syncExportImage();
-    ExportManager::instance()->exportImage(ExportManager::CopyPath | ExportManager::UserAction);
+    if (!core->viewerSubjectAvailable()) {
+        return;
+    }
+    ExportManager::instance()->exportImage(core->exportTarget(), ExportManager::CopyPath | ExportManager::UserAction);
 }
 
 void SpectacleWindow::showPrintDialog()
 {
-    SpectacleCore::instance()->syncExportImage();
+    auto core = SpectacleCore::instance();
+    if (this == ViewerWindow::instance() && (core->videoMode() || !core->viewerSubjectAvailable())) {
+        return;
+    }
     ExportMenu::instance()->openPrintDialog();
 }
 
 void SpectacleWindow::showPreferencesDialog()
 {
-    OptionsMenu::instance()->showPreferencesDialog();
+    SettingsDialog::openPage(SettingsDialog::Page::General, this);
+}
+
+void SpectacleWindow::showShortcutsSettings()
+{
+    SettingsDialog::openPage(SettingsDialog::Page::Shortcuts, this);
+}
+
+void SpectacleWindow::showAboutDialog()
+{
+    HelpMenu::instance()->showAboutApplication(this);
 }
 
 void SpectacleWindow::showFontDialog()
 {
-    auto tool = SpectacleCore::instance()->annotationDocument()->tool();
-    auto wrapper = SpectacleCore::instance()->annotationDocument()->selectedItemWrapper();
-    QFont font;
-    if (tool->type() == AnnotationTool::SelectTool
-        || (tool->type() == AnnotationTool::TextTool
-            && wrapper->options().testFlag(AnnotationTool::TextOption))
-    ) {
-        font = wrapper->font();
-    } else {
-        font = tool->font();
+    auto document = editableDocument(this);
+    if (!document) {
+        return;
     }
-    QFontDialog *dialog = new QFontDialog(font);
-    dialog->setAttribute(Qt::WA_DeleteOnClose);
-
-    setWidgetTransientParent(dialog, this);
-
-    if (flags().testFlag(Qt::WindowStaysOnTopHint)) {
-        dialog->setWindowFlag(Qt::WindowStaysOnTopHint);
-    }
-
-    connect(dialog, &QFontDialog::fontSelected, this, [](const QFont &font) {
+    auto tool = document->tool();
+    auto wrapper = document->selectedItemWrapper();
+    const bool selection = prepareSelectionEdit(document);
+    auto dialog = new QFontDialog(selection ? wrapper->font() : tool->font());
+    bindEditDialog(this, document, dialog, &QFontDialog::fontSelected, EditTarget::ToolOrSelection, [tool, wrapper, selection](const QFont &font) {
         QFont newFont = font;
         // Copied from stripRegularStyleName() in KFontChooserDialog.
         // For more details see:
         // https://bugreports.qt.io/browse/QTBUG-63792
         // https://bugs.kde.org/show_bug.cgi?id=378523
         if (newFont.weight() == QFont::Normal
-            && (newFont.styleName() == "Regular"_L1
-                || newFont.styleName() == "Normal"_L1
-                || newFont.styleName() == "Book"_L1
+            && (newFont.styleName() == "Regular"_L1 || newFont.styleName() == "Normal"_L1 || newFont.styleName() == "Book"_L1
                 || newFont.styleName() == "Roman"_L1)) {
             newFont.setStyleName(QString());
         }
-        auto tool = SpectacleCore::instance()->annotationDocument()->tool();
-        auto wrapper = SpectacleCore::instance()->annotationDocument()->selectedItemWrapper();
-        if (tool->type() == AnnotationTool::SelectTool) {
+        if (tool->type() != AnnotationTool::SelectTool) {
+            tool->setFont(newFont);
+        }
+        if (selection) {
             wrapper->setFont(newFont);
             wrapper->commitChanges();
-        } else if (tool->type() == AnnotationTool::TextTool
-            && wrapper->options().testFlag(AnnotationTool::TextOption)
-        ) {
-            tool->setFont(newFont);
-            wrapper->setFont(newFont);
-            wrapper->commitChanges();
-        } else {
-            tool->setFont(newFont);
         }
     });
 
@@ -329,77 +443,6 @@ void SpectacleWindow::showFontDialog()
     // This should probably be fixed in the plasma-integration.
     dialog->setModal(false);
     dialog->show();
-}
-
-void SpectacleWindow::showColorDialog(int option)
-{
-    QColorDialog *dialog = nullptr;
-    auto tool = SpectacleCore::instance()->annotationDocument()->tool();
-    auto wrapper = SpectacleCore::instance()->annotationDocument()->selectedItemWrapper();
-
-    std::function<QColor()> toolGetter;
-    std::function<QColor()> wrapperGetter;
-    std::function<void(const QColor &)> toolSetter;
-    std::function<void(const QColor &)> wrapperSetter;
-    using namespace std::placeholders; // for std::placeholders::_1
-    if (option == AnnotationTool::StrokeOption) {
-        toolGetter = std::bind(&AnnotationTool::strokeColor, tool);
-        wrapperGetter = std::bind(&SelectedItemWrapper::strokeColor, wrapper);
-        toolSetter = std::bind(&AnnotationTool::setStrokeColor, tool, _1);
-        wrapperSetter = std::bind(&SelectedItemWrapper::setStrokeColor, wrapper, _1);
-    } else if (option == AnnotationTool::FillOption) {
-        toolGetter = std::bind(&AnnotationTool::fillColor, tool);
-        wrapperGetter = std::bind(&SelectedItemWrapper::fillColor, wrapper);
-        toolSetter = std::bind(&AnnotationTool::setFillColor, tool, _1);
-        wrapperSetter = std::bind(&SelectedItemWrapper::setFillColor, wrapper, _1);
-    } else if (option == AnnotationTool::FontOption) {
-        toolGetter = std::bind(&AnnotationTool::fontColor, tool);
-        wrapperGetter = std::bind(&SelectedItemWrapper::fontColor, wrapper);
-        toolSetter = std::bind(&AnnotationTool::setFontColor, tool, _1);
-        wrapperSetter = std::bind(&SelectedItemWrapper::setFontColor, wrapper, _1);
-    } else {
-        qmlWarning(this) << "invalid option argument";
-        return;
-    }
-
-    QColor color;
-    if (tool->type() == AnnotationTool::SelectTool
-        || (tool->type() == AnnotationTool::TextTool
-            && wrapper->options().testFlag(AnnotationTool::TextOption))
-    ) {
-        color = wrapperGetter();
-    } else {
-        color = toolGetter();
-    }
-
-    dialog = new QColorDialog(color);
-    dialog->setAttribute(Qt::WA_DeleteOnClose);
-    dialog->setOption(QColorDialog::ShowAlphaChannel);
-
-    setWidgetTransientParent(dialog, this);
-
-    if (flags().testFlag(Qt::WindowStaysOnTopHint)) {
-        dialog->setWindowFlag(Qt::WindowStaysOnTopHint);
-    }
-
-    connect(dialog, &QColorDialog::colorSelected, this, [toolSetter, wrapperSetter](const QColor &color){
-        auto tool = SpectacleCore::instance()->annotationDocument()->tool();
-        auto wrapper = SpectacleCore::instance()->annotationDocument()->selectedItemWrapper();
-        if (tool->type() == AnnotationTool::SelectTool) {
-            wrapperSetter(color);
-            wrapper->commitChanges();
-        } else if (tool->type() == AnnotationTool::TextTool
-            && wrapper->options().testFlag(AnnotationTool::TextOption)
-        ) {
-            toolSetter(color);
-            wrapperSetter(color);
-            wrapper->commitChanges();
-        } else {
-            toolSetter(color);
-        }
-    });
-
-    dialog->open();
 }
 
 void SpectacleWindow::mousePressEvent(QMouseEvent *event)
@@ -439,13 +482,10 @@ void SpectacleWindow::keyReleaseEvent(QKeyEvent *event)
     }
     // Cancel defaults to Escape in QPlatformTheme.
     // Handling this here fixes https://bugs.kde.org/show_bug.cgi?id=428478
-    if ((event->matches(QKeySequence::Quit)
-        || event->matches(QKeySequence::Close)
-        || event->matches(QKeySequence::Cancel))
+    if ((event->matches(QKeySequence::Quit) || event->matches(QKeySequence::Close) || event->matches(QKeySequence::Cancel))
         // We need to check if these were pressed previously or else pressing escape
         // in a dialog will quit spectacle when you release the escape key.
-        && m_pressedKeys == (event->key() | event->modifiers())
-    ) {
+        && m_pressedKeys == (event->key() | event->modifiers())) {
         event->accept();
         auto spectacleCore = SpectacleCore::instance();
         spectacleCore->cancelScreenshot();

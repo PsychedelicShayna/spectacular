@@ -6,7 +6,7 @@ pragma Singleton
 
 import QtQuick
 import QtQuick.Controls as QQC
-import org.kde.spectacle.private
+import io.github.psychedelicshayna.spectacular
 
 /**
  * A general utilities singleton for use in QML.

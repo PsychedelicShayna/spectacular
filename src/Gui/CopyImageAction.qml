@@ -2,13 +2,14 @@
  * SPDX-License-Identifier: LGPL-2.0-or-later
  */
 
-import QtQuick.Templates as T
-import org.kde.spectacle.private
+import org.kde.kirigami as Kirigami
+import io.github.psychedelicshayna.spectacular
 
-T.Action {
+Kirigami.Action {
     // We don't use this in video mode because you can't copy raw video to the
     // clipboard, or at least not elegantly.
-    enabled: !SpectacleCore.videoMode
+    // Otherwise it copies the viewer subject: a loaded history preview or the active tab.
+    enabled: !SpectacleCore.videoMode && SpectacleCore.viewerSubjectAvailable
     icon.name: "edit-copy"
     text: i18nc("@action", "Copy")
     onTriggered: contextWindow.copyImage()

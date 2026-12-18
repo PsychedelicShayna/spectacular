@@ -69,6 +69,15 @@ void HelpMenu::showAppHelp()
     kHelpMenu->appHelpActivated();
 }
 
+void HelpMenu::showAboutApplication(QWindow *transientParent)
+{
+    kHelpMenu->aboutApplication();
+    if (auto dialog = qobject_cast<QDialog *>(findWidgetOfType("KAboutApplicationDialog"))) {
+        setWidgetTransientParent(dialog, transientParent);
+        dialog->windowHandle()->requestActivate();
+    }
+}
+
 void HelpMenu::onTriggered(QAction *action)
 {
     auto transientParent = getWidgetTransientParent(this);

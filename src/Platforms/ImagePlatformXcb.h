@@ -12,6 +12,7 @@
 #include <xcb/xcb_image.h>
 
 #include <QPixmap>
+#include <optional>
 
 class ImagePlatformXcb final : public ImagePlatform
 {
@@ -23,6 +24,12 @@ public:
 
     GrabModes supportedGrabModes() const override final;
     ShutterModes supportedShutterModes() const override final;
+    FrozenCaptureState frozenCaptureState() const override;
+    bool cancelGrab() override;
+
+    /// Frozen stacking snapshot, topmost first, in logical coordinates. Also used by the KWin
+    /// platform on real X11 sessions, where ScreenShot2 cannot enumerate windows.
+    static QList<FrozenWindow> snapshotWindows(bool includeDecorations);
 
 public Q_SLOTS:
     void doGrab(ImagePlatform::ShutterMode shutterMode,
@@ -37,10 +44,12 @@ private Q_SLOTS:
     void doGrabOnClick(ImagePlatform::GrabMode grabMode, bool includePointer, bool includeDecorations, bool includeShadow);
 
 private:
-    QPoint getCursorPosition();
+    std::optional<QPoint> getCursorPosition();
     QRect getDrawableGeometry(xcb_drawable_t drawable);
     xcb_window_t getWindowUnderCursor();
-    xcb_window_t getTransientWindowParent(xcb_window_t childWindow, QRect &windowRectOut, bool includeDecorations);
+    static xcb_window_t getTransientWindowParent(xcb_window_t childWindow, QRect &windowRectOut, bool includeDecorations);
+    FrozenCaptureState snapshotCaptureState(bool includeDecorations);
+    void releaseOnClickGrab();
 
     /* ----------------------- Image Processing Utilities ----------------------- */
 
@@ -59,7 +68,7 @@ private:
     QImage getToplevelImage(QRect rect, bool blendPointer);
     QImage getWindowImage(xcb_window_t window, bool blendPointer);
 
-    void grabAllScreens(bool includePointer, bool crop = false);
+    void grabAllScreens(bool includePointer, bool crop = false, bool includeDecorations = true);
     void grabCurrentScreen(bool includePointer);
     void grabApplicationWindow(xcb_window_t window, bool includePointer, bool includeDecorations);
     void grabActiveWindow(bool includePointer, bool includeDecorations, bool includeShadow);
@@ -71,4 +80,7 @@ private:
     std::unique_ptr<OnClickEventFilter> m_nativeEventFilter;
 
     GrabModes m_grabModes;
+    FrozenCaptureState m_frozenCaptureState;
+    quint64 m_onClickGeneration = 0;
+    bool m_onClickGrabbed = false;
 };

@@ -9,10 +9,12 @@
 
 #include <KConfigDialog>
 
+class ExportHooksOptionsPage;
 class GeneralOptionsPage;
 class ImageSaveOptionsPage;
 class VideoSaveOptionsPage;
 class ShortcutsOptionsPage;
+class QWindow;
 
 class SettingsDialog : public KConfigDialog
 {
@@ -21,6 +23,9 @@ class SettingsDialog : public KConfigDialog
 public:
     explicit SettingsDialog(QWidget *parent = nullptr);
     ~SettingsDialog() override;
+
+    enum class Page { General, Shortcuts, Hooks };
+    static void openPage(Page page, QWindow *parent);
 
 protected:
     QSize sizeHint() const override;
@@ -37,6 +42,10 @@ private:
     ImageSaveOptionsPage *const m_imagesPage;
     VideoSaveOptionsPage *const m_videosPage;
     ShortcutsOptionsPage *const m_shortcutsPage;
+    ExportHooksOptionsPage *const m_exportHooksPage;
+    KPageWidgetItem *m_generalItem;
+    KPageWidgetItem *m_shortcutsItem;
+    KPageWidgetItem *m_hooksItem;
 };
 
 #endif // SETTINGSDIALOG_H

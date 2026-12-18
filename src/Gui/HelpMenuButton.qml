@@ -3,7 +3,7 @@
  */
 
 import QtQuick
-import org.kde.spectacle.private
+import io.github.psychedelicshayna.spectacular
 
 TtToolButton {
     icon.name: "help-contents"

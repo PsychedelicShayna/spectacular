@@ -1,0 +1,7 @@
+[Unit]
+Description=Spectacle screenshot capture utility
+
+[Service]
+ExecStart=@KDE_INSTALL_FULL_BINDIR@/spectacular --dbus
+BusName=io.github.psychedelicshayna.spectacular
+KillMode=process

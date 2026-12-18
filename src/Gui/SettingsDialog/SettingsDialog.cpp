@@ -8,6 +8,7 @@
 
 #include "SettingsDialog.h"
 
+#include "ExportHooksOptionsPage.h"
 #include "GeneralOptionsPage.h"
 #include "ImageSaveOptionsPage.h"
 #include "OcrLanguageSelector.h"
@@ -15,6 +16,7 @@
 #include "ShortcutsOptionsPage.h"
 #include "VideoSaveOptionsPage.h"
 #include "settings.h"
+#include "Gui/CaptureWindow.h"
 
 #include <QFontDatabase>
 #include <QScreen>
@@ -26,18 +28,51 @@
 
 using namespace Qt::StringLiterals;
 
+void SettingsDialog::openPage(Page page, QWindow *parent)
+{
+    auto dialog = qobject_cast<SettingsDialog *>(KConfigDialog::exists(u"settings"_s));
+    if (!dialog) {
+        dialog = new SettingsDialog;
+        dialog->setAttribute(Qt::WA_DeleteOnClose);
+    }
+    if (parent && dialog->winId()) {
+        dialog->windowHandle()->setTransientParent(parent);
+    }
+    // Open capture overlays would cover the dialog; they step aside until it closes.
+    CaptureWindow::suspendForDialog(dialog);
+    switch (page) {
+    case Page::General:
+        dialog->setCurrentPage(dialog->m_generalItem);
+        break;
+    case Page::Shortcuts:
+        dialog->setCurrentPage(dialog->m_shortcutsItem);
+        break;
+    case Page::Hooks:
+        dialog->setCurrentPage(dialog->m_hooksItem);
+        break;
+    }
+    dialog->show();
+    dialog->raise();
+    dialog->activateWindow();
+}
+
 SettingsDialog::SettingsDialog(QWidget *parent)
     : KConfigDialog(parent, "settings"_L1, Settings::self())
     , m_generalPage(new GeneralOptionsPage(this))
     , m_imagesPage(new ImageSaveOptionsPage(this))
     , m_videosPage(new VideoSaveOptionsPage(this))
     , m_shortcutsPage(new ShortcutsOptionsPage(this))
+    , m_exportHooksPage(new ExportHooksOptionsPage(this))
 {
     setFaceType(KPageDialog::List);
-    addPage(m_generalPage, Settings::self(), i18nc("Settings category", "General"), "spectacle"_L1);
+    m_generalItem = addPage(m_generalPage, Settings::self(), i18nc("Settings category", "General"), "spectacular"_L1);
     addPage(m_imagesPage, Settings::self(), i18nc("Settings category", "Image Saving"), "image-x-generic"_L1);
     addPage(m_videosPage, Settings::self(), i18nc("Settings category", "Video Saving"), "video-x-generic"_L1);
-    addPage(m_shortcutsPage, i18nc("Settings category", "Shortcuts"), "preferences-desktop-keyboard"_L1);
+    m_shortcutsItem = addPage(m_shortcutsPage, i18nc("Settings category", "Shortcuts"), "preferences-desktop-keyboard"_L1);
+    m_hooksItem = addPage(m_exportHooksPage, i18nc("Settings category", "Export Hooks"), "document-share"_L1);
+    connect(m_exportHooksPage, &ExportHooksOptionsPage::hooksChanged, this, [this] {
+        updateButtons();
+    });
     connect(m_shortcutsPage, &ShortcutsOptionsPage::shortCutsChanged, this, [this] {
         updateButtons();
     });
@@ -67,8 +102,7 @@ QSize SettingsDialog::sizeHint() const
     sh = sh.expandedTo(m_imagesPage->sizeHint());
     sh = sh.expandedTo(m_videosPage->sizeHint());
     sh = sh.expandedTo(m_shortcutsPage->sizeHint());
-    sh.rheight() += headerSize.height() + footerSize.height()
-                 + style()->pixelMetric(QStyle::PM_LayoutVerticalSpacing) * 2;
+    sh.rheight() += headerSize.height() + footerSize.height() + style()->pixelMetric(QStyle::PM_LayoutVerticalSpacing) * 2;
     sh = KConfigDialog::sizeHint().expandedTo(sh);
     const auto screenHeight = screen() ? screen()->availableGeometry().height() : 0;
     sh.setHeight(std::min(sh.height(), screenHeight));
@@ -80,9 +114,9 @@ void SettingsDialog::showEvent(QShowEvent *event)
     auto parent = parentWidget();
     bool onTop = parent && parent->windowHandle()->flags().testFlag(Qt::WindowStaysOnTopHint);
     windowHandle()->setFlag(Qt::WindowStaysOnTopHint, onTop);
-    
+
     m_generalPage->refreshOcrLanguageSettings();
-    
+
     KConfigDialog::showEvent(event);
 }
 
@@ -92,7 +126,7 @@ bool SettingsDialog::hasChanged()
     if (OcrManager::instance()->isAvailable()) {
         ocrHasChanges = m_generalPage->ocrLanguageSelector()->hasChanges();
     }
-    return m_shortcutsPage->isModified() || ocrHasChanges || KConfigDialog::hasChanged();
+    return m_shortcutsPage->isModified() || m_exportHooksPage->isModified() || ocrHasChanges || KConfigDialog::hasChanged();
 }
 
 bool SettingsDialog::isDefault()
@@ -101,13 +135,14 @@ bool SettingsDialog::isDefault()
     if (OcrManager::instance()->isAvailable()) {
         ocrIsDefault = m_generalPage->ocrLanguageSelector()->isDefault();
     }
-    return currentPage()->name() != i18n("Shortcuts") && ocrIsDefault && KConfigDialog::isDefault();
+    return currentPage()->name() != i18n("Shortcuts") && ocrIsDefault && m_exportHooksPage->isDefault() && KConfigDialog::isDefault();
 }
 
 void SettingsDialog::updateSettings()
 {
     KConfigDialog::updateSettings();
     m_shortcutsPage->saveChanges();
+    m_exportHooksPage->saveChanges();
 
     if (OcrManager::instance()->isAvailable()) {
         m_generalPage->ocrLanguageSelector()->saveSettings();
@@ -122,6 +157,7 @@ void SettingsDialog::updateWidgets()
 {
     KConfigDialog::updateWidgets();
     m_shortcutsPage->resetChanges();
+    m_exportHooksPage->resetChanges();
 
     if (OcrManager::instance()->isAvailable()) {
         m_generalPage->ocrLanguageSelector()->updateWidgets();
@@ -141,6 +177,7 @@ void SettingsDialog::updateWidgetsDefault()
 
     KConfigDialog::updateWidgetsDefault();
     m_shortcutsPage->defaults();
+    m_exportHooksPage->applyDefaults();
 
     if (OcrManager::instance()->isAvailable()) {
         m_generalPage->ocrLanguageSelector()->applyDefaults();

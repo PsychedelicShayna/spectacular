@@ -4,7 +4,7 @@
 
 import QtQuick
 import org.kde.kirigami as Kirigami
-import org.kde.spectacle.private
+import io.github.psychedelicshayna.spectacular
 
 TtToolButton {
     // Can't rely on checked since clicking also toggles checked
